@@ -1,6 +1,7 @@
 import { useState, useEffect } from 'react';
 import { useQuery, useQueryClient, keepPreviousData } from '@tanstack/react-query';
 import api, { startTicketRenewal } from './src/api';
+import { startIdleLogout, clearActivity } from './src/idleLogout';
 import Navbar from './src/Components/Layout/Navbar';
 import Sidebar, { Page } from './src/Components/Layout/Sidebar';
 import MachinesTable from './src/Components/TableComponents/MachinesTable';
@@ -66,10 +67,12 @@ function App() {
 
   // Listen for auth events from the API interceptor
   useEffect(() => {
-    const onLogout = () => {
+    const onLogout = (e: Event) => {
       ['ticket', 'csrf_token', 'username', 'role', 'user_dir'].forEach(k => localStorage.removeItem(k));
+      clearActivity();
       setAuth(null);
-      addAlert('Session expired. Please log in again.', 'warning');
+      const idle = (e as CustomEvent).detail?.reason === 'idle';
+      addAlert(idle ? 'Logged out after 30 minutes of inactivity.' : 'Session expired. Please log in again.', 'warning');
     };
     const onRefreshed = (e: Event) => {
       const { ticket, csrf_token, silent } = (e as CustomEvent).detail;
@@ -87,6 +90,10 @@ function App() {
   // Keep the Proxmox ticket fresh while logged in (tickets expire after 2 hours).
   const isLoggedIn = !!auth;
   useEffect(() => (isLoggedIn ? startTicketRenewal() : undefined), [isLoggedIn]);
+  // Log out after 30 minutes without any interaction (in any open tab).
+  useEffect(() => (isLoggedIn
+    ? startIdleLogout(() => window.dispatchEvent(new CustomEvent('auth:logout', { detail: { reason: 'idle' } })))
+    : undefined), [isLoggedIn]);
 
   const role = auth?.role ?? 'admin';
 
@@ -156,6 +163,7 @@ function App() {
           username={auth.username}
           onLogout={() => {
             ['ticket', 'csrf_token', 'username', 'role', 'user_dir'].forEach(k => localStorage.removeItem(k));
+            clearActivity();
             setAuth(null);
           }}
           alertHistory={alertHistory}

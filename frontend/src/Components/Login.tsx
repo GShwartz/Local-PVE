@@ -1,5 +1,6 @@
 import { useState } from 'react';
 import api from '../api';
+import { markActive } from '../idleLogout';
 import toast from 'react-hot-toast';
 import { Server } from 'lucide-react';
 import { Auth, LoginForm } from '../types';
@@ -25,6 +26,7 @@ const Login = ({ onLoginSuccess }: LoginProps) => {
       localStorage.setItem('username', form.username);
       localStorage.setItem('role', data.role ?? 'admin');
       if (data.user_dir) localStorage.setItem('user_dir', data.user_dir);
+      markActive(); // start the idle timer fresh, not from a previous session
 
       toast.success('Welcome back!');
       onLoginSuccess({ ...data, username: form.username, role: data.role ?? 'admin' });
