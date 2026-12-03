@@ -9,7 +9,7 @@ interface LoginProps {
 }
 
 const Login = ({ onLoginSuccess }: LoginProps) => {
-  const [form, setForm] = useState<LoginForm>({ username: 'app@pve', password: 'Pass12344321!!' });
+  const [form, setForm] = useState<LoginForm>({ username: '', password: '' });
   const [isLoading, setIsLoading] = useState(false);
 
   const handleLogin = async (e: React.FormEvent) => {

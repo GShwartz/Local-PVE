@@ -12,9 +12,10 @@ set -Eeuo pipefail
 ############################
 LOG_FILE="/var/log/postgresql_install.log"
 
-DB_NAME="local_pve"
-DB_USER="gil"
-DB_PASS='Pass12344321!!'
+DB_NAME="${DB_NAME:-local_pve}"
+DB_USER="${DB_USER:-gil}"
+# Never hardcode the password - pass it in:  sudo DB_PASS='...' ./install_postgres.sh
+DB_PASS="${DB_PASS:?DB_PASS environment variable must be set}"
 
 WAN_IFACE="${WAN_IFACE:-}"
 
