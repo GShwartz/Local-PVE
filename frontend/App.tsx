@@ -1,6 +1,6 @@
 import { useState, useEffect } from 'react';
 import { useQuery, useQueryClient, keepPreviousData } from '@tanstack/react-query';
-import api from './src/api';
+import api, { startTicketRenewal } from './src/api';
 import Navbar from './src/Components/Layout/Navbar';
 import Sidebar, { Page } from './src/Components/Layout/Sidebar';
 import MachinesTable from './src/Components/TableComponents/MachinesTable';
@@ -72,9 +72,9 @@ function App() {
       addAlert('Session expired. Please log in again.', 'warning');
     };
     const onRefreshed = (e: Event) => {
-      const { ticket, csrf_token } = (e as CustomEvent).detail;
+      const { ticket, csrf_token, silent } = (e as CustomEvent).detail;
       setAuth(prev => prev ? { ...prev, ticket, csrf_token } : prev);
-      addAlert('Session refreshed automatically.', 'info');
+      if (!silent) addAlert('Session refreshed automatically.', 'info');
     };
     window.addEventListener('auth:logout', onLogout);
     window.addEventListener('auth:refreshed', onRefreshed);
@@ -83,6 +83,10 @@ function App() {
       window.removeEventListener('auth:refreshed', onRefreshed);
     };
   }, []);
+
+  // Keep the Proxmox ticket fresh while logged in (tickets expire after 2 hours).
+  const isLoggedIn = !!auth;
+  useEffect(() => (isLoggedIn ? startTicketRenewal() : undefined), [isLoggedIn]);
 
   const role = auth?.role ?? 'admin';
 

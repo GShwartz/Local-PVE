@@ -146,29 +146,27 @@ const useDeployMutation = (
   closeModal: () => void
 ) => {
   return useMutation({
-    mutationFn: async ({ vmCreate, node, powerOn }: { vmCreate: VMCreate & { user_data?: string }; node: string; powerOn: boolean }) => {
-      const { data: upid } = await api.post<string>(`/vm/${node}`, vmCreate);
-      if (powerOn) {
-        const pollAndStart = async (retries = 30) => {
-          try {
-            const { data: t } = await api.get<TaskStatus>(`/task/${node}/${upid}`);
-            if (t.status === 'stopped') {
-              if (t.exitstatus === 'OK') {
-                await api.post(`/vm/${node}/${vmCreate.name}/start`);
-                addAlert('VM deployed and started.', 'success');
-              }
-              queryClient.invalidateQueries({ queryKey: ['vms'] });
-              return;
-            }
-            if (retries > 0) setTimeout(() => pollAndStart(retries - 1), 2000);
-          } catch { /* ignore start errors */ }
-        };
-        setTimeout(() => pollAndStart(), 3000);
-      }
+    mutationFn: async ({ vmCreate, node, powerOn }: { vmCreate: VMCreate; node: string; powerOn: boolean }) => {
+      // `start` makes the backend start the VM once it exists (no separate start call needed).
+      const { data: upid } = await api.post<string>(`/vm/${node}`, { ...vmCreate, start: powerOn });
+      const poll = async (retries = 150) => {
+        try {
+          const { data: t } = await api.get<TaskStatus>(`/task/${node}/${upid}`);
+          if (t.status === 'stopped') {
+            if (t.exitstatus === 'OK') addAlert(`${vmCreate.name} deployed${powerOn ? ' and started' : ''}.`, 'success');
+            else addAlert(`Deployment of ${vmCreate.name} failed: ${t.exitstatus}`, 'error');
+            queryClient.invalidateQueries({ queryKey: ['vms'] });
+            return;
+          }
+          if (retries > 0) setTimeout(() => poll(retries - 1), 2000);
+        } catch {
+          addAlert(`Could not check the deployment of ${vmCreate.name}.`, 'error');
+        }
+      };
+      poll();
       return upid;
     },
     onSuccess: () => {
-      addAlert('Deployment initiated.', 'success');
       queryClient.invalidateQueries({ queryKey: ['vms'] });
       closeModal();
     },

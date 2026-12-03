@@ -5,6 +5,7 @@ from fastapi import FastAPI, Depends, HTTPException, WebSocket, WebSocketDisconn
 from contextlib import asynccontextmanager
 from urllib.parse import quote_plus
 from fastapi.middleware.cors import CORSMiddleware
+from starlette.concurrency import run_in_threadpool
 from pydantic import BaseModel
 from sqlalchemy.ext.asyncio import AsyncSession
 from sqlalchemy import select, update as sa_update
@@ -257,6 +258,26 @@ async def login(
     return response
 
 
+@app.post("/auth/renew")
+async def renew_auth(
+    ticket: str,
+    auth: AuthService = Depends(get_auth_service),
+):
+    """Trade a still-valid Proxmox ticket for a fresh one (tickets expire after 2 hours).
+
+    Proxmox accepts a valid ticket in place of the password, which is how its own web UI stays
+    logged in, so no stored admin credentials are involved. Fails with 401 once the ticket expired.
+    """
+    # Ticket format: PVE:<user@realm>:<hex timestamp>::<signature>
+    parts = ticket.split(":")
+    if len(parts) < 3 or parts[0] != "PVE" or "@" not in parts[1]:
+        raise HTTPException(status_code=400, detail="Not a Proxmox ticket")
+    try:
+        return await run_in_threadpool(auth.login, parts[1], ticket)
+    except HTTPException:
+        raise HTTPException(status_code=401, detail="Ticket expired or invalid; log in again")
+
+
 @app.post("/auth/refresh")
 async def refresh_auth(
     auth: AuthService = Depends(get_auth_service),
@@ -494,10 +515,34 @@ async def upload_iso(
     file: UploadFile = File(...),
     svc: VMService = Depends(get_vm_service),
 ):
-    if not file.filename or not file.filename.lower().endswith('.iso'):
-        raise HTTPException(status_code=400, detail="Only .iso files are allowed")
-    content = await file.read()
-    return svc.upload_iso(node, file.filename, content, csrf_token, ticket)
+    name = os.path.basename(file.filename or "")
+    # Same rule as the create payload: no path parts, commas, semicolons, '=' or spaces in the name.
+    if not re.fullmatch(r"[^,;=\s/\\:]+\.iso", name, flags=re.IGNORECASE):
+        raise HTTPException(status_code=400, detail="Only .iso files with a plain file name (no spaces or , ; =) are allowed")
+    # Stream the spooled upload to Proxmox in a worker thread so the event loop stays free.
+    return await run_in_threadpool(svc.upload_iso, node, name, file.file, csrf_token, ticket)
+
+
+@app.get("/node/{node}/isos")
+async def list_isos(
+    node: str,
+    csrf_token: str,
+    ticket: str,
+    svc: VMService = Depends(get_vm_service),
+):
+    """ISO images on every storage of the node (for the Create VM ISO dropdown)."""
+    return await run_in_threadpool(svc.list_isos, node, csrf_token, ticket)
+
+
+@app.get("/node/{node}/cloud-images")
+async def list_cloud_images(
+    node: str,
+    csrf_token: str,
+    ticket: str,
+    svc: VMService = Depends(get_vm_service),
+):
+    """Cloud images the form offers, whether each is staged on the node, and whether custom scripts work."""
+    return await run_in_threadpool(svc.list_cloud_images, node, csrf_token, ticket)
 
 
 @app.post("/vm/{node}")
@@ -509,10 +554,12 @@ async def create_vm(
     svc: VMService = Depends(get_vm_service),
     db: AsyncSession = Depends(get_db),
 ):
-    result = svc.create_vm(node, vm_create, csrf_token, ticket)
+    # Cloud-image mode waits for the import and resize, so keep the blocking work off the event loop.
+    result = await run_in_threadpool(svc.create_vm, node, vm_create, csrf_token, ticket)
     try:
         await log_action(db, action="vm_create", node=node,
-                         details={"name": vm_create.name, "cpus": vm_create.cpus, "ram": vm_create.ram})
+                         details={"name": vm_create.name, "cpus": vm_create.cpus, "ram": vm_create.ram,
+                                  "mode": vm_create.create_mode, "source": vm_create.source})
     except Exception as e:
         logger.warning(f"Audit log failed for vm_create: {e}")
     return result

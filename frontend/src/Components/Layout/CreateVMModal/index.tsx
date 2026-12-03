@@ -1,4 +1,4 @@
-import React, { useRef, useMemo, useEffect } from 'react';
+import React, { useRef, useMemo, useEffect, useState } from 'react';
 import { useMutation } from '@tanstack/react-query';
 import { Server, Settings2, ShieldCheck } from 'lucide-react';
 
@@ -14,6 +14,7 @@ import AdvancedProvisioningModal from './AdvancedProvisioningModal';
 import InstanceIdentityCard from './InstanceIdentityCard';
 import StorageCard from './StorageCard';
 import NetworkingCard from './NetworkingCard';
+import { useCloudImages } from './useNodeProvisioning';
 
 // ── API helpers ──────────────────────────────────────────────────────────────
 
@@ -38,8 +39,32 @@ const loadCiTemplates = (): any[] => {
   }
 };
 
-/** The manual path field holds a path like /var/lib/vz/template/iso/x.iso; the backend expects the ISO file name. */
-const isoNameFromPath = (path: string) => path.trim().split(/[\\/]/).pop() ?? '';
+/** Poll a Proxmox task until it stops; throws if it fails. */
+const waitForTask = async (node: string, upid: string, intervalMs = 1500) => {
+  for (;;) {
+    const { data: t } = await api.get<TaskStatus>(`/task/${node}/${upid}`);
+    if (t.status === 'stopped') {
+      if (t.exitstatus !== 'OK') throw new Error(t.exitstatus || 'task failed');
+      return;
+    }
+    await new Promise(r => setTimeout(r, intervalMs));
+  }
+};
+
+/** Upload an ISO to the node's local storage; resolves with its volid once Proxmox has stored it. */
+const uploadIso = async (node: string, file: File, onProgress: (pct: number | null) => void): Promise<string> => {
+  const form = new FormData();
+  form.append('file', file);
+  const { data } = await api.post<string>(`/vm/${node}/upload-iso`, form, {
+    onUploadProgress: e => onProgress(e.total ? Math.round((e.loaded * 100) / e.total) : null),
+  });
+  onProgress(null); // browser -> backend done; backend -> Proxmox runs now
+  if (typeof data === 'string' && data.startsWith('UPID:')) await waitForTask(node, data);
+  return `local:iso/${file.name}`;
+};
+
+const isValidCiUser = (u: string) => u === '' || /^[a-z_][a-z0-9_-]{0,31}$/.test(u);
+const errorText = (error: any) => error?.response?.data?.detail || error?.message || 'Unknown error';
 
 // ── Mutation hook ────────────────────────────────────────────────────────────
 
@@ -66,9 +91,8 @@ const useCreateVMMutation = (queryClient: any, addAlert: (m: string, t: string) 
       };
       poll();
     },
-    onError: (error: any) => {
-      const msg = error.response?.data?.detail || error.message || 'Unknown error';
-      addAlert(`Deployment error: ${msg}`, 'error');
+    onError: (error: any, { vmCreate }) => {
+      addAlert(`Deployment of ${vmCreate.name} failed: ${errorText(error)}`, 'error');
     },
   });
 };
@@ -97,6 +121,17 @@ const CreateVMModal = ({
   const isoFileRef = useRef<HTMLInputElement>(null);
   const { state, nodeOptions, draggables, resetAll } = useVMFormState(node);
   const createVMMutation = useCreateVMMutation(queryClient, addAlert);
+  const cloudImages = useCloudImages(state.selectedNode, isOpen);
+  const userDataEnabled = !!cloudImages.data?.user_data_enabled;
+  const userDataNote = cloudImages.isError
+    ? 'Could not check whether custom scripts work on this node.'
+    : cloudImages.data?.user_data_note ?? (cloudImages.data ? undefined : 'Checking the node…');
+  /** ISO upload progress: undefined = idle, number = % sent to the backend, null = backend -> Proxmox. */
+  const [uploadPct, setUploadPct] = useState<number | null | undefined>(undefined);
+  const isUploading = uploadPct !== undefined;
+  // Read by the Escape listener and backdrop, whose closures would otherwise see a stale value.
+  const uploadingRef = useRef(false);
+  uploadingRef.current = isUploading;
 
   // Escape closes only the top-most dialog: the Advanced modal if it is open, otherwise the whole form.
   useEffect(() => {
@@ -114,12 +149,18 @@ const CreateVMModal = ({
     const hasValidName = /^[a-zA-Z0-9_-]{1,40}$/.test(state.vmName);
     const hasSelectedImage = state.isoMode === 'qcow2'
       ? !!state.osVersion
-      : !!state.isoFile || /\.iso$/i.test(state.isoPath.trim());
-    const passwordOk = state.password === '' || state.isPasswordValid;
-    return hasValidName && hasSelectedImage && passwordOk && !createVMMutation.isPending;
-  }, [state.vmName, state.isoMode, state.osVersion, state.isoFile, state.isoPath, state.password, state.isPasswordValid, createVMMutation.isPending]);
+      : !!state.isoFile || !!state.isoVolid;
+    // Cloud-Init fields only matter for cloud images.
+    const ciOk = state.isoMode === 'iso' || ((state.password === '' || state.isPasswordValid) && isValidCiUser(state.ciUser));
+    return hasValidName && hasSelectedImage && ciOk && !createVMMutation.isPending && !isUploading;
+  }, [state.vmName, state.isoMode, state.osVersion, state.isoFile, state.isoVolid, state.password, state.isPasswordValid, state.ciUser, createVMMutation.isPending, isUploading]);
 
   const handleClose = () => {
+    // Closing mid-upload would still create the VMs once the upload finishes, so wait for it.
+    if (uploadingRef.current) {
+      addAlert('The ISO is still uploading. Wait for it to finish.', 'warning');
+      return;
+    }
     resetAll();
     closeModal();
   };
@@ -128,10 +169,29 @@ const CreateVMModal = ({
     e.preventDefault();
     if (!isFormValid) return;
 
-    const chosenTemplate = state.ciTemplateId ? loadCiTemplates().find(t => t.id === state.ciTemplateId) : null;
+    const isCloud = state.isoMode === 'qcow2';
+    const node = state.selectedNode;
+    const chosenTemplate = isCloud && userDataEnabled && state.ciTemplateId
+      ? loadCiTemplates().find(t => t.id === state.ciTemplateId) : null;
     const user_data: string | undefined = chosenTemplate ? (chosenTemplate.phases?.[0]?.userData ?? '') : undefined;
-    const isoSource = state.isoFile?.name ?? isoNameFromPath(state.isoPath);
-    const imageSource = state.isoMode === 'qcow2' ? state.osVersion : isoSource;
+
+    // ISO picked from disk: upload it once, then every instance boots from it.
+    let isoSource = state.isoVolid;
+    if (!isCloud && state.isoFile) {
+      try {
+        setUploadPct(0);
+        uploadingRef.current = true;
+        isoSource = await uploadIso(node, state.isoFile, setUploadPct);
+        queryClient.invalidateQueries({ queryKey: ['node-isos', node] });
+      } catch (err) {
+        addAlert(`Uploading ${state.isoFile.name} failed: ${errorText(err)}`, 'error');
+        return; // keep the form open so the user can retry
+      } finally {
+        setUploadPct(undefined);
+        uploadingRef.current = false;
+      }
+    }
+    const imageSource = isCloud ? state.osVersion : isoSource;
 
     const generatedInstances = Array.from({ length: state.instanceCount }, (_, i) => {
       const idx = i + 1;
@@ -166,7 +226,7 @@ const CreateVMModal = ({
       },
       osConfiguration: {
         installationMode: state.isoMode,
-        imageSource: imageSource || 'manual_iso',
+        imageSource,
       },
       securityAndInit: {
         ciTemplateId: state.ciTemplateId || 'none',
@@ -182,27 +242,42 @@ const CreateVMModal = ({
       console.error('Configuration history save failed', err);
     }
 
-    for (const finalName of generatedInstances) {
-      const payload: VMCreate = {
-        name: finalName, 
-        cpus: state.cpus, 
-        ram: state.ram,
-        source: imageSource,
-        uefi: state.useUEFI,
-        serial0: state.serialPort ? 'socket' : undefined,
-        disk_size: state.diskSizeGb,
-        disk_controller: state.diskController,
+    const payloads: VMCreate[] = generatedInstances.map(finalName => ({
+      name: finalName,
+      cpus: state.cpus,
+      ram: state.ram,
+      create_mode: state.isoMode,
+      source: imageSource,
+      uefi: state.useUEFI,
+      serial0: state.serialPort ? 'socket' : undefined,
+      disk_size: state.diskSizeGb,
+      disk_controller: state.diskController,
+      extra_disks: state.extraDisks.map(d => ({ controller: d.controller, size: d.sizeGb, storage: 'local-lvm' })),
+      nics: state.nics.map(n => ({ model: n.model, bridge: n.bridge })),
+      start: state.powerOn,
+      ...(isCloud ? {
+        ci_user: state.ciUser || undefined,
         password: state.password || undefined,
-        ssh_key: state.sshKey || undefined,
+        ssh_key: state.sshKey.trim() || undefined,
         ...(user_data ? { user_data } : {}),
-      };
+      } : {}),
+    }));
 
-      createVMMutation.mutate({ vmCreate: payload, node: state.selectedNode });
-      if (state.instanceCount > 1) await new Promise(r => setTimeout(r, 400));
-    }
-
-    addAlert(`Deployment of ${state.instanceCount} instance(s) initiated`, 'success');
+    // Results arrive per instance through the mutation callbacks (errors, then task outcome),
+    // so this only says the work started, not that it succeeded.
+    addAlert(
+      isCloud
+        ? `Deploying ${payloads.length} instance(s) from the cloud image. This takes a minute while the disk is imported.`
+        : `Deploying ${payloads.length} instance(s)…`,
+      'info',
+    );
     handleClose();
+
+    for (const [i, vmCreate] of payloads.entries()) {
+      createVMMutation.mutate({ vmCreate, node });
+      // Stagger requests so concurrent creates are less likely to race for the same VMID.
+      if (i < payloads.length - 1) await new Promise(r => setTimeout(r, 400));
+    }
   };
 
   if (!isOpen) return null;
@@ -248,8 +323,9 @@ const CreateVMModal = ({
                 isoMode={state.isoMode} setIsoMode={state.setIsoMode}
                 osVersion={state.osVersion} setOsVersion={state.setOsVersion}
                 isoFile={state.isoFile} setIsoFile={state.setIsoFile}
-                isoPath={state.isoPath} setIsoPath={state.setIsoPath}
+                isoVolid={state.isoVolid} setIsoVolid={state.setIsoVolid}
                 isoFileRef={isoFileRef} addAlert={addAlert}
+                node={state.selectedNode}
               />
 
               <div className="grid grid-cols-1 xl:grid-cols-2 gap-4">
@@ -258,7 +334,7 @@ const CreateVMModal = ({
                   diskSizeGb={state.diskSizeGb} setDiskSizeGb={state.setDiskSizeGb}
                   extraDisks={state.extraDisks} setExtraDisks={state.setExtraDisks}
                 />
-                <NetworkingCard nics={state.nics} setNics={state.setNics} />
+                <NetworkingCard nics={state.nics} setNics={state.setNics} node={state.selectedNode} />
               </div>
             </div>
 
@@ -294,7 +370,9 @@ const CreateVMModal = ({
             <button type="button" onClick={handleClose} className="px-6 py-2.5 rounded-xl text-sm font-bold text-gray-500 hover:bg-gray-50 transition-all">Discard</button>
             <button type="submit" disabled={!isFormValid} 
               className="px-8 py-2.5 bg-blue-600 hover:bg-blue-700 disabled:bg-gray-100 disabled:text-gray-400 text-white rounded-xl text-sm font-bold transition-all shadow-lg shadow-blue-500/25 active:scale-95">
-              {createVMMutation.isPending ? 'Deploying...' : `Deploy ${state.instanceCount > 1 ? `${state.instanceCount} Instances` : 'Instance'}`}
+              {isUploading
+                ? (uploadPct === null ? 'Storing ISO on node…' : `Uploading ISO ${uploadPct}%`)
+                : createVMMutation.isPending ? 'Deploying...' : `Deploy ${state.instanceCount > 1 ? `${state.instanceCount} Instances` : 'Instance'}`}
             </button>
           </div>
         </form>
@@ -313,6 +391,11 @@ const CreateVMModal = ({
         setIsPasswordValid={state.setIsPasswordValid}
         sshKey={state.sshKey}
         setSshKey={state.setSshKey}
+        ciUser={state.ciUser}
+        setCiUser={state.setCiUser}
+        isoMode={state.isoMode}
+        userDataEnabled={userDataEnabled}
+        userDataNote={userDataNote}
       />
     </div>
   );

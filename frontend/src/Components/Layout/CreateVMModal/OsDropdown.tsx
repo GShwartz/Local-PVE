@@ -1,5 +1,6 @@
 import { useState, useMemo, useRef, useEffect } from 'react';
 import { Search, Check, ChevronDown } from 'lucide-react';
+import { useCloudImages } from './useNodeProvisioning';
 
 interface OsOption {
   id: string;
@@ -7,25 +8,51 @@ interface OsOption {
   distro: 'ubuntu' | 'debian' | 'rocky' | 'windows' | 'other';
   version: string;
   isLTS?: boolean;
+  /** Cloud-Init login user of the official cloud image. */
+  defaultUser?: string;
 }
 
-const OS_IMAGES: OsOption[] = [
-  { id: 'ubuntu-22.04', name: 'Ubuntu 22.04', distro: 'ubuntu', version: 'Jammy Jellyfish', isLTS: true },
-  { id: 'ubuntu-24.04', name: 'Ubuntu 24.04', distro: 'ubuntu', version: 'Noble Numbat', isLTS: true },
-  { id: 'debian-12', name: 'Debian 12', distro: 'debian', version: 'Bookworm' },
-  { id: 'rocky-9', name: 'Rocky Linux 9', distro: 'rocky', version: 'Blue Onyx' },
+export const OS_IMAGES: OsOption[] = [
+  { id: 'ubuntu-22.04', name: 'Ubuntu 22.04', distro: 'ubuntu', version: 'Jammy Jellyfish', isLTS: true, defaultUser: 'ubuntu' },
+  { id: 'ubuntu-24.04', name: 'Ubuntu 24.04', distro: 'ubuntu', version: 'Noble Numbat', isLTS: true, defaultUser: 'ubuntu' },
+  { id: 'debian-12', name: 'Debian 12', distro: 'debian', version: 'Bookworm', defaultUser: 'debian' },
+  { id: 'rocky-9', name: 'Rocky Linux 9', distro: 'rocky', version: 'Blue Onyx', defaultUser: 'rocky' },
+  // No public cloud image: install it from an ISO instead.
   { id: 'win-2022', name: 'Windows Server 2022', distro: 'windows', version: 'Standard' },
 ];
+
+/** Default Cloud-Init login user for an image id ('' when unknown). */
+export const defaultUserFor = (id: string) => OS_IMAGES.find(o => o.id === id)?.defaultUser ?? '';
 
 interface OsDropdownProps {
   value: string;
   onSelect: (id: string) => void;
   addAlert: (msg: string, type: string) => void;
+  /** Node whose staged images decide which entries are usable. */
+  node: string;
 }
 
-const OsDropdown = ({ value, onSelect }: OsDropdownProps) => {
+/** Why an image cannot be picked right now, or null if it can. */
+type Availability = { ok: true } | { ok: false; reason: string };
+
+const OsDropdown = ({ value, onSelect, node }: OsDropdownProps) => {
   const [isOpen, setIsOpen] = useState(false);
   const [search, setSearch] = useState('');
+  const cloudImages = useCloudImages(node);
+
+  const availability = (id: string): Availability => {
+    if (cloudImages.data?.iso_only.includes(id) || id === 'win-2022') return { ok: false, reason: 'ISO only' };
+    if (!cloudImages.data) return { ok: true }; // unknown yet: let the backend decide
+    const img = cloudImages.data.images.find(i => i.id === id);
+    if (!img) return { ok: false, reason: 'Not supported' };
+    if (!img.available) return { ok: false, reason: `Not on node (${img.file ?? 'missing'})` };
+    return { ok: true };
+  };
+
+  // Drop a selection that became unusable (other node, image removed).
+  useEffect(() => {
+    if (value && !availability(value).ok) onSelect('');
+  }, [value, cloudImages.data]);
   
   // 1. Create a reference to the dropdown container
   const dropdownRef = useRef<HTMLDivElement>(null);
@@ -117,15 +144,19 @@ const OsDropdown = ({ value, onSelect }: OsDropdownProps) => {
           </div>
 
           <div className="max-h-60 overflow-y-auto p-2 space-y-1">
-            {filteredImages.map((os) => (
+            {filteredImages.map((os) => {
+              const avail = availability(os.id);
+              return (
               <button
                 key={os.id}
                 type="button"
+                disabled={!avail.ok}
+                title={avail.ok ? undefined : avail.reason}
                 onClick={() => {
                   onSelect(os.id);
                   setIsOpen(false);
                 }}
-                className={`w-full flex items-center gap-3 p-2 rounded-xl transition-all ${
+                className={`w-full flex items-center gap-3 p-2 rounded-xl transition-all disabled:opacity-50 disabled:cursor-not-allowed ${
                   value === os.id ? 'bg-blue-50' : 'hover:bg-gray-50'
                 }`}
               >
@@ -134,10 +165,24 @@ const OsDropdown = ({ value, onSelect }: OsDropdownProps) => {
                   <p className={`text-sm font-bold ${value === os.id ? 'text-blue-900' : 'text-gray-800'}`}>{os.name}</p>
                   <p className="text-[10px] text-gray-400 font-medium">{os.version}</p>
                 </div>
+                {!avail.ok && (
+                  <span className="text-[10px] font-bold text-amber-700 bg-amber-50 border border-amber-200 rounded-md px-1.5 py-0.5 mr-1 whitespace-nowrap">
+                    {avail.reason}
+                  </span>
+                )}
                 {value === os.id && <Check size={14} className="text-blue-600 mr-2" />}
               </button>
-            ))}
+              );
+            })}
           </div>
+          {cloudImages.isError && (
+            <p className="px-3 pb-3 text-[10px] text-amber-700 font-medium">Could not check which images are on the node.</p>
+          )}
+          {cloudImages.data && (
+            <p className="px-3 pb-3 text-[10px] text-gray-400 font-medium">
+              Images are read from <span className="font-mono">{cloudImages.data.storage}:import/</span> on the node.
+            </p>
+          )}
         </div>
       )}
     </div>

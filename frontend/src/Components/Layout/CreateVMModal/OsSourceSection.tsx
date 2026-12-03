@@ -1,7 +1,9 @@
-// OsSourceSection.tsx — choose a cloud image (qcow2) or an ISO (file picker / drag-drop / path on the node)
+// OsSourceSection.tsx — choose a cloud image (qcow2) or an ISO (one already on the node, or upload a new one)
 import React, { useState } from 'react';
-import { FileCode, Upload, Check, Terminal } from 'lucide-react';
+import { FileCode, Upload, Check, Disc } from 'lucide-react';
 import OsDropdown from './OsDropdown';
+import { useNodeIsos } from './useNodeProvisioning';
+import IsoFolderScan from './IsoFolderScan';
 
 interface OsSourceSectionProps {
   isoMode: 'qcow2' | 'iso';
@@ -12,8 +14,10 @@ interface OsSourceSectionProps {
   setIsoFile: (file: File | null) => void;
   addAlert: (message: string, type: string) => void;
   isoFileRef: React.RefObject<HTMLInputElement>;
-  isoPath: string;
-  setIsoPath: (path: string) => void;
+  /** Selected ISO on the node (volid), or '' when uploading a file instead. */
+  isoVolid: string;
+  setIsoVolid: (volid: string) => void;
+  node: string;
 }
 
 const fieldBase = 'w-full border rounded-xl px-4 py-2.5 text-sm text-gray-800 bg-white focus:outline-none focus:ring-4 focus:ring-blue-500/10 focus:border-blue-500 transition-all border-gray-200 shadow-sm';
@@ -29,18 +33,23 @@ const OsSourceSection = ({
   setIsoFile,
   addAlert,
   isoFileRef,
-  isoPath,
-  setIsoPath,
+  isoVolid,
+  setIsoVolid,
+  node,
 }: OsSourceSectionProps) => {
-  const [useManualPath, setUseManualPath] = useState(false);
+  const [uploadNew, setUploadNew] = useState(false);
   const [isDragging, setIsDragging] = useState(false);
+  const isos = useNodeIsos(node, isoMode === 'iso');
 
-  // File picker and manual path are mutually exclusive: switching clears the other value
-  const toggleManualPath = () => {
-    if (useManualPath) setIsoPath('');
-    else setIsoFile(null);
-    setUseManualPath(!useManualPath);
+  // Picking an ISO on the node and uploading a file are mutually exclusive: switching clears the other value
+  const toggleUpload = () => {
+    if (uploadNew) setIsoFile(null);
+    else setIsoVolid('');
+    setUploadNew(!uploadNew);
   };
+
+  const formatSize = (bytes?: number) =>
+    bytes ? `${(bytes / 1024 ** 3).toFixed(1)} GB` : '';
 
   const handleDrop = (e: React.DragEvent<HTMLButtonElement>) => {
     e.preventDefault();
@@ -52,6 +61,18 @@ const OsSourceSection = ({
       return;
     }
     setIsoFile(file);
+  };
+
+  // Folder scan results: a file that is already on the node is selected there instead of uploaded again.
+  const pickScannedFile = (file: File) => {
+    setIsoVolid('');
+    setIsoFile(file);
+    setUploadNew(true);
+  };
+  const pickNodeIso = (volid: string) => {
+    setIsoFile(null);
+    setIsoVolid(volid);
+    setUploadNew(false);
   };
 
   return (
@@ -95,11 +116,11 @@ const OsSourceSection = ({
 
       {isoMode === 'qcow2' ? (
         <div className="relative animate-in fade-in slide-in-from-top-2">
-          <OsDropdown value={osVersion} onSelect={setOsVersion} addAlert={addAlert} />
+          <OsDropdown value={osVersion} onSelect={setOsVersion} addAlert={addAlert} node={node} />
         </div>
       ) : (
         <div className="animate-in fade-in slide-in-from-top-2 space-y-3">
-          {!useManualPath ? (
+          {uploadNew ? (
             <button
               type="button"
               onClick={() => isoFileRef.current?.click()}
@@ -114,29 +135,49 @@ const OsSourceSection = ({
               <span className={isoFile ? 'text-sm font-bold text-gray-900' : 'text-sm font-medium text-gray-400'}>
                 {isoFile ? isoFile.name : 'Select or drop .iso image'}
               </span>
+              <span className="text-[10px] text-gray-400 font-medium">Uploaded to the node's local storage when you deploy</span>
             </button>
           ) : (
             <div className="relative">
               <div className="absolute inset-y-0 left-0 pl-3.5 flex items-center pointer-events-none">
-                <Terminal size={18} className="text-gray-400" />
+                <Disc size={18} className="text-gray-400" />
               </div>
-              <input
-                type="text"
-                value={isoPath}
-                onChange={(e) => setIsoPath(e.target.value)}
-                placeholder="/var/lib/vz/template/iso/image.iso"
-                className={`${fieldBase} pl-11`}
-              />
+              <select
+                value={isoVolid}
+                onChange={(e) => setIsoVolid(e.target.value)}
+                disabled={isos.isLoading || isos.isError}
+                className={`${fieldBase} pl-11 cursor-pointer disabled:cursor-not-allowed disabled:bg-gray-50`}
+              >
+                <option value="">
+                  {isos.isLoading ? 'Loading ISOs from the node…'
+                    : isos.isError ? 'Could not list ISOs on the node'
+                    : isos.data?.length ? 'Choose an ISO on the node…'
+                    : 'No ISOs on the node: upload one'}
+                </option>
+                {isos.data?.map(iso => (
+                  <option key={iso.volid} value={iso.volid}>
+                    {iso.name} ({iso.storage}{iso.size ? `, ${formatSize(iso.size)}` : ''})
+                  </option>
+                ))}
+              </select>
             </div>
           )}
-          
+
+          <IsoFolderScan
+            nodeIsos={isos.data}
+            selectedFile={isoFile}
+            onPickFile={pickScannedFile}
+            onPickNodeIso={pickNodeIso}
+            addAlert={addAlert}
+          />
+
           <div className="flex justify-end">
             <button
               type="button"
-              onClick={toggleManualPath}
+              onClick={toggleUpload}
               className="text-[10px] font-bold text-blue-600 uppercase tracking-wider hover:text-blue-700 transition-colors"
             >
-              {useManualPath ? '← Use File Picker' : 'Enter Local Path (Headless/Linux)'}
+              {uploadNew ? '← Choose an ISO on the node' : 'Upload a new ISO'}
             </button>
           </div>
 

@@ -33,3 +33,10 @@ CLAUDE.md
 
 # Git
 .git/
+
+# Cloud-Init scripts written by the backend (may contain secrets)
+shared/*
+!shared/.gitkeep
+
+# Local secrets (Proxmox API token)
+docs/info.txt

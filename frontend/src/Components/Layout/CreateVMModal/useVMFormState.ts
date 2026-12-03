@@ -1,5 +1,6 @@
-import { useState, useMemo } from 'react';
+import { useState, useMemo, useEffect } from 'react';
 import { useDraggable } from '../../../hooks/useDraggable';
+import { defaultUserFor } from './OsDropdown';
 
 export interface NodeOption { id: string; label: string }
 
@@ -34,7 +35,8 @@ export const useVMFormState = (node: string) => {
   const [selectedNode, setSelectedNode] = useState(node);
   const [isoMode, setIsoMode] = useState<'qcow2' | 'iso'>('qcow2');
   const [isoFile, setIsoFile] = useState<File | null>(null);
-  const [isoPath, setIsoPath] = useState('');
+  /** ISO already on the node, as a Proxmox volid (e.g. local:iso/x.iso). Mutually exclusive with isoFile. */
+  const [isoVolid, setIsoVolid] = useState('');
   const [cpus, setCpus] = useState(1);
   const [ram, setRam] = useState(2048);
   const [useUEFI, setUseUEFI] = useState(false);
@@ -47,11 +49,22 @@ export const useVMFormState = (node: string) => {
   const [password, setPassword] = useState('');
   const [isPasswordValid, setIsPasswordValid] = useState(true);
   const [sshKey, setSshKey] = useState('');
+  // Cloud-Init login user: follows the chosen image's default user until the user edits it.
+  const [ciUser, setCiUserRaw] = useState('');
+  const [ciUserTouched, setCiUserTouched] = useState(false);
+  const setCiUser = (user: string) => { setCiUserTouched(true); setCiUserRaw(user); };
   const [optionalOpen, setOptionalOpen] = useState(false);
   const [ciTemplateId, setCiTemplateId] = useState('');
   const [nameError, setNameError] = useState(true);
 
   const nodeOptions = useMemo(() => buildNodeOptions(node), [node]);
+
+  useEffect(() => {
+    if (!ciUserTouched) setCiUserRaw(defaultUserFor(osVersion));
+  }, [osVersion, ciUserTouched]);
+
+  // ISOs are listed per node, so a choice from another node is no longer valid.
+  useEffect(() => { setIsoVolid(''); }, [selectedNode]);
 
   /** Restore every field to its initial value (called when the modal closes). */
   const resetAll = () => {
@@ -61,7 +74,7 @@ export const useVMFormState = (node: string) => {
     setSelectedNode(node);
     setIsoMode('qcow2');
     setIsoFile(null);
-    setIsoPath('');
+    setIsoVolid('');
     setCpus(1);
     setRam(2048);
     setUseUEFI(false);
@@ -74,6 +87,8 @@ export const useVMFormState = (node: string) => {
     setPassword('');
     setIsPasswordValid(true);
     setSshKey('');
+    setCiUserRaw('');
+    setCiUserTouched(false);
     setOptionalOpen(false);
     setCiTemplateId('');
     setNameError(true);
@@ -84,11 +99,11 @@ export const useVMFormState = (node: string) => {
   return {
     state: {
       vmName, setVmName, instanceCount, setInstanceCount, osVersion, setOsVersion,
-      selectedNode, setSelectedNode, isoMode, setIsoMode, isoFile, setIsoFile, isoPath, setIsoPath,
+      selectedNode, setSelectedNode, isoMode, setIsoMode, isoFile, setIsoFile, isoVolid, setIsoVolid,
       cpus, setCpus, ram, setRam, useUEFI, setUseUEFI, serialPort, setSerialPort,
       diskController, setDiskController, diskSizeGb, setDiskSizeGb, extraDisks, setExtraDisks,
       nics, setNics, powerOn, setPowerOn, password, setPassword, isPasswordValid, setIsPasswordValid,
-      sshKey, setSshKey, optionalOpen, setOptionalOpen, ciTemplateId, setCiTemplateId,
+      sshKey, setSshKey, ciUser, setCiUser, optionalOpen, setOptionalOpen, ciTemplateId, setCiTemplateId,
       nameError, setNameError
     },
     nodeOptions,

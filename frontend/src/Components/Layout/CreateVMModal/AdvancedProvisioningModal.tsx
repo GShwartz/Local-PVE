@@ -1,4 +1,4 @@
-import { X, Settings2, Info } from 'lucide-react';
+import { X, Settings2, Info, User, AlertTriangle } from 'lucide-react';
 import CloudInitCard from './CloudInitCard';
 import PasswordCard from './PasswordCard';
 import SSHKeyCard from './SSHKeyCard';
@@ -16,6 +16,14 @@ interface Props {
   setIsPasswordValid: (v: boolean) => void;
   sshKey: string;
   setSshKey: (k: string) => void;
+  ciUser: string;
+  setCiUser: (u: string) => void;
+  /** Cloud-Init only applies to cloud images; in ISO mode these settings are not used. */
+  isoMode: 'qcow2' | 'iso';
+  /** False when the backend has no SNIPPETS_PATH, so custom scripts cannot be delivered. */
+  userDataEnabled: boolean;
+  /** Server's reason when scripts are unavailable. */
+  userDataNote?: string;
 }
 
 const AdvancedProvisioningModal = ({
@@ -31,7 +39,13 @@ const AdvancedProvisioningModal = ({
   password,
   sshKey,
   setSshKey,
+  ciUser,
+  setCiUser,
+  isoMode,
+  userDataEnabled,
+  userDataNote,
 }: Props) => {
+  const cloudInitApplies = isoMode === 'qcow2';
   // Stay mounted while the Create VM form is open and only hide when closed, so the password and
   // confirmation typed here survive closing and reopening this dialog. The parent form unmounts it
   // (clearing everything) when the whole Create VM modal closes.
@@ -77,13 +91,25 @@ const AdvancedProvisioningModal = ({
         <div className="p-8 space-y-8 overflow-y-auto custom-scrollbar bg-[#fcfdfe]">
           
           {/* Info Banner - Optional professional touch */}
-          <div className="flex items-start gap-3 p-4 bg-blue-50/50 border border-blue-100 rounded-2xl">
-            <Info size={18} className="text-blue-500 mt-0.5" />
-            <p className="text-xs text-blue-800 leading-relaxed font-medium">
-              These settings will be applied via <b>Cloud-Init</b> during the initial boot process. 
-              Ensure your selected OS image supports Cloud-Init for these configurations to take effect.
-            </p>
-          </div>
+          {cloudInitApplies ? (
+            <div className="flex items-start gap-3 p-4 bg-blue-50/50 border border-blue-100 rounded-2xl">
+              <Info size={18} className="text-blue-500 mt-0.5" />
+              <p className="text-xs text-blue-800 leading-relaxed font-medium">
+                These settings will be applied via <b>Cloud-Init</b> during the initial boot process. 
+                Ensure your selected OS image supports Cloud-Init for these configurations to take effect.
+              </p>
+            </div>
+          ) : (
+            <div className="flex items-start gap-3 p-4 bg-amber-50 border border-amber-200 rounded-2xl">
+              <AlertTriangle size={18} className="text-amber-600 mt-0.5" />
+              <p className="text-xs text-amber-800 leading-relaxed font-medium">
+                <b>ISO install:</b> Cloud-Init is not used, so these settings are ignored. Set the user and
+                password in the OS installer instead, or switch to a cloud image.
+              </p>
+            </div>
+          )}
+
+          <fieldset disabled={!cloudInitApplies} className={`space-y-8 ${cloudInitApplies ? '' : 'opacity-50'}`}>
 
           <div className="grid grid-cols-1 md:grid-cols-2 gap-8">
             {/* Logic remains identical, but wrapped in consistent spacing */}
@@ -93,11 +119,29 @@ const AdvancedProvisioningModal = ({
                 value={ciTemplateId} 
                 onChange={setCiTemplateId} 
                 onNavigateToCloudInit={onNavigateToCloudInit} 
+                disabledReason={userDataEnabled ? undefined : `${userDataNote ?? 'Custom scripts are unavailable.'} The VM is created without one.`}
               />
             </div>
             
             <div className="space-y-2">
               <label className="text-[11px] font-black text-gray-400 uppercase tracking-widest ml-1">System Access</label>
+              <div className="bg-gray-50/50 rounded-xl border border-gray-100 p-4 space-y-2">
+                <div className="flex items-center gap-2">
+                  <User size={14} className="text-blue-500" />
+                  <span className="text-xs font-bold text-gray-700 uppercase tracking-tight">Login User</span>
+                </div>
+                <input
+                  type="text"
+                  value={ciUser}
+                  onChange={(e) => setCiUser(e.target.value.toLowerCase())}
+                  placeholder="Image default"
+                  maxLength={32}
+                  className="w-full border rounded-lg px-3 py-2 text-sm text-gray-800 bg-white focus:outline-none focus:ring-2 focus:ring-blue-500/20 focus:border-blue-500 transition-all border-gray-200 shadow-sm"
+                />
+                {ciUser !== '' && !/^[a-z_][a-z0-9_-]{0,31}$/.test(ciUser) && (
+                  <p className="text-[10px] text-red-600 font-medium">Use lowercase letters, digits, - or _, starting with a letter or _.</p>
+                )}
+              </div>
               <PasswordCard
                 password={password}
                 onPasswordChange={(pass, valid) => { 
@@ -115,6 +159,7 @@ const AdvancedProvisioningModal = ({
               onSSHKeyChange={setSshKey} 
             />
           </div>
+          </fieldset>
         </div>
 
         {/* Footer - Floating style */}

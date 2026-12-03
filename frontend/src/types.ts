@@ -43,18 +43,45 @@ export interface VMCreate {
   name: string;
   cpus: number;
   ram: number;
+  /** Cloud image id (qcow2 mode) or ISO volid / file name (iso mode). */
   source: string;
   uefi?: boolean;
-  serial0?: string;
+  serial0?: 'socket';
   create_mode?: 'qcow2' | 'iso';
   disk_size?: number;
+  /** Bus name or form label ('VirtIO SCSI', 'VirtIO Block', 'SATA', 'IDE'); the backend normalizes it. */
   disk_controller?: string;
-  extra_disks?: { size: number; storage: string; controller: string }[];
+  extra_disks?: { size: number; storage?: string; controller: string }[];
+  /** net0, net1, ... — replaces the backend's default net0 when given. */
+  nics?: { bridge: string; model: string }[];
+  /** Legacy: added after a default virtio/vmbr0 net0. */
   extra_nics?: { bridge: string; model: string }[];
-  // Sent by the Create VM form; not yet consumed by the backend (VMCreateRequest ignores unknown fields).
+  /** Start the VM once it is created. */
+  start?: boolean;
+  // Cloud-Init: applied in cloud-image (qcow2) mode only.
+  ci_user?: string;
   password?: string;
   ssh_key?: string;
+  /** Written as a vendor-data snippet; ignored by the backend unless SNIPPETS_PATH is configured. */
   user_data?: string;
+}
+
+/** GET /node/{node}/isos */
+export interface NodeIso {
+  volid: string;
+  name: string;
+  storage: string;
+  size?: number;
+}
+
+/** GET /node/{node}/cloud-images */
+export interface CloudImagesInfo {
+  storage: string;
+  images: { id: string; file?: string; volid?: string; available: boolean; default_user?: string; error?: string }[];
+  iso_only: string[];
+  user_data_enabled: boolean;
+  /** Why custom scripts are unavailable (null when they work). */
+  user_data_note?: string | null;
 }
 
 export interface VMUpdate {

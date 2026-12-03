@@ -5,12 +5,15 @@ interface CloudInitCardProps {
   value: string;
   onChange: (id: string) => void;
   onNavigateToCloudInit: () => void;
+  /** When set, the script picker is disabled and this explains why. */
+  disabledReason?: string;
 }
 
 const CloudInitCard: React.FC<CloudInitCardProps> = ({ 
   value, 
   onChange, 
-  onNavigateToCloudInit 
+  onNavigateToCloudInit,
+  disabledReason,
 }) => {
   // Memoize templates to avoid redundant parsing on parent re-renders
   const ciTemplates = useMemo(() => {
@@ -45,7 +48,8 @@ const CloudInitCard: React.FC<CloudInitCardProps> = ({
       <select
         value={value}
         onChange={(e) => onChange(e.target.value)}
-        className={fieldBase}
+        disabled={!!disabledReason}
+        className={`${fieldBase} disabled:bg-gray-50 disabled:cursor-not-allowed`}
       >
         <option value="">Standard OS provisioning</option>
         {ciTemplates.map((t: any) => (
@@ -55,7 +59,10 @@ const CloudInitCard: React.FC<CloudInitCardProps> = ({
         ))}
       </select>
       
-      {value && (
+      {disabledReason && (
+        <p className="text-[10px] text-amber-700 font-medium px-1">{disabledReason}</p>
+      )}
+      {value && !disabledReason && (
         <p className="text-[10px] text-gray-400 font-medium px-1">
           Custom configuration will be applied via user-data.
         </p>
