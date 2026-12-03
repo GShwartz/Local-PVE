@@ -45,11 +45,16 @@ export interface VMCreate {
   ram: number;
   source: string;
   uefi?: boolean;
+  serial0?: string;
   create_mode?: 'qcow2' | 'iso';
   disk_size?: number;
   disk_controller?: string;
   extra_disks?: { size: number; storage: string; controller: string }[];
   extra_nics?: { bridge: string; model: string }[];
+  // Sent by the Create VM form; not yet consumed by the backend (VMCreateRequest ignores unknown fields).
+  password?: string;
+  ssh_key?: string;
+  user_data?: string;
 }
 
 export interface VMUpdate {

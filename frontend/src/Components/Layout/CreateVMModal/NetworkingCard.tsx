@@ -1,5 +1,5 @@
 import React from 'react';
-import { Plus, Trash2, Globe } from 'lucide-react';
+import { Plus, Trash2 } from 'lucide-react';
 
 const NIC_MODELS = ['virtio', 'e1000', 'e1000e', 'rtl8139', 'vmxnet3'];
 const BRIDGE_OPTIONS = ['vmbr0', 'vmbr1', 'vmbr2'];
@@ -14,7 +14,7 @@ const NetworkingCard = ({ nics, setNics }: NetworkingCardProps) => {
     'border border-gray-200 rounded-lg pl-2 pr-7 py-2 text-sm text-gray-800 bg-white focus:outline-none focus:ring-4 focus:ring-blue-500/10 focus:border-blue-500 transition-all w-full appearance-none bg-[url("data:image/svg+xml;charset=UTF-8,%3Csvg%20xmlns%3D%22http%3A%2F%2Fwww.w3.org%2F2000%2Fsvg%22%20width%3D%2212%22%20height%3D%2212%22%20viewBox%3D%220%200%2024%2024%22%20fill%3D%22none%22%20stroke%3D%22%236b7280%22%20stroke-width%3D%222%22%20stroke-linecap%3D%22round%22%20stroke-linejoin%3D%22round%22%3E%3Cpolyline%20points%3D%226%209%2012%2015%2018%209%22%3E%3C%2Fpolyline%3E%3C%2Fsvg%3E")] bg-[length:10px_10px] bg-[right_6px_center] bg-no-repeat';
 
   const cardCls = 'bg-white rounded-2xl border border-gray-200 p-5 space-y-4 shadow-sm hover:shadow-md transition-shadow duration-300 h-full w-full flex flex-col';
-  const cardTitle = 'text-[11px] font-bold text-gray-400 uppercase tracking-widest mb-2 flex items-center gap-2';
+  const cardTitle = 'text-[12px] font-bold text-red-800 uppercase tracking-widest mb-2 flex items-center gap-2';
 
   const handleAddNic = () => {
     setNics(prev => [...prev, { model: 'virtio', bridge: BRIDGE_OPTIONS[0] }]);
@@ -27,7 +27,7 @@ const NetworkingCard = ({ nics, setNics }: NetworkingCardProps) => {
 
   return (
     <div className={cardCls}>
-      <p className="text-xs font-bold text-rose-500 uppercase">Networking</p>
+      <p className={cardTitle}>Networking</p>
 
       <div 
         className="space-y-3 overflow-y-auto overflow-x-hidden pr-2 max-h-[160px] custom-scrollbar"

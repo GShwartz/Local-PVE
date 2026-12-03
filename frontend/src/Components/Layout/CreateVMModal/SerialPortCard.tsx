@@ -1,4 +1,3 @@
-import React from 'react';
 import { Terminal, Shield } from 'lucide-react';
 
 interface SerialPortCardProps {

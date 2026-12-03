@@ -1,4 +1,3 @@
-import React from 'react';
 import { Globe } from 'lucide-react';
 
 interface InstanceIdentityCardProps {
@@ -16,7 +15,7 @@ interface InstanceIdentityCardProps {
 
 const fieldBase = 'w-full border rounded-xl px-4 py-2.5 text-sm text-gray-800 bg-white focus:outline-none focus:ring-4 focus:ring-blue-500/10 focus:border-blue-500 transition-all border-gray-200 shadow-sm';
 const cardCls = 'bg-white rounded-2xl border border-gray-200 p-5 space-y-4 shadow-sm hover:shadow-md transition-shadow duration-300';
-const cardTitle = 'text-xs font-bold text-rose-500 uppercase flex items-center gap-2';
+const cardTitle = 'text-[12px] font-bold text-red-800 uppercase tracking-widest mb-2 flex items-center gap-2';
 
 const InstanceIdentityCard = ({
   vmName,

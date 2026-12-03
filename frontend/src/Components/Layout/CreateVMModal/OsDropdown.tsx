@@ -1,5 +1,5 @@
-import React, { useState, useMemo, useRef, useEffect } from 'react';
-import { Search, Check, ChevronDown, Info } from 'lucide-react';
+import { useState, useMemo, useRef, useEffect } from 'react';
+import { Search, Check, ChevronDown } from 'lucide-react';
 
 interface OsOption {
   id: string;
@@ -73,7 +73,7 @@ const OsDropdown = ({ value, onSelect }: OsDropdownProps) => {
   return (
     // 3. Attach the ref to the outer div
     <div className="relative" ref={dropdownRef}>
-      <label className="block text-xs font-bold text-gray-500 uppercase mb-2 ml-1">
+      <label className="block text-xs font-bold text-gray-700 uppercase mb-2 ml-1">
         Select Image
       </label>
       

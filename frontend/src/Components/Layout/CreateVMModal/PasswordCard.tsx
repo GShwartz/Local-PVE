@@ -2,12 +2,14 @@ import { useState, useEffect } from 'react';
 import { Lock, Eye, EyeOff, ShieldCheck } from 'lucide-react';
 
 interface PasswordCardProps {
+  /** Current password held by the parent form; seeds the fields so a remount never wipes it. */
+  password?: string;
   onPasswordChange: (password: string, isValid: boolean) => void;
 }
 
-const PasswordCard = ({ onPasswordChange }: PasswordCardProps) => {
-  const [password, setPassword] = useState('');
-  const [confirmPassword, setConfirmPassword] = useState('');
+const PasswordCard = ({ password: initialPassword = '', onPasswordChange }: PasswordCardProps) => {
+  const [password, setPassword] = useState(initialPassword);
+  const [confirmPassword, setConfirmPassword] = useState(initialPassword);
   const [showPass, setShowPass] = useState(false);
   const [error, setError] = useState('');
 
