@@ -1,7 +1,6 @@
 import { useState, useEffect } from 'react';
 import { VM, Auth } from '../../../../types';
 import api from '../../../../api';
-import ModalWrapper from './ModalWrapper';
 import DiskWarning from './DiskWarning';
 import DiskForm from './DiskForm';
 import {

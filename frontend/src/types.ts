@@ -271,3 +271,90 @@ export interface VMConfigResponse {
   config: ProxmoxVMConfig;
 }
 
+
+// ── VM firewall (backend Modules/routes/firewall.py) ─────────────────────────
+
+export type FirewallAction = 'ACCEPT' | 'DROP' | 'REJECT';
+
+/** A rule as Proxmox returns it. For type 'group', `action` is the security-group name. */
+export interface FirewallRule {
+  pos: number;
+  type: 'in' | 'out' | 'group';
+  action: string;
+  enable?: number;
+  macro?: string;
+  proto?: string;
+  sport?: string;
+  dport?: string;
+  source?: string;
+  dest?: string;
+  iface?: string;
+  log?: string;
+  comment?: string;
+  'icmp-type'?: string;
+}
+
+/** Absent keys mean the Proxmox default (see FIREWALL_DEFAULTS in Firewall/firewallUtils.ts). */
+export interface FirewallOptions {
+  enable?: number;
+  policy_in?: FirewallAction;
+  policy_out?: FirewallAction;
+  log_level_in?: string;
+  log_level_out?: string;
+  dhcp?: number;
+  ndp?: number;
+  radv?: number;
+  macfilter?: number;
+  ipfilter?: number;
+}
+
+export interface FirewallOverview {
+  options: FirewallOptions;
+  options_digest?: string;
+  rules: FirewallRule[];
+  rules_digest?: string;
+  nics: { name: string; firewall: boolean }[];
+  config_digest?: string;
+  /** null: the account can't read it (needs Sys.Audit). */
+  datacenter_enabled: boolean | null;
+  node_enabled: boolean | null;
+}
+
+/** Admin Firewall page: the datacenter, a node or a security group. */
+export type FirewallScope = 'cluster' | 'node' | 'group';
+
+export interface FirewallScopeData {
+  scope: FirewallScope;
+  name: string | null;
+  /** Datacenter and node only (a security group has rules only). */
+  options?: Record<string, string | number>;
+  options_digest?: string;
+  rules: FirewallRule[];
+  rules_digest?: string;
+  /** Datacenter only: the security groups. */
+  groups?: { name: string; comment: string }[];
+  groups_digest?: string;
+}
+
+export interface FirewallReferences {
+  macros: { name: string; descr: string }[];
+  groups: { name: string; comment: string }[];
+  refs: { type: 'alias' | 'ipset' | string; ref: string; comment: string }[];
+}
+
+/** What the rule form sends (POST/PUT /firewall/rules). Blank fields are cleared on update. */
+export interface FirewallRuleInput {
+  type: 'in' | 'out' | 'group';
+  action: string;
+  enable: boolean;
+  macro?: string;
+  proto?: string;
+  sport?: string;
+  dport?: string;
+  source?: string;
+  dest?: string;
+  iface?: string;
+  log?: string;
+  comment?: string;
+  icmp_type?: string;
+}

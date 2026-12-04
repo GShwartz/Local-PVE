@@ -180,6 +180,28 @@ class DiskMetadata(Base):
     )
 
 
+# ── 6. user_preferences ──────────────────────────────────────────────────────
+class UserPreference(Base):
+    """
+    Small per-user UI settings (e.g. the expanded-row card order), so they follow the user
+    across browsers and re-logins. Keyed by the app username (Proxmox users such as root@pam
+    have no app_users row, hence no FK). One row per (username, key); value is any JSON.
+    """
+    __tablename__ = "user_preferences"
+
+    id: Mapped[int] = mapped_column(Integer, primary_key=True, autoincrement=True)
+    username: Mapped[str] = mapped_column(String(64), nullable=False, index=True)
+    key: Mapped[str] = mapped_column(String(64), nullable=False)
+    value: Mapped[Optional[dict]] = mapped_column(JSONB, nullable=True)
+    updated_at: Mapped[datetime] = mapped_column(
+        DateTime(timezone=True), nullable=False, server_default=func.now(), onupdate=func.now()
+    )
+
+    __table_args__ = (
+        UniqueConstraint("username", "key", name="uq_user_preferences_username_key"),
+    )
+
+
 # ── Future owned-entity template ──────────────────────────────────────────────
 # To add a new user-owned feature (e.g. apps, containers, networks):
 #

@@ -21,8 +21,8 @@ api.interceptors.request.use((config) => {
   return config;
 });
 
-// Deduplication: only one refresh at a time
-let refreshPromise: Promise<RefreshResponse | null> | null = null;
+// Several requests can fail together: send one logout.
+let logoutSent = false;
 
 api.interceptors.response.use(
   (response) => response,
@@ -41,40 +41,17 @@ api.interceptors.response.use(
       return Promise.reject(error);
     }
 
-    // Try to refresh the ticket via admin proxy credentials
+    // The ticket has expired (renewal keeps it fresh while the app is open, so this means the
+    // computer slept or the tab was closed past the 2-hour lifetime). Log out: the old
+    // /auth/refresh fallback logged in as the shared app account, which silently turned a real
+    // Proxmox user (e.g. gil@pve) into someone else with other permissions.
     originalRequest._retry = true;
-
-    if (!refreshPromise) {
-      refreshPromise = (async (): Promise<RefreshResponse | null> => {
-        try {
-          const { data } = await axios.post<RefreshResponse>('http://localhost:8000/auth/refresh');
-          localStorage.setItem('ticket', data.ticket);
-          localStorage.setItem('csrf_token', data.csrf_token);
-          window.dispatchEvent(
-            new CustomEvent('auth:refreshed', {
-              detail: { ticket: data.ticket, csrf_token: data.csrf_token },
-            }),
-          );
-          return data;
-        } catch {
-          window.dispatchEvent(new CustomEvent('auth:logout'));
-          return null;
-        } finally {
-          refreshPromise = null;
-        }
-      })();
+    if (!logoutSent) {
+      logoutSent = true;
+      window.dispatchEvent(new CustomEvent('auth:logout', { detail: { reason: 'expired' } }));
+      window.setTimeout(() => { logoutSent = false; }, 2000);
     }
-
-    const refreshed = await refreshPromise!;
-    if (!refreshed) return Promise.reject(error);
-
-    // Retry original request with fresh credentials
-    originalRequest.params = {
-      ...originalRequest.params,
-      ticket: refreshed.ticket,
-      csrf_token: refreshed.csrf_token,
-    };
-    return api(originalRequest);
+    return Promise.reject(error);
   },
 );
 

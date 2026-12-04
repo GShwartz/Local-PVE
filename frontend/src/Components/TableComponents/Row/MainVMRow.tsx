@@ -25,7 +25,6 @@ const MainVMRow = ({
   requiresVMStopped,
   vmMutation,
   pendingActions,
-  showSnapshots,
   toggleRow,
   auth,
   addAlert,
@@ -102,7 +101,6 @@ const MainVMRow = ({
           vm={vm}
           pendingActions={pendingActions}
           vmMutation={vmMutation}
-          showSnapshots={showSnapshots}
           onToggleRow={() => toggleRow(vm.vmid)}
           auth={auth}
           addAlert={addAlert}

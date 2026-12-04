@@ -158,8 +158,15 @@ app.add_middleware(
 
 # Include console routers
 from Modules.routes.console import router as console_router
+from Modules.routes.firewall import router as firewall_router
+from Modules.routes.preferences import router as preferences_router
+from Modules.routes.pve_users import router as pve_users_router, get_user_admin_service
+from Modules.services.pve_users import UserPayloadError, display_name, to_userid
 # from Modules.routes.console_ws import router as console_ws_router  # Conflicts with main.py WebSocket
 app.include_router(console_router)
+app.include_router(firewall_router)
+app.include_router(preferences_router)
+app.include_router(pve_users_router)
 # app.include_router(console_ws_router)
 
 # Dependency providers
@@ -197,18 +204,35 @@ async def login(
     from fastapi.responses import JSONResponse
 
     auth_response = None
-    role = 'admin'  # default for direct Proxmox users
-
-    # Try Proxmox auth first (handles user@realm style usernames)
+    legacy_login = False
+    role = 'viewer'
+    username = login_data.username.strip()
+    proxmox_userid = None
     try:
-        auth_response = auth.login(login_data.username, login_data.password)
+        # 'gil' -> gil@<PROXMOX_USER_REALM>; 'root@pam' as typed. None: not a valid Proxmox name
+        # (e.g. a legacy app user with a space), so only the legacy check below can match it.
+        proxmox_userid = to_userid(username)
+    except UserPayloadError:
+        pass
+
+    # 1. A real Proxmox user. The app role comes from that user's own privileges, so Proxmox
+    #    enforces it (Administrator -> admin, VM power rights -> operator, else viewer).
+    try:
+        if not proxmox_userid:
+            raise ValueError("not a Proxmox user name")
+        auth_response = await run_in_threadpool(auth.login, proxmox_userid, login_data.password)
+        role = await run_in_threadpool(get_user_admin_service().role_for_ticket, auth_response["ticket"])
+        username = display_name(proxmox_userid)
     except Exception:
-        # Fall back to app-user auth for plain usernames (no '@')
+        # 2. Legacy app user (app_users table): signs in through the shared PROXMOX_USER account,
+        #    with the role stored in the table. User Management can move them to Proxmox users.
+        auth_response = None
         if '@' not in login_data.username:
             app_user = await get_user_by_username(db, login_data.username)
             if app_user and app_user.is_active:
                 if app_user.password_hash == _hash_password(login_data.password):
                     role = app_user.role  # use role from app_users table
+                    legacy_login = True
                     # Authenticate via admin Proxmox account on behalf of the app user
                     proxmox_user = os.getenv('PROXMOX_USER', 'app@pve')
                     proxmox_password = os.getenv('PROXMOX_PASSWORD', '')
@@ -225,9 +249,11 @@ async def login(
 
     if auth_response is None:
         raise HTTPException(status_code=401, detail="Authentication failed")
+    # The Proxmox account the session really acts as.
+    acting_user = os.getenv('PROXMOX_USER', 'app@pve') if legacy_login else proxmox_userid
 
     # Create / resolve user helpers directory
-    user_dir = _get_or_create_user_dir(login_data.username)
+    user_dir = _get_or_create_user_dir(username)
 
     # Store session server-side
     try:
@@ -235,15 +261,16 @@ async def login(
             db,
             proxmox_ticket=auth_response["ticket"],
             proxmox_csrf_token=auth_response["csrf_token"],
-            proxmox_username=login_data.username,
+            proxmox_username=acting_user,
         )
-        await log_action(db, action="login", username=login_data.username,
-                         details={"proxmox_user": login_data.username, "role": role, "user_dir": user_dir})
+        await log_action(db, action="login", username=username,
+                         details={"proxmox_user": acting_user, "role": role, "user_dir": user_dir, "legacy": legacy_login})
     except Exception as e:
         logger.warning(f"Audit log failed for login: {e}")
 
     # Create response with Proxmox cookies for console access
-    response = JSONResponse(content={**auth_response, "role": role, "user_dir": user_dir})
+    response = JSONResponse(content={**auth_response, "role": role, "user_dir": user_dir, "username": username,
+                                     "legacy": legacy_login})
 
     # Set Proxmox authentication cookies for console
     # This allows the console to work without separate Proxmox login

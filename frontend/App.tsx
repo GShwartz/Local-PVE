@@ -15,6 +15,7 @@ import UserManagementView from './src/Components/UserManagement/UserManagementVi
 import AuditLogView from './src/Components/AuditLog/AuditLogView';
 import SettingsView from './src/Components/Settings/SettingsView';
 import IntegrationsView from './src/Components/Integrations/IntegrationsView';
+import FirewallAdminView from './src/Components/Firewall/FirewallAdminView';
 import { Auth, VM } from './src/types';
 
 const NODE = 'pve';
@@ -30,6 +31,7 @@ const pageTitles: Record<Page, string> = {
   audit:        'Audit Log',
   integrations: 'Integrations',
   settings:     'Settings',
+  firewall:     'Firewall',
 };
 
 const fetchVMs = async (node: string): Promise<VM[]> => {
@@ -39,6 +41,7 @@ const fetchVMs = async (node: string): Promise<VM[]> => {
 
 function App() {
   const [auth, setAuth] = useState<Auth | null>(null);
+  const [logoutNotice, setLogoutNotice] = useState<string | null>(null);
   const [loginError, setLoginError] = useState<string | null>(null);
   const queryClient = useQueryClient();
   
@@ -97,7 +100,9 @@ function App() {
       clearActivity();
       setAuth(null);
       const idle = (e as CustomEvent).detail?.reason === 'idle';
-      addAlert(idle ? 'Logged out after 30 minutes of inactivity.' : 'Session expired. Please log in again.', 'warning');
+      const msg = idle ? 'You were signed out after 30 minutes without activity.' : 'Your session expired. Sign in again to continue.';
+      setLogoutNotice(msg); // the login page shows it; the navbar alert line isn't on screen then
+      addAlert(msg, 'warning');
     };
     const onRefreshed = (e: Event) => {
       const { ticket, csrf_token, silent } = (e as CustomEvent).detail;
@@ -124,11 +129,8 @@ function App() {
 
   // Redirect to dashboard if current page is inaccessible
   useEffect(() => {
-    const restricted = role === 'viewer'
-      ? ['users', 'audit', 'settings']
-      : role === 'operator'
-        ? ['users', 'audit', 'settings']
-        : [];
+    // Every page but the dashboard is admin-only.
+    const restricted: Page[] = role === 'admin' ? [] : ['users', 'audit', 'settings', 'integrations', 'firewall'];
     if (restricted.includes(activePage)) setActivePage('dashboard');
   }, [role, activePage]);
 
@@ -161,7 +163,8 @@ function App() {
 
   if (!auth) {
     return (
-      <Login onLoginSuccess={authData => {
+      <Login notice={logoutNotice} onLoginSuccess={authData => {
+        setLogoutNotice(null);
         setAuth(authData);
       }} />
     );
@@ -265,6 +268,10 @@ function App() {
 
             {activePage === 'audit' && role === 'admin' && (
               <AuditLogView />
+            )}
+
+            {activePage === 'firewall' && role === 'admin' && (
+              <FirewallAdminView addAlert={addAlert} />
             )}
 
             {activePage === 'integrations' && role === 'admin' && (

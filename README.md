@@ -2,14 +2,14 @@
 
 A web app for managing virtual machines on a Proxmox VE server. A FastAPI backend talks to the Proxmox API; a React frontend shows the VMs and their controls. PostgreSQL stores app users, an audit log and VM metadata.
 
-> **Security:** the backend has no authentication of its own yet, and roles are enforced only in the browser. Run it on a trusted network only and don't expose port 8000. Details and the fix plan are in [docs/SECURITY_AUDIT.md](docs/SECURITY_AUDIT.md).
+> **Security:** the backend has no authentication of its own yet. Users are real Proxmox users, so Proxmox enforces their roles; older app accounts act through the shared app user, and for them roles are enforced only in the browser. Run it on a trusted network only and don't expose port 8000. Details and the fix plan are in [docs/SECURITY_AUDIT.md](docs/SECURITY_AUDIT.md).
 
 ## Features
 - **VM table:** start, stop, shut down, reboot, suspend and resume, clone, remove. Stop, Shutdown and Suspend ask for confirmation; Remove asks you to type the VM name (with a copy button). Inline CPU and RAM edits, search by name, OS or IP.
 - **Console:** opens in a new tab inside the app (noVNC through a backend relay). It also works for a stopped VM: admins get a Start button and a Power menu (Start, Shutdown, Reboot, Pause/Resume, Reset, Stop).
 - **Create VM:** from an ISO (pick one on the node, or upload one) or from a cloud image staged on the node, with Cloud-Init user, password, SSH keys and custom scripts.
 - **Snapshots, disks and network cards** in each VM's expanded row.
-- **Users and roles** (admin, operator, viewer), an audit log, and settings.
+- **Users and roles** (admin, operator, viewer): users are real Proxmox users who sign in with a plain name (`gil`, not `gil@pve`). Admins create them, change roles, reset passwords and disable or delete them in User Management. Also an audit log, and settings.
 - **Light and dark themes**, and a layout that fits any window size.
 - **Sessions:** the Proxmox ticket renews in the background; you're logged out after 30 minutes without activity.
 
@@ -39,7 +39,7 @@ VERIFY_SSL=false
 DATABASE_URL=postgresql+asyncpg://<user>:<password>@<db-host>:5432/<database>
 ```
 
-Optional: `PROXMOX_IP`, `ISO_IMAGES_PATH`, `QCOW2_IMAGES_PATH`, `CLOUD_IMAGE_STORAGE`, `CLOUD_IMAGE_<ID>`, `SNIPPETS_PATH`, `SNIPPETS_STORAGE`.
+Optional: `PROXMOX_USER_REALM` (the realm for plain-name sign-ins, default `pve`), `PROXMOX_IP`, `ISO_IMAGES_PATH`, `QCOW2_IMAGES_PATH`, `CLOUD_IMAGE_STORAGE`, `CLOUD_IMAGE_<ID>`, `SNIPPETS_PATH`, `SNIPPETS_STORAGE`.
 
 Several services still use the hard-coded address `https://pve.home.lab:8006`, so that name must resolve to your Proxmox server (for example through your hosts file or DNS).
 
@@ -63,6 +63,11 @@ npm run dev
 Open http://localhost:5173. The frontend expects the backend at `http://localhost:8000`.
 
 Don't start the dev server with `--host`: Vite 4's dev server has known vulnerabilities.
+
+### 3. First sign-in and users
+Sign in with a Proxmox administrator (for example `root@pam`), open **User Management** and click **Set up now**. That creates the groups `lpve-admin`, `lpve-operator` and `lpve-viewer`, a `LocalPVEOperator` role and their permissions in Proxmox. Then add users. Each one is a Proxmox user in the `pve` realm and signs in with just their name.
+
+Accounts made with older versions of the app are listed under **Older app accounts** until you move them to Proxmox (pick a password; a name with spaces becomes `worker-1`).
 
 ## Docker
 Copy `.env.example` to `.env` in the repo root and fill it in, then:

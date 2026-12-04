@@ -22,7 +22,6 @@ const ALL_SIZES = [10, 20, 30, 40, 50, 60, 70, 80];
 const DiskExpandModal = ({
   vm,
   node,
-  auth,
   diskKey,
   currentSize,
   isOpen,

@@ -1,5 +1,5 @@
 from pydantic import BaseModel
-from typing import Optional, List
+from typing import Any, Dict, Optional, List
 
 class LoginRequest(BaseModel):
     username: str
@@ -69,3 +69,62 @@ class VMDiskAddRequest(BaseModel):
     size: int
     storage: str
     format: Optional[str] = "qcow2"
+
+
+# ── VM firewall ──────────────────────────────────────────────────────────────
+
+class FirewallRuleRequest(BaseModel):
+    """A VM firewall rule. Blank optional fields are cleared on update (Proxmox `delete=`)."""
+    type: str                      # in | out | group
+    action: str                    # ACCEPT | DROP | REJECT, or the security-group name for type=group
+    enable: bool = True
+    macro: Optional[str] = None
+    proto: Optional[str] = None
+    sport: Optional[str] = None
+    dport: Optional[str] = None
+    source: Optional[str] = None
+    dest: Optional[str] = None
+    iface: Optional[str] = None    # net0, net1, ...
+    log: Optional[str] = None
+    comment: Optional[str] = None
+    icmp_type: Optional[str] = None
+    pos: Optional[int] = None      # add: insert at this position (default: top)
+    digest: Optional[str] = None   # the rules digest the client last read
+
+    def to_rule(self) -> dict:
+        d = self.model_dump(exclude={"pos", "digest", "icmp_type"})
+        d["icmp-type"] = self.icmp_type
+        return d
+
+class FirewallRulePatch(BaseModel):
+    """Move a rule (moveto) or switch it on/off (enable) without touching its other fields."""
+    moveto: Optional[int] = None
+    enable: Optional[bool] = None
+    digest: Optional[str] = None
+
+class FirewallOptionsRequest(BaseModel):
+    enable: Optional[bool] = None
+    policy_in: Optional[str] = None
+    policy_out: Optional[str] = None
+    log_level_in: Optional[str] = None   # "" clears it
+    log_level_out: Optional[str] = None
+    dhcp: Optional[bool] = None
+    ndp: Optional[bool] = None
+    radv: Optional[bool] = None
+    macfilter: Optional[bool] = None
+    ipfilter: Optional[bool] = None
+    digest: Optional[str] = None
+
+class NicFirewallRequest(BaseModel):
+    firewall: bool
+    digest: Optional[str] = None   # the VM config digest the client last read
+
+class FirewallLevelOptionsRequest(BaseModel):
+    """Datacenter or node firewall options: any subset of that level's keys
+    (firewall_payload.OPTION_SPECS). A log level of "" clears it."""
+    options: Dict[str, Any]
+    digest: Optional[str] = None
+
+class SecurityGroupRequest(BaseModel):
+    group: str
+    comment: Optional[str] = None

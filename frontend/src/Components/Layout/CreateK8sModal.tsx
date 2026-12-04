@@ -1,4 +1,4 @@
-import { useState } from 'react';
+import { useEffect, useState } from 'react';
 import { Layers } from 'lucide-react';
 import { useDraggable } from '../../hooks/useDraggable';
 import { useModalSettings } from '../../hooks/useModalSettings';
@@ -71,7 +71,9 @@ const CreateK8sModal = ({ isOpen, closeModal, node, addAlert }: CreateK8sModalPr
     closeModal();
   };
 
-  const { containerRef: dragRef, handleMouseDown: handleDragStart } = useDraggable();
+  const { modalStyle, dragHandleProps, resetPosition } = useDraggable();
+  // Open centred again next time.
+  useEffect(() => { if (!isOpen) resetPosition(); }, [isOpen]); // eslint-disable-line react-hooks/exhaustive-deps
 
   if (!isOpen) return null;
 
@@ -99,14 +101,13 @@ const CreateK8sModal = ({ isOpen, closeModal, node, addAlert }: CreateK8sModalPr
   return (
     <div className="fixed inset-0 z-50 pointer-events-none">
       <div
-        ref={dragRef}
         className="pointer-events-auto bg-white rounded-2xl shadow-2xl border border-gray-300 w-full max-w-sm max-h-[90vh] overflow-y-auto"
-        style={{ position: 'fixed', top: '50%', left: '50%', transform: 'translate(-50%, -50%)' }}
+        style={{ position: 'fixed', top: '50%', left: '50%', transform: `translate(-50%, -50%) ${modalStyle.transform}` }}
       >
         {/* Header — drag handle */}
         <div
           className="flex items-center justify-between px-5 py-4 border-b border-gray-100 sticky top-0 bg-white z-10 cursor-grab active:cursor-grabbing select-none"
-          onMouseDown={handleDragStart}
+          onMouseDown={dragHandleProps.onMouseDown}
         >
           <div className="flex items-center gap-2">
             <div className="w-6 h-6 rounded-md bg-indigo-600 flex items-center justify-center">

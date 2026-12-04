@@ -69,7 +69,7 @@ const refreshThenClear = async (queryClient: any, keys: unknown[][], done: () =>
 };
 
 export const useVMMutation = (
-  auth: Auth,
+  _auth: Auth,
   node: string,
   queryClient: any,
   addAlert: (message: string, type: string) => void,
@@ -187,7 +187,7 @@ export const useVMMutation = (
 };
 
 export const useSnapshotMutation = (
-  auth: Auth,
+  _auth: Auth,
   node: string,
   queryClient: any,
   addAlert: (message: string, type: string) => void,
@@ -240,7 +240,7 @@ export const useSnapshotMutation = (
 };
 
 export const useDeleteSnapshotMutation = (
-  auth: Auth,
+  _auth: Auth,
   node: string,
   queryClient: any,
   addAlert: (message: string, type: string) => void,
@@ -293,7 +293,7 @@ export const useDeleteSnapshotMutation = (
 };
 
 export const useCreateSnapshotMutation = (
-  auth: Auth,
+  _auth: Auth,
   node: string,
   queryClient: any,
   addAlert: (message: string, type: string) => void,
@@ -357,7 +357,7 @@ const createVM = async ({ node, vmCreate }: { node: string; vmCreate: VMCreate }
 };
 
 export const useCreateVMMutation = (
-  auth: Auth,
+  _auth: Auth,
   queryClient: any,
   addAlert: (message: string, type: string) => void,
   closeModal: () => void

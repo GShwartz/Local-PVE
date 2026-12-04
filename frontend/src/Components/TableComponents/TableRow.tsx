@@ -1,5 +1,5 @@
 import { FiChevronUp, FiChevronDown } from 'react-icons/fi';
-import { useQuery, useQueryClient, UseMutationResult } from '@tanstack/react-query';
+import { useQuery, UseMutationResult } from '@tanstack/react-query';
 import { useState, useMemo, useEffect } from 'react';
 import { VM, Auth, Snapshot } from '../../types';
 import { useApplyChanges } from '../../hooks/useApplyChanges';
@@ -75,7 +75,6 @@ const TableRow = ({
   onToggleSelect,
   existingVmNames,
 }: TableRowProps) => {
-  const queryClient = useQueryClient();
 
   // Move applying state to individual row level
   const [isApplying, setIsApplying] = useState(false);
@@ -296,7 +295,6 @@ const TableRow = ({
           auth={auth}
           addAlert={addAlert}
           refreshVMs={refreshVMs}
-          queryClient={queryClient}
           isApplying={isApplying}
           existingVmNames={existingVmNames}
           onResumeHintsChange={setResumeHints}

@@ -15,7 +15,6 @@ interface Params {
 
 export const useRemoveVM = ({
   vm,
-  auth,
   addAlert,
   refreshVMs,
   queryClient,

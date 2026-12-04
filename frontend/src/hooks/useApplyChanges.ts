@@ -19,7 +19,7 @@ export function useApplyChanges(params: {
   setTableApplying: (is: boolean) => void;
   addAlert: (msg: string, type: string) => void;
 }) {
-  const { node, auth, vm, changesToApply, vmMutation, cancelEdit, setChangesToApply, setTableApplying, addAlert } = params;
+  const { node, vm, changesToApply, vmMutation, cancelEdit, setChangesToApply, setTableApplying, addAlert } = params;
   const queryClient = useQueryClient();
 
   const applyChanges = async (e: React.MouseEvent<HTMLButtonElement>) => {
