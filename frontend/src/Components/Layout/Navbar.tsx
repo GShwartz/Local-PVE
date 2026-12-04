@@ -3,12 +3,16 @@ import { FiBell, FiLogOut, FiCheckCircle, FiTrash2, FiUser } from 'react-icons/f
 import { Menu, PanelLeftClose, Server, Sun, Moon } from 'lucide-react';
 import { toggleScheme, useColorScheme } from '../../theme';
 import { Alert } from '../Alerts';
+import AlertStatusLine from './AlertStatusLine';
 import styles from '../../CSS/Navbar.module.css';
 
 interface NavbarProps {
   username?: string;
   onLogout: () => void;
   alertHistory: Alert[];
+  /** Alerts currently showing (each is removed after a few seconds). */
+  liveAlerts?: Alert[];
+  dismissAlert?: (id: string) => void;
   markAsRead: (id: string) => void;
   markAllAsRead: () => void;
   sidebarOpen?: boolean;
@@ -16,7 +20,7 @@ interface NavbarProps {
   onNavigateDashboard?: () => void;
 }
 
-const Navbar = ({ username, onLogout, alertHistory, markAsRead, markAllAsRead, sidebarOpen = true, onToggleSidebar, onNavigateDashboard }: NavbarProps) => {
+const Navbar = ({ username, onLogout, alertHistory, liveAlerts = [], dismissAlert, markAsRead, markAllAsRead, sidebarOpen = true, onToggleSidebar, onNavigateDashboard }: NavbarProps) => {
   const [showHistory, setShowHistory] = useState(false);
   const [order, setOrder] = useState<'newToOld' | 'oldToNew'>('newToOld');
   const [alerts, setAlerts] = useState(alertHistory);
@@ -139,7 +143,8 @@ const Navbar = ({ username, onLogout, alertHistory, markAsRead, markAllAsRead, s
             <div className="flex items-center justify-center w-7 h-7 rounded-lg bg-blue-600 text-white shadow-sm flex-shrink-0">
               <Server size={14} strokeWidth={2.2} />
             </div>
-            <span className="text-sm font-bold text-gray-900 tracking-tight whitespace-nowrap select-none">Local-PVE</span>
+            {/* Wordmark hidden on small screens to leave room for the alert line; the button keeps its title. */}
+            <span className="text-sm font-bold text-gray-900 tracking-tight whitespace-nowrap select-none max-sm:hidden">Local-PVE</span>
           </button>
 
           {/* Sidebar toggle */}
@@ -153,6 +158,13 @@ const Navbar = ({ username, onLogout, alertHistory, markAsRead, markAllAsRead, s
             </button>
           )}
         </div>
+
+        {/* Middle: the newest alert (never over the page content) */}
+        <AlertStatusLine
+          alerts={liveAlerts}
+          onDismiss={(id) => dismissAlert?.(id)}
+          onOpenHistory={() => setShowHistory(true)}
+        />
 
         {/* Right: notifications + username + logout */}
         <div className={styles['navbar-right']}>
@@ -191,8 +203,8 @@ const Navbar = ({ username, onLogout, alertHistory, markAsRead, markAllAsRead, s
 
           <button onClick={onLogout} className={styles['logout-button']} title="Log out">
             <FiLogOut className="text-base" aria-hidden="true" />
-            {/* Icon-only on small screens; the text stays for screen readers. */}
-            <span className="max-sm:sr-only">Logout</span>
+            {/* Icon-only below md (room for the alert line); the text stays for screen readers. */}
+            <span className="max-md:sr-only">Logout</span>
           </button>
 
           {/* History dropdown */}

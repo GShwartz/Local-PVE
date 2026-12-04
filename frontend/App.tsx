@@ -10,7 +10,7 @@ import Login from './src/Components/Login';
 import CreateVMModal from './src/Components/Layout/CreateVMModal';
 import CreateK8sModal from './src/Components/Layout/CreateK8sModal';
 import DeployAppModal from './src/Components/Layout/DeployAppModal';
-import Alerts, { Alert } from './src/Components/Alerts';
+import { Alert } from './src/Components/Alerts';
 import UserManagementView from './src/Components/UserManagement/UserManagementView';
 import AuditLogView from './src/Components/AuditLog/AuditLogView';
 import SettingsView from './src/Components/Settings/SettingsView';
@@ -192,6 +192,8 @@ function App() {
             setAuth(null);
           }}
           alertHistory={alertHistory}
+          liveAlerts={alerts}
+          dismissAlert={dismissAlert}
           markAsRead={markAsRead}
           markAllAsRead={markAllAsRead}
           sidebarOpen={sidebarOpen}
@@ -224,8 +226,6 @@ function App() {
 
         {/* Main content with scale-down effect */}
         <main className={`min-w-0 flex-1 overflow-y-auto bg-gray-50 relative transition-all duration-500 ease-out ${anyModalOpen ? 'scale-[0.985]' : 'scale-100'}`}>
-          <Alerts alerts={alerts} dismissAlert={dismissAlert} />
-
           <div className="p-3 sm:p-6 min-h-full">
             {activePage === 'dashboard' && (
               <>
