@@ -192,6 +192,18 @@ th, td {
 .sidebar-scroll::-webkit-scrollbar-track { background: transparent; }
 .sidebar-scroll::-webkit-scrollbar-thumb { background: var(--lp-gray-200); border-radius: 4px; }
 
+/* ── Confirm dialogs (ConfirmActionDialog) ──
+   Keep scroll gestures over the backdrop or inside the dialog from scrolling the page. */
+dialog.lp-confirm:modal {
+  overscroll-behavior: contain;
+}
+dialog.lp-confirm::backdrop {
+  background: rgb(0 0 0 / 0.4);
+  backdrop-filter: blur(4px);
+  overflow: hidden;
+  overscroll-behavior: contain;
+}
+
 /* ── Popup menus (e.g. the ⋮ "More actions" menu) ──
    Anchored under the trigger, aligned to its end edge, flipping at viewport edges.
    The anchor is set per menu (anchor-name / position-anchor inline). Without anchor

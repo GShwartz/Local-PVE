@@ -369,11 +369,13 @@ const ActionButtons = ({
             disabled={!buttonStates.canStop || activeOperations.has('stop')}
             onClick={handleStop}
             vmStatus={vm.status}
+            vmName={vm.name}
           />
 
           <ShutdownButton
             disabled={!buttonStates.canShutdown}
             onClick={handleShutdown}
+            vmName={vm.name}
           />
 
           <RebootButton

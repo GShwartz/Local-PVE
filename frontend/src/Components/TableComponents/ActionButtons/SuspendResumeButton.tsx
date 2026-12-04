@@ -3,6 +3,7 @@ import { FiLoader, FiPause, FiPlay } from 'react-icons/fi';
 import { VM, Auth, TaskStatus } from '../../../types';
 import { UseMutationResult } from '@tanstack/react-query';
 import ActionButton from './ActionButton';
+import ConfirmActionDialog from './ConfirmActionDialog';
 import api from '../../../api';
 
 interface SuspendResumeButtonProps {
@@ -36,6 +37,7 @@ const SuspendResumeButton: React.FC<SuspendResumeButtonProps> = ({
   onHintsChange,
 }) => {
   const [forceDelay, setForceDelay] = useState(false);
+  const [confirming, setConfirming] = useState(false);
 
   // Proxmox keeps status "running" for a paused VM; the pause is in qmpstatus. (This used to
   // guess "suspended" from a missing IP, so every running VM without a guest agent showed Resume.)
@@ -94,8 +96,15 @@ const SuspendResumeButton: React.FC<SuspendResumeButtonProps> = ({
     return false;
   };
 
-  const handleClick = async (e: React.MouseEvent) => {
+  // Suspend asks first (the guest freezes); Resume runs at once.
+  const handleClick = (e: React.MouseEvent) => {
     e.stopPropagation();
+    if (isButtonDisabled) return;
+    if (action === 'suspend') setConfirming(true);
+    else run();
+  };
+
+  const run = async () => {
     if (isButtonDisabled) return;
 
     // The button shows "Suspending…"/"Resuming…" and the row's progress bar runs until the
@@ -158,6 +167,7 @@ const SuspendResumeButton: React.FC<SuspendResumeButtonProps> = ({
   const inFlightLabel = localSuspended ? 'Resuming…' : 'Suspending…';
 
   return (
+    <>
     <ActionButton
       onClick={handleClick}
       disabled={isButtonDisabled}
@@ -171,6 +181,18 @@ const SuspendResumeButton: React.FC<SuspendResumeButtonProps> = ({
           ? <><FiPlay size={13} aria-hidden="true" /> <span className="lp-btn-label">Resume</span></>
           : <><FiPause size={13} aria-hidden="true" /> <span className="lp-btn-label">Suspend</span></>}
     </ActionButton>
+    {confirming && (
+      <ConfirmActionDialog
+        title="Suspend this VM?"
+        message={<>Pauses <b>{vm.name}</b> in memory. It stops responding, including on the network, until you resume it.</>}
+        confirmLabel="Suspend"
+        icon={FiPause}
+        tone="warning"
+        onConfirm={() => { setConfirming(false); run(); }}
+        onCancel={() => setConfirming(false)}
+      />
+    )}
+    </>
   );
 };
 

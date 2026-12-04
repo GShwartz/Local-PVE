@@ -1,5 +1,6 @@
 import { useState, useEffect, useRef } from 'react';
 import { createPortal } from 'react-dom';
+import { FiCheck, FiCopy } from 'react-icons/fi';
 
 interface RemoveConfirmModalProps {
   vmName: string;
@@ -11,10 +12,26 @@ const RemoveConfirmModal = ({ vmName, onConfirm, onCancel }: RemoveConfirmModalP
   const [inputValue, setInputValue] = useState('');
   const inputRef = useRef<HTMLInputElement>(null);
   const matches = inputValue === vmName;
+  const [copyState, setCopyState] = useState<'idle' | 'copied' | 'failed'>('idle');
+  const copyTimer = useRef<number>();
 
   useEffect(() => {
     inputRef.current?.focus();
+    return () => window.clearTimeout(copyTimer.current);
   }, []);
+
+  // Copy the VM name, then put focus back in the field so Ctrl+V pastes it straight in.
+  const copyName = async () => {
+    window.clearTimeout(copyTimer.current);
+    try {
+      await navigator.clipboard.writeText(vmName);
+      setCopyState('copied');
+      inputRef.current?.focus();
+    } catch {
+      setCopyState('failed'); // clipboard access can be denied
+    }
+    copyTimer.current = window.setTimeout(() => setCopyState('idle'), 2000);
+  };
 
   const handleKeyDown = (e: React.KeyboardEvent) => {
     if (e.key === 'Escape') onCancel();
@@ -48,7 +65,36 @@ const RemoveConfirmModal = ({ vmName, onConfirm, onCancel }: RemoveConfirmModalP
 
         {/* Instruction */}
         <p className="text-sm text-gray-700 mb-3">
-          Type <span className="font-mono font-semibold text-red-600 bg-red-50 px-1 rounded">{vmName}</span> to confirm removal.
+          Type{' '}
+          <span className="inline-flex items-center gap-0.5 align-middle">
+            <span className="font-mono font-semibold text-red-600 bg-red-50 px-1 rounded">{vmName}</span>
+            <span className="relative inline-flex">
+              <button
+                type="button"
+                onClick={copyName}
+                aria-label={`Copy the name ${vmName}`}
+                title="Copy name"
+                className={`inline-flex items-center justify-center min-w-6 min-h-6 rounded-md transition-colors hover:bg-gray-100
+                  focus:outline-none focus-visible:ring-2 focus-visible:ring-blue-500
+                  ${copyState === 'copied' ? 'text-green-600' : copyState === 'failed' ? 'text-red-600' : 'text-gray-500 hover:text-gray-800'}`}
+              >
+                {copyState === 'copied'
+                  ? <FiCheck className="w-3.5 h-3.5" aria-hidden="true" />
+                  : <FiCopy className="w-3.5 h-3.5" aria-hidden="true" />}
+              </button>
+              {/* The bubble is the live region, outside the button so it is announced. Shown with
+                  opacity (not display) so it stays in the accessibility tree. */}
+              <span
+                role="status"
+                className={`pointer-events-none absolute left-1/2 -translate-x-1/2 bottom-full mb-1 whitespace-nowrap
+                  rounded px-1.5 py-0.5 text-[11px] font-medium bg-gray-900 text-gray-50 shadow transition-opacity
+                  ${copyState === 'idle' ? 'opacity-0' : 'opacity-100'}`}
+              >
+                {copyState === 'copied' ? 'Copied' : copyState === 'failed' ? 'Copy failed' : ''}
+              </span>
+            </span>
+          </span>{' '}
+          to confirm removal.
         </p>
 
         {/* Input */}
