@@ -40,3 +40,4 @@ shared/*
 
 # Local secrets (Proxmox API token)
 docs/info.txt
+docs/iso-updates
