@@ -1,10 +1,19 @@
-import React from 'react';
+import React, { Suspense, lazy } from 'react';
 import ReactDOM from 'react-dom/client';
 import { QueryClient, QueryClientProvider } from '@tanstack/react-query';
 import App from '../App.tsx';
 import './CSS/index.css';
 
 const queryClient = new QueryClient();
+
+// `/?console=<vmid>&node=<node>&name=<name>` opens only the VM console (see openProxmoxConsole).
+// Lazy, so noVNC isn't in the main bundle.
+const ConsolePage = lazy(() => import('./Components/Console/ConsolePage'));
+const pageParams = new URLSearchParams(window.location.search);
+const consoleVmid = Number(pageParams.get('console'));
+const consoleTarget = Number.isInteger(consoleVmid) && consoleVmid > 0
+  ? { vmid: consoleVmid, node: pageParams.get('node') || 'pve', name: pageParams.get('name') || undefined }
+  : null;
 
 // Keep the CSS custom property --vh in sync with the actual visible viewport height.
 // This ensures the layout recalculates when DevTools open, the browser chrome
@@ -64,9 +73,15 @@ class ErrorBoundary extends React.Component<
 ReactDOM.createRoot(document.getElementById('root')!).render(
   <React.StrictMode>
     <ErrorBoundary>
-      <QueryClientProvider client={queryClient}>
-        <App />
-      </QueryClientProvider>
+      {consoleTarget ? (
+        <Suspense fallback={null}>
+          <ConsolePage {...consoleTarget} />
+        </Suspense>
+      ) : (
+        <QueryClientProvider client={queryClient}>
+          <App />
+        </QueryClientProvider>
+      )}
     </ErrorBoundary>
   </React.StrictMode>
 );

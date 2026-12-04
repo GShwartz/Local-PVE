@@ -18,7 +18,9 @@ class VNCService:
         self.log_file = log_file
         self.logger = init_logger(self.log_file, __name__)
 
-    def get_vnc_proxy(self, node: str, vmid: int, csrf_token: str, ticket: str) -> dict:
+    def get_vnc_proxy(self, node: str, vmid: int, csrf_token: str, ticket: str, websocket: bool = False) -> dict:
+        """Start a VNC proxy for the VM. websocket=True is for vncwebsocket (the in-app noVNC
+        console); the returned `ticket` is then also the VNC password, and `port` goes to vncwebsocket."""
         from urllib.parse import unquote
         csrf_token = unquote(csrf_token)
         ticket     = unquote(ticket)
@@ -33,8 +35,7 @@ class VNCService:
             "Cookie": f"PVEAuthCookie={ticket}",
         }
         url      = f"{PROXMOX_BASE_URL}/nodes/{node}/qemu/{vmid}/vncproxy"
-        # websocket=0 requests a plain VNC ticket (not a WebSocket upgrade)
-        response = session.post(url, headers=headers, data={"websocket": 0, "generate-password": 0})
+        response = session.post(url, headers=headers, data={"websocket": 1 if websocket else 0, "generate-password": 0})
 
         self.logger.info(f"VNC proxy status: {response.status_code}")
         self.logger.debug(f"VNC proxy response: {response.text[:400]}")

@@ -147,7 +147,7 @@ class VMService:
         if action == "hibernate":
             action = "suspend"
 
-        valid_actions = ["start", "stop", "shutdown", "reboot", "suspend", "resume"]
+        valid_actions = ["start", "stop", "shutdown", "reboot", "reset", "suspend", "resume"]
 
         if action not in valid_actions:
             self.logger.error(f"Invalid action: {action}")

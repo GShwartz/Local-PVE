@@ -1,10 +1,12 @@
 import { useCallback, useEffect, useRef, useState } from 'react';
 import RFB from '@novnc/novnc/lib/rfb';
-import { FiMaximize, FiMonitor, FiRefreshCw } from 'react-icons/fi';
+import { FiMaximize, FiMonitor, FiPause, FiPower, FiRefreshCw, FiRotateCcw, FiSquare } from 'react-icons/fi';
+import type { IconType } from 'react-icons';
 import { ChevronDown, Pause, Play, Power, PowerOff, RotateCcw, RotateCw, Square } from 'lucide-react';
 import api, { API_BASE } from '../../api';
 import { TaskStatus } from '../../types';
 import PopupMenu, { PopupMenuItem } from '../TableComponents/ActionButtons/PopupMenu';
+import ConfirmActionDialog from '../TableComponents/ActionButtons/ConfirmActionDialog';
 
 /*
  * Full-window VM console, opened in its own tab by the row's Console button
@@ -33,9 +35,26 @@ const ACTION_LABEL: Record<Action, string> = {
   start: 'Starting…', shutdown: 'Shutting down…', reboot: 'Rebooting…', suspend: 'Pausing…',
   resume: 'Resuming…', reset: 'Resetting…', stop: 'Stopping…',
 };
-const CONFIRM: Partial<Record<Action, string>> = {
-  stop: 'Force stop this VM? It is like pulling the power plug; unsaved data in the guest is lost.',
-  reset: 'Hard reset this VM? It is like pressing the reset button; unsaved data in the guest is lost.',
+// Actions that ask first, in the same dialog as the VM table's Stop, Shutdown and Suspend.
+const CONFIRM: Partial<Record<Action, {
+  title: string; message: string; label: string; icon: IconType; tone: 'danger' | 'warning';
+}>> = {
+  stop: {
+    title: 'Force stop this VM?', label: 'Stop VM', icon: FiSquare, tone: 'danger',
+    message: 'It stops at once, like pulling the power plug. Unsaved data in the guest is lost. To let the guest close cleanly, use Shutdown.',
+  },
+  reset: {
+    title: 'Hard reset this VM?', label: 'Reset VM', icon: FiRotateCcw, tone: 'danger',
+    message: 'It restarts at once, like pressing the reset button. Unsaved data in the guest is lost.',
+  },
+  shutdown: {
+    title: 'Shut down this VM?', label: 'Shut down', icon: FiPower, tone: 'warning',
+    message: 'Asks the guest OS to shut down. Its services stay unavailable until the VM is started again.',
+  },
+  suspend: {
+    title: 'Pause this VM?', label: 'Pause', icon: FiPause, tone: 'warning',
+    message: 'It freezes in memory and stops responding, including on the network, until you resume it.',
+  },
 };
 const MAX_RETRIES = 8;
 
@@ -283,28 +302,29 @@ const ConsolePage = ({ node, vmid, name }: ConsolePageProps) => {
         </div>
       </header>
 
-      {(confirming || notice) && (
+      {confirming && CONFIRM[confirming] && (() => {
+        const c = CONFIRM[confirming]!;
+        return (
+          <ConfirmActionDialog
+            title={c.title}
+            message={<><b>{label}</b>: {c.message}</>}
+            confirmLabel={c.label}
+            icon={c.icon}
+            tone={c.tone}
+            onConfirm={() => runAction(confirming)}
+            onCancel={() => setConfirming(null)}
+          />
+        );
+      })()}
+
+      {notice && (
         <div
           className={`flex flex-wrap items-center gap-3 px-4 py-2 text-sm border-b animate-in fade-in slide-in-from-top-1 ${
-            confirming || notice?.error ? 'bg-red-50 border-red-200 text-red-800' : 'bg-blue-50 border-blue-200 text-blue-800'
+            notice.error ? 'bg-red-50 border-red-200 text-red-800' : 'bg-blue-50 border-blue-200 text-blue-800'
           }`}
         >
-          {confirming ? (
-            <>
-              <span>{CONFIRM[confirming]}</span>
-              <span className="ml-auto flex gap-2">
-                <button type="button" onClick={() => runAction(confirming)} className="px-3 h-7 rounded-md text-xs font-semibold bg-red-600 text-white hover:bg-red-700">
-                  {confirming === 'stop' ? 'Stop VM' : 'Reset VM'}
-                </button>
-                <button type="button" onClick={() => setConfirming(null)} className={`${btn} h-7`}>Cancel</button>
-              </span>
-            </>
-          ) : (
-            <>
-              <span>{notice?.text}</span>
-              <button type="button" onClick={() => setNotice(null)} className={`ml-auto ${btn} h-7`}>Dismiss</button>
-            </>
-          )}
+          <span>{notice.text}</span>
+          <button type="button" onClick={() => setNotice(null)} className={`ml-auto ${btn} h-7`}>Dismiss</button>
         </div>
       )}
 

@@ -1,4 +1,5 @@
 from fastapi import APIRouter, Depends
+from starlette.concurrency import run_in_threadpool
 from fastapi.responses import RedirectResponse, HTMLResponse
 from Modules.services.vnc_service import VNCService
 from Modules.services.vm_service import VMService
@@ -14,6 +15,27 @@ def get_vnc_service():
     from main import log_file
     return VNCService(log_file=log_file)
 
+@router.post("/console/{node}/{vmid}/vncproxy")
+async def create_console_session(
+    node: str,
+    vmid: int,
+    csrf_token: str,
+    ticket: str,
+    svc: VNCService = Depends(get_vnc_service),
+):
+    """
+    Start a WebSocket VNC session for the in-app console (frontend ConsolePage).
+    The browser then connects to /ws/console/{node}/{vmid} (main.py) with this port and
+    vncticket; the backend relays to Proxmox's vncwebsocket with the PVEAuthCookie, so the
+    browser never needs a Proxmox cookie of its own. The vncticket is also the VNC password.
+    """
+    data = await run_in_threadpool(svc.get_vnc_proxy, node, vmid, csrf_token, ticket, True)
+    return {"port": str(data.get("port", "")), "ticket": data.get("ticket", "")}
+
+
+# Legacy: redirect to Proxmox's own noVNC page. It only works if the browser is also logged in
+# to the Proxmox web UI (it needs a PVEAuthCookie for the Proxmox host, which this app can't set
+# from localhost), otherwise noVNC shows "401: No ticket". The UI no longer uses it.
 @router.get("/console/{node}/{vmid}")
 async def get_console(
     node: str,

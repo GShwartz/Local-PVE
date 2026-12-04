@@ -5,8 +5,10 @@ interface RefreshResponse {
   csrf_token: string;
 }
 
+export const API_BASE = 'http://localhost:8000';
+
 const api = axios.create({
-  baseURL: 'http://localhost:8000',
+  baseURL: API_BASE,
 });
 
 // Request interceptor: inject auth params from localStorage

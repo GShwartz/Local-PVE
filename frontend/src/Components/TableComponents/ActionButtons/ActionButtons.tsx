@@ -402,7 +402,7 @@ const ActionButtons = ({
           <ConsoleButton
             onClick={(e) => {
               e.stopPropagation();
-              openProxmoxConsole(PROXMOX_NODE, vm.vmid, auth.csrf_token, auth.ticket);
+              openProxmoxConsole(PROXMOX_NODE, vm.vmid, vm.name);
             }}
             disabled={!buttonStates.canConsole}
           />

@@ -120,8 +120,24 @@ def _check_image_paths() -> None:
             )
 
 # FastAPI app
+def _ignore_proactor_reset(loop: asyncio.AbstractEventLoop, context: dict) -> None:
+    """
+    Windows only. When a peer resets a socket (a browser closing a console tab or dropping a
+    keep-alive connection, or Proxmox ending a VNC session), the Proactor loop's
+    _call_connection_lost() calls shutdown() on the dead socket and logs
+    "ConnectionResetError: [WinError 10054]" with a traceback. Nothing is wrong (the connection
+    is already gone), so drop exactly that case and pass everything else to the default handler.
+    """
+    exc = context.get("exception")
+    if isinstance(exc, ConnectionResetError) and "_call_connection_lost" in repr(context.get("handle", "")):
+        return
+    loop.default_exception_handler(context)
+
+
 @asynccontextmanager
 async def lifespan(app: FastAPI):
+    if os.name == "nt":
+        asyncio.get_running_loop().set_exception_handler(_ignore_proactor_reset)
     await validate_db_connection()  # abort early with a clear message if DB is unreachable
     await init_db()                 # creates all tables on first run
     _check_image_paths()            # warn if qcow2 / ISO directories are missing
@@ -675,7 +691,8 @@ async def control_vm(
     if action == "hibernate":
         action = "suspend"
 
-    if action not in ["start", "stop", "shutdown", "reboot", "suspend", "resume"]:
+    # reset = hard reset (like the reset button); used by the console's power menu
+    if action not in ["start", "stop", "shutdown", "reboot", "reset", "suspend", "resume"]:
         raise HTTPException(status_code=400, detail="Invalid action")
     result = svc.vm_action(node, vmid, action, csrf_token, ticket)
     try:
@@ -689,71 +706,80 @@ async def websocket_console(
     websocket: WebSocket,
     node: str,
     vmid: int,
-    csrf_token: str = Query(...),
+    port: str = Query(...),
+    vncticket: str = Query(...),
     ticket: str = Query(...),
-    svc: VNCService = Depends(get_vnc_service),
 ):
-    await websocket.accept()
+    """
+    Relay between the in-app noVNC console and Proxmox's vncwebsocket.
+
+    The browser first gets `port` and `vncticket` from POST /console/{node}/{vmid}/vncproxy.
+    Proxmox's vncwebsocket wants both the vncticket and a PVEAuthCookie; the browser can't hold
+    a cookie for the Proxmox host, so the relay adds it from the caller's ticket. noVNC asks
+    for the "binary" subprotocol, and pveproxy wants it too.
+    """
+    requested = [p.strip() for p in websocket.headers.get("sec-websocket-protocol", "").split(",") if p.strip()]
+    await websocket.accept(subprotocol="binary" if "binary" in requested else None)
+
+    if not port.isdigit():
+        await websocket.close(code=1008, reason="Invalid VNC port")
+        return
+
+    host = os.getenv("PROXMOX_HOST", "pve.home.lab")
+    remote_uri = (
+        f"wss://{host}:8006/api2/json/nodes/{quote_plus(node)}/qemu/{vmid}/vncwebsocket"
+        f"?port={port}&vncticket={quote_plus(vncticket)}"
+    )
+    ssl_ctx = ssl.create_default_context()
+    if not os.getenv("VERIFY_SSL", "false").lower().startswith("t"):
+        ssl_ctx.check_hostname = False
+        ssl_ctx.verify_mode = ssl.CERT_NONE
+
     try:
-        # Keep tokens URL-encoded for VNC proxy (maybe it expects encoded tokens)
-        print(f"DEBUG: Using URL-encoded tokens for VNC proxy")
-        print(f"DEBUG: CSRF: {csrf_token[:20]}...")
-        print(f"DEBUG: Ticket: {ticket[:20]}...")
+        async with websockets.connect(
+            remote_uri,
+            extra_headers={"Cookie": f"PVEAuthCookie={ticket}"},
+            subprotocols=["binary"],
+            ssl=ssl_ctx,
+            max_size=None,
+        ) as remote_ws:
+            logger.info(f"Console relay open: node={node} vmid={vmid}")
 
-        # Get VNC proxy data using the main auth credentials
-        vnc_data = svc.get_vnc_proxy(node, vmid, csrf_token, ticket)
-        vnc_port = str(vnc_data.get("port", ""))
-        vnc_ticket = vnc_data.get("ticket", "")
+            async def browser_to_pve():
+                while True:
+                    msg = await websocket.receive()
+                    if msg["type"] == "websocket.disconnect":
+                        return
+                    data = msg.get("bytes")
+                    if data is None:
+                        data = (msg.get("text") or "").encode()
+                    await remote_ws.send(data)
 
-        if not vnc_port or not vnc_ticket:
-            print(f"DEBUG: Failed to get VNC data - Port: {vnc_port}, Ticket: {bool(vnc_ticket)}")
-            await websocket.close(code=1011, reason="Failed to get VNC credentials")
-            return
+            async def pve_to_browser():
+                async for data in remote_ws:
+                    await websocket.send_bytes(data if isinstance(data, bytes) else data.encode())
 
-        remote_uri = (
-            f"wss://{os.getenv('PROXMOX_HOST', 'pve.home.lab')}:8006"
-            f"/api2/json/nodes/{node}/qemu/{vmid}/vncwebsocket"
-            f"?port={vnc_port}&vncticket={quote_plus(vnc_ticket)}"
-        )
-        print(f"DEBUG: WebSocket connecting to Proxmox: {remote_uri}")
-        print(f"DEBUG: Node: {node}, VMID: {vmid}, VNC Port: {vnc_port}")
-
-        # For VNC WebSocket, authentication is handled by the vncticket parameter
-        headers = {}
-        ssl_ctx = None
-        if not os.getenv("VERIFY_SSL", "false").lower().startswith("t"):
-            ssl_ctx = ssl.create_default_context()
-            ssl_ctx.check_hostname = False
-            ssl_ctx.verify_mode = ssl.CERT_NONE
-
-        print(f"DEBUG: Attempting WebSocket connection to Proxmox...")
-        async with websockets.connect(remote_uri, extra_headers=headers, ssl=ssl_ctx) as remote_ws:
-            print(f"DEBUG: Successfully connected to Proxmox VNC WebSocket")
-
-            async def client_to_remote():
-                try:
-                    while True:
-                        data = await websocket.receive_bytes()
-                        await remote_ws.send(data)
-                except WebSocketDisconnect:
-                    print(f"DEBUG: Client disconnected from WebSocket")
-                    pass
-
-            async def remote_to_client():
-                try:
-                    while True:
-                        data = await remote_ws.recv()
-                        if isinstance(data, str):
-                            data = data.encode('utf-8')
-                        await websocket.send_bytes(data)
-                except websockets.exceptions.ConnectionClosed:
-                    print(f"DEBUG: Proxmox WebSocket connection closed")
-                    pass
-
-            await asyncio.gather(client_to_remote(), remote_to_client())
+            tasks = [asyncio.create_task(browser_to_pve()), asyncio.create_task(pve_to_browser())]
+            done, pending = await asyncio.wait(tasks, return_when=asyncio.FIRST_COMPLETED)
+            for t in pending:
+                t.cancel()
+            for t in done:
+                if t.exception() and not isinstance(t.exception(), (WebSocketDisconnect, websockets.exceptions.ConnectionClosed)):
+                    logger.warning(f"Console relay error (vmid={vmid}): {t.exception()!r}")
+            logger.info(f"Console relay closed: node={node} vmid={vmid}")
     except Exception as e:
-        print(f"DEBUG: WebSocket proxy error: {e}")
-        await websocket.close(code=1011, reason=str(e))
+        # e.g. InvalidStatusCode 401 (ticket expired) or a vncticket that has already been used
+        logger.warning(f"Console relay could not connect to Proxmox (vmid={vmid}): {e!r}")
+        try:
+            await websocket.close(code=1011, reason=f"Proxmox console connection failed: {e}"[:120])
+        except Exception:
+            pass
+        return
+
+    try:
+        await websocket.close()
+    except Exception:
+        pass
 
 @app.post("/vm/{node}/qemu/{vmid}/disk/{disk_key}/expand")
 async def expand_disk(
