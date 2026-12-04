@@ -1,6 +1,6 @@
 # Local-PVE: Security and Dependency Audit
 
-**Date:** 2026-12-03 · **Branch:** `NewLook` · **Scope:** `backend/`, `frontend/`, Dockerfiles, `docker-compose.yml`, helper scripts
+**Date:** 2026-12-03, updated 2026-12-04 (see §7) · **Branch:** `NewLook`, now `Upgrade-dec-26` · **Scope:** `backend/`, `frontend/`, Dockerfiles, `docker-compose.yml`, helper scripts
 
 **Method:**
 - `npm audit` and `npm outdated`
@@ -56,7 +56,7 @@
 | **httpx** | *missing* | 0.28.1 | It was imported by `vm_service`, `agent_service` and `Disk/*` but not declared |
 | **websockets** | *missing* | 13.1 | It was imported by `main.py` but not declared. See note below |
 
-**websockets note:** `main.py:681` calls `websockets.connect(..., extra_headers=...)`. websockets 14+ removed that keyword, so on the 15.0.1 version installed locally the VNC WebSocket proxy raises `TypeError`. Pinning 13.1 (no known advisories) restores it. Migrating to `additional_headers` plus websockets ≥ 14 is a deferred change.
+**websockets note:** the console relay in `main.py` (`/ws/console/{node}/{vmid}`) calls `websockets.connect(..., extra_headers=...)`. websockets 14+ removed that keyword, so on the 15.0.1 version installed locally the VNC WebSocket proxy raises `TypeError`. Pinning 13.1 (no known advisories) restores it. Migrating to `additional_headers` plus websockets ≥ 14 is a deferred change.
 
 **Remaining (deferred, need Starlette ≥ 1.3.1, i.e. FastAPI ≥ 0.164):**
 
@@ -130,7 +130,7 @@
 |---|---|---|---|
 | A1 | **No authentication or authorization on any backend endpoint.** Proxmox tickets are passed by the client, but DB-backed endpoints need nothing at all: `GET/POST/PATCH/DELETE /users`, `GET /audit-log`, VM and disk metadata, `POST /user/{dir}/vm-configs`, `/helpers/*` | `backend/main.py` (all routes) | Issue a server-side session (the `user_sessions` table already exists but its `session_id` is never returned) in an HttpOnly cookie. Add a `get_current_user` dependency and `require_role("admin")` on the admin routes |
 | A2 | **`POST /auth/refresh` mints an admin Proxmox ticket for anyone** | `main.py:260-273`; called from `frontend/src/api.ts:47` | Require a valid app session and refresh only that session's ticket |
-| A3 | **Roles are enforced only in the client.** `role` comes from localStorage, defaults to `'admin'` when missing, and `MachinesTable` never receives the role, so viewers see every action | `App.tsx:61,87`, `Login.tsx`, `Sidebar.tsx:29`, `App.tsx:204` | Enforce roles on the backend (A1). Default to `viewer` in the UI |
+| A3 | **Roles are enforced only in the client.** `role` comes from localStorage, defaults to `'admin'` when missing, and `MachinesTable` never receives the role, so viewers see every action | `App.tsx:61,87`, `Login.tsx`, `Sidebar.tsx:29`, `App.tsx:204`, `Console/ConsolePage.tsx` (power controls shown to admins only, 2026-12-04) | Enforce roles on the backend (A1). Default to `viewer` in the UI |
 | A4 | **App-user passwords use unsalted SHA-256** | `main.py:919-920` | Use argon2id (`argon2-cffi`) or bcrypt. Re-hash on next login |
 | A5 | Leaked password (see §2) | `install_postgres.sh`, `Login.tsx` | **Fixed in the working tree.** Rotation still required |
 
@@ -138,13 +138,13 @@
 
 | # | Finding | Location | Fix |
 |---|---|---|---|
-| B1 | Proxmox ticket and CSRF token are sent as **URL query parameters** on every request, end up in access logs, browser history and Referer headers, and are also stored in localStorage | `api.ts:13-20`, `openProxmoxConsole.ts:10`, every backend route signature | Keep tickets server-side, keyed by session (A1). Send the CSRF token as a header |
+| B1 | Proxmox ticket and CSRF token are sent as **URL query parameters** on every request, end up in access logs, browser history and Referer headers, and are also stored in localStorage | `api.ts:13-20`, the console relay URL (`/ws/console/...?ticket=&vncticket=`, built in `Console/ConsolePage.tsx`), every backend route signature. `openProxmoxConsole.ts` no longer puts the ticket in a URL (2026-12-04) | Keep tickets server-side, keyed by session (A1). Send the CSRF token as a header |
 | B2 | **TLS verification is disabled** for all Proxmox calls (`verify=False`, `CERT_NONE`). `VERIFY_SSL` is honoured only in `disk_expand` and the WebSocket proxy | all services, `main.py` | Honour `VERIFY_SSL` everywhere, or point `verify=` at the Proxmox CA bundle |
 | B3 | **Proxmox host is hardcoded** as `https://pve.home.lab:8006` in 9 modules, ignoring `PROXMOX_HOST` | `auth_service.py:9`, `vm_service.py:13`, `snapshot_service.py:8`, `task_service.py:9`, `agent_service.py:5`, `Disk/disk_add.py`, `disk_delete.py`, `disk_activate.py`, `routes/console.py:46` | Build a single `PROXMOX_BASE_URL` from env in one config module |
-| B4 | Console redirect sends the VNC ticket over **plain `http://`** | `routes/console.py:64-68` | Use `https://` |
+| B4 | Console redirect sends the VNC ticket over **plain `http://`** | `routes/console.py` (`GET /console/{node}/{vmid}`) | **No longer used** (2026-12-04): the Console button opens the in-app console, which goes through the backend relay. Remove the route, or use `https://` if it is kept |
 | B5 | Unauthenticated file write: `POST /user/{user_dir}/vm-configs` writes arbitrary JSON into any `user_*` directory. The filename comes from the user-controlled `name` field (`os.path.join` with a `/` or `..` in the name escapes the directory) | `main.py:520-541` | Auth (A1), plus sanitise `vm_name` (`[A-Za-z0-9_-]`) and check the resolved path |
 | B6 | CORS: `allow_credentials=True` with `allow_headers=["*"]` and `expose_headers=["*"]` | `main.py:133-140` | List only the headers that are needed |
-| B7 | Debug `print()`s write token prefixes and full Proxmox WebSocket URLs (including `vncticket`) to stdout | `main.py:650-706` | Remove them, or use the logger at debug level without secrets |
+| B7 | Debug `print()`s write token prefixes and full Proxmox WebSocket URLs (including `vncticket`) to stdout | `main.py` (WebSocket proxy) | **Fixed** (2026-12-04): the relay was rewritten and logs only node and VM ID through the logger |
 | B8 | Default secrets in compose: Harbor `CORE_SECRET`/`JOBSERVICE_SECRET`, `harbor123`, MinIO `minio/minio123`. Postgres is published on `0.0.0.0:5432` | `docker-compose.yml` | Move them to `.env` with no defaults. Bind Postgres to `127.0.0.1` or drop the port mapping |
 
 ### 5.3 Medium / Low
@@ -152,12 +152,12 @@
 | # | Finding | Location |
 |---|---|---|
 | C1 | Blocking `requests` calls and `time.sleep` inside `async def` endpoints stall the event loop. `disk_expand` loops +1 GB with a 1 s sleep each, up to 80 s | `Disk/disk_expand.py`, `disk_delete.py`, all sync services |
-| C2 | ISO upload reads the whole file into memory (`await file.read()`), which is an easy memory DoS | `main.py:499` |
+| C2 | ISO upload reads the whole file into memory (`await file.read()`), which is an easy memory DoS. **Fixed** (2026-12-04): it streams the spooled upload to Proxmox (`VMService.upload_iso`) | `main.py` `/vm/{node}/upload-iso` |
 | C3 | Raw Proxmox error bodies are echoed to clients (`detail=response.text`) | many services |
 | C4 | The `/helpers` file server root resolves to `<repo>/helpers` instead of `backend/helpers` (`dirname(dirname(__file__))`), so the endpoint returns 404. When fixed, make sure `helpers/users` (username → dir map) is not listed | `main.py:970` |
 | C5 | Login logs usernames, and `disk_*` logs full VM configs | services |
 | C6 | `helpers/cloud-init/postgres.sh` sets the postgres password to `'changeme'` | cloud-init script |
-| C7 | `frontend` `react-hot-toast` `<Toaster/>` is never mounted, so login errors are invisible to users | `main.tsx` / `App.tsx` |
+| C7 | `frontend` `react-hot-toast` `<Toaster/>` is never mounted, so login errors are invisible to users. **Fixed for login** (2026-12-04): the login page shows its errors inline | `main.tsx` / `App.tsx` |
 | C8 | `install_postgres.sh` has CRLF line endings and will fail under bash on Linux. It also uses the deprecated `apt-key` | script |
 | C9 | Cookies set from JavaScript (`PVEAuthCookie`, not HttpOnly) are never cleared on logout and never reach the backend | `Login.tsx:21-22` |
 | C10 | No security headers (CSP, X-Frame-Options, etc.) in nginx | `frontend/nginx.conf` |
@@ -167,7 +167,7 @@
 
 ## 6. Applied vs deferred
 
-**Applied in this change set (uncommitted):**
+**Applied on 2026-12-03 (committed in `a04a362`):**
 - `backend/requirements.txt`: new pins, the two missing deps, and CVE floors.
   - Verified: fresh venv install, `pip check` clean, `pip-audit` shows only the deferred Starlette items, the app imports, and `/openapi.json` serves 35 paths.
 - `frontend/package.json` and `package-lock.json`: upgrades and removals, then `npm audit fix`.
@@ -182,3 +182,24 @@
 3. ESLint 8 → 9+ flat config with typescript-eslint
 4. Harbor, harbor-db Postgres 14 → 16+, MinIO pin
 5. All of §5 (authentication first: A1–A4)
+
+---
+
+## 7. Changes since the audit (2026-12-04)
+
+Security-relevant changes on `Upgrade-dec-26` after the 2026-12-03 audit. None of §5 A1–A4 is fixed yet.
+
+| Change | Effect |
+|---|---|
+| `POST /auth/renew` trades the caller's still-valid ticket for a fresh one; the frontend renews every 25 min | Sessions no longer depend on `/auth/refresh` (A2) during normal use. `/auth/refresh` is still open to anyone |
+| Client-side idle logout after 30 min (`src/idleLogout.ts`) | UI only. The ticket stays valid on Proxmox until it expires; real logout needs server sessions (A1) |
+| In-app console: `POST /console/{node}/{vmid}/vncproxy` and the `/ws/console/{node}/{vmid}` relay, which adds `PVEAuthCookie` server-side | The browser no longer needs a Proxmox cookie. The relay only works with a valid Proxmox ticket from the caller, but that ticket and the vncticket travel in the WebSocket query string (B1). The relay checks that `port` is numeric |
+| Console power controls are hidden for non-admins | UI only (A3). The action routes, including the new `reset`, accept any valid ticket |
+| `app@pve` password reset to the `backend/.env` value | Still the shared password from §2 until it is rotated |
+| Create VM payload builder (`vm_create_payload.py`) rejects values that could inject extra Proxmox options and redacts `cipassword`/`sshkeys` in logs | Narrows C5 for Create VM |
+| ISO upload streams to Proxmox (httpx) | Fixes C2 for that route |
+| VM firewall routes (`Modules/routes/firewall.py`: options, rules, per-NIC flag) | Same query-param ticket auth as the rest (B1). Editing is hidden for non-admins in the UI only (A3). `firewall_payload.py` validates every field (ports, addresses, names, single-line comment), so values can't inject extra Proxmox options (narrows C5). Writes pass the Proxmox `digest`, so a concurrent change fails with 409 instead of being overwritten |
+| Datacenter, node and security-group firewall routes (`/firewall/*`) behind an admin-only sidebar page | Same query-param ticket auth (B1). The page is hidden for non-admins in the UI only (A3), but Proxmox itself requires `Sys.Audit`/`Sys.Modify` on the caller's ticket, and `app@pve` has neither, so app users can't read or change them unless that account is granted them. Node and group names are validated before they reach a Proxmox URL; rule and option values are validated per scope (narrows C5) |
+| Per-user UI preferences (`/user/preferences`, table `user_preferences`) | The only DB route that checks the ticket (a live Proxmox ticket, via `GET /version`). It trusts the client-sent `username`, so anyone with a valid ticket can overwrite another user's layout preferences. Keys and usernames are validated; a value is at most 8 KB and a user has at most 50 keys |
+| Sign-in with plain names as real Proxmox users (`gil` → `gil@pve`); User Management creates, re-roles, disables and deletes them in Proxmox (`/proxmox-users*`) | Narrows A3 for these users: their role is a Proxmox group with an ACL, so Proxmox refuses what the role doesn't allow, whatever the browser does. The app's role comes from the user's own privileges, not from the client. User writes run with the caller's ticket, so only Proxmox admins can manage users; the list and setup routes also return 403 to non-admins. Legacy `app_users` accounts still sign in through the shared `PROXMOX_USER` (unsalted SHA-256, A3 unchanged for them) until an admin moves them |
+| The frontend no longer calls `/auth/refresh`; a 401 logs out | Narrows A2 in practice: an expired session can no longer be silently replaced by the shared `app@pve` session. The route itself is still open to anyone |

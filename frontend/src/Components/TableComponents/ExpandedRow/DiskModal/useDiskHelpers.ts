@@ -26,7 +26,7 @@ export const findNextFreeBus = (vm: VM, controller: string): number => {
 export const getVMStatus = async (
   vmid: string | number,
   node: string,
-  auth: Auth
+  _auth: Auth
 ): Promise<VMStatus> => {
   const response = await api.get<{ status: VMStatus }>(`/vm/${node}/qemu/${vmid}/status`);
   return response.data.status;
@@ -36,7 +36,7 @@ export const controlVM = async (
   action: 'start' | 'shutdown',
   vmid: string | number,
   node: string,
-  auth: Auth
+  _auth: Auth
 ) => {
   await api.post(`/vm/${node}/qemu/${vmid}/${action}`);
 };
@@ -62,7 +62,7 @@ export const waitForVMStatus = async (
 export const findMatchingUnusedDisk = async (
   vmid: string | number,
   node: string,
-  auth: Auth
+  _auth: Auth
 ): Promise<string | undefined> => {
   const maxRetries = 10;
   for (let attempt = 1; attempt <= maxRetries; attempt++) {

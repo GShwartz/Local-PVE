@@ -1,4 +1,5 @@
 import { useState, useEffect } from 'react';
+import { useQueryClient } from '@tanstack/react-query';
 import api from '../../../../api';
 import { VM, VMConfigResponse, ProxmoxVMConfig } from '../../../../types';
 import styles from '../../../../CSS/ExpandedArea.module.css';
@@ -26,9 +27,14 @@ interface NetworkingViewProps {
   auth: { csrf_token: string; ticket: string };
   addAlert: (msg: string, type: string) => void;
   refreshVMs: () => void;
+  /** Changes when another card (Firewall) edited a NIC: reload the list. */
+  refreshKey?: number;
 }
 
-const NetworkingView = ({ vm, node, auth, addAlert, refreshVMs }: NetworkingViewProps) => {
+const NetworkingView = ({ vm, node, auth, addAlert, refreshVMs, refreshKey }: NetworkingViewProps) => {
+  const queryClient = useQueryClient();
+  // The Firewall card shows each NIC's firewall flag; reload it after a NIC change here.
+  const invalidateFirewall = () => queryClient.invalidateQueries({ queryKey: ['firewall', node, vm.vmid] });
   const [interfaces, setInterfaces] = useState<NetworkInterface[]>([]);
   const [loading, setLoading] = useState(true);
   const [error, setError] = useState<string | null>(null);
@@ -102,7 +108,7 @@ const NetworkingView = ({ vm, node, auth, addAlert, refreshVMs }: NetworkingView
 
   useEffect(() => {
     fetchNetworking();
-  }, [vm.vmid, node, auth]);
+  }, [vm.vmid, node, auth, refreshKey]);
 
   const handleRefreshClick = () => {
     fetchNetworking(true);
@@ -141,6 +147,7 @@ const NetworkingView = ({ vm, node, auth, addAlert, refreshVMs }: NetworkingView
       addAlert(`${editNIC ? 'Updated' : 'Added'} NIC ${nicKey}`, 'success');
       fetchNetworking(true);
       refreshVMs();
+      invalidateFirewall();
     } catch (err: any) {
       const msg = err.response?.data?.detail || err.message;
       addAlert(`Failed to ${editNIC ? 'edit' : 'add'} NIC: ${msg}`, 'error');
@@ -158,6 +165,7 @@ const NetworkingView = ({ vm, node, auth, addAlert, refreshVMs }: NetworkingView
       addAlert(`Removed NIC ${nicName}`, 'success');
       fetchNetworking(true);
       refreshVMs();
+      invalidateFirewall();
     } catch (err: any) {
       const msg = err.response?.data?.detail || err.message;
       addAlert(`Failed to remove NIC ${nicName}: ${msg}`, 'error');

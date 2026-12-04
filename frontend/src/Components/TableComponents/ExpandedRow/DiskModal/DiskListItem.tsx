@@ -35,8 +35,6 @@ const DiskListItem = ({
   setPendingDiskKey,
   setDeletingDiskKey,
   refreshConfig,
-  hasSnapshots,
-  isOnlyDisk,
 }: DiskListItemProps) => {
   const controller = diskKey.replace(/\d+$/, '') || 'unknown';
   const controllerLabel = controller.toUpperCase();

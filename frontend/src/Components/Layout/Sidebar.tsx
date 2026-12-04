@@ -1,7 +1,7 @@
 import { useState } from 'react';
-import { LayoutDashboard, Users, ClipboardList, Settings, Plus, Github, Linkedin, Globe, ChevronDown, Monitor, Box, Layers, Plug, Rocket, type LucideIcon } from 'lucide-react';
+import { LayoutDashboard, Users, ClipboardList, Settings, Plus, Github, Linkedin, Globe, ChevronDown, Monitor, Box, Layers, Plug, Rocket, ShieldCheck, type LucideIcon } from 'lucide-react';
 
-export type Page = 'dashboard' | 'users' | 'audit' | 'settings' | 'integrations';
+export type Page = 'dashboard' | 'users' | 'audit' | 'settings' | 'integrations' | 'firewall';
 export type Role = 'admin' | 'operator' | 'viewer';
 
 interface SidebarProps {
@@ -21,6 +21,7 @@ interface SidebarProps {
 const allNavItems: { page: Page; label: string; icon: LucideIcon; minRole: Role }[] = [
   { page: 'users',        label: 'User Management', icon: Users,           minRole: 'admin'    },
   { page: 'audit',        label: 'Audit Log',        icon: ClipboardList,   minRole: 'admin'    },
+  { page: 'firewall',     label: 'Firewall',         icon: ShieldCheck,     minRole: 'admin'    },
   { page: 'integrations', label: 'Integrations',     icon: Plug,            minRole: 'admin'    },
   { page: 'settings',     label: 'Settings',         icon: Settings,        minRole: 'admin'    },
 ];
@@ -28,7 +29,7 @@ const allNavItems: { page: Page; label: string; icon: LucideIcon; minRole: Role 
 const roleRank: Record<Role, number> = { viewer: 0, operator: 1, admin: 2 };
 const canAccess = (role: Role, minRole: Role) => roleRank[role] >= roleRank[minRole];
 
-const Sidebar = ({ activePage, onNavigate, onCreateClick, onCreateLXCClick, onCreateK8sClick, onDeployAppClick, isOpen, overlay = false, pageTitle, role = 'admin' }: SidebarProps) => {
+const Sidebar = ({ activePage, onNavigate, onCreateClick, onCreateLXCClick, onCreateK8sClick, onDeployAppClick, isOpen, overlay = false, role = 'admin' }: SidebarProps) => {
   const [vmMenuOpen, setVmMenuOpen] = useState(true);
 
   const visibleNavItems = allNavItems.filter(item => canAccess(role, item.minRole));

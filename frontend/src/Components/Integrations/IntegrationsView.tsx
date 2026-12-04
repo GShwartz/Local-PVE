@@ -1,5 +1,5 @@
 import { useState } from 'react';
-import { Plug, Webhook, Database, Cloud, ArrowLeft, Box, HardDrive, Terminal } from 'lucide-react';
+import { Plug, Cloud, ArrowLeft, Box, HardDrive, Terminal } from 'lucide-react';
 import CloudInitView from './CloudInitView';
 
 interface IntegrationsViewProps {

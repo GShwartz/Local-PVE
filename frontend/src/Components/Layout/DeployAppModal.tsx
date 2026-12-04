@@ -141,7 +141,7 @@ const loadOSList = (): string[] => {
 // ── Deploy mutation ────────────────────────────────────────────────────────────────────────────────
 
 const useDeployMutation = (
-  auth: Auth, queryClient: any,
+  _auth: Auth, queryClient: any,
   addAlert: (msg: string, type: string) => void,
   closeModal: () => void
 ) => {

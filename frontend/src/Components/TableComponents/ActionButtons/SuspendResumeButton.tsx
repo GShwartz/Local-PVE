@@ -27,7 +27,6 @@ interface SuspendResumeButtonProps {
 const SuspendResumeButton: React.FC<SuspendResumeButtonProps> = ({
   vm,
   node,
-  auth,
   vmMutation,
   addAlert,
   refreshVMs,

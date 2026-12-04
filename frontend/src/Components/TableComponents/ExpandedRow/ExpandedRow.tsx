@@ -3,9 +3,10 @@ import { useState } from 'react';
 import SnapshotsView from './SnapshotsComponents/SnapshotsView';
 import DisksView from './DiskModal/DiskView';
 import NetworkingView from './Networking/NetworkingView';
+import FirewallView from './Firewall/FirewallView';
+import ExpandedCards, { type ExpandedCard } from './Cards/ExpandedCards';
 import { VM, Snapshot } from '../../../types';
 import { UseMutationResult } from '@tanstack/react-query';
-import styles from '../../../CSS/ExpandedArea.module.css';
 
 
 interface ExpandedRowProps {
@@ -43,60 +44,88 @@ const ExpandedRow = ({
 }: ExpandedRowProps) => {
   const hasSnapshots = (snapshots?.length ?? 0) > 0;
   const [isAddingDisk, setIsAddingDisk] = useState(false);
+  // Bumped when the Firewall card changes a NIC's firewall flag, so Networking reloads its NICs.
+  const [netRefreshKey, setNetRefreshKey] = useState(0);
 
-  return expandedRows.has(vm.vmid) ? (
+  if (!expandedRows.has(vm.vmid)) return null;
+
+  // The expanded area's cards. The user can re-order them (ExpandedCards / useCardOrder);
+  // this list is the default order. To add a card, add an entry with a new, stable id.
+  const cards: ExpandedCard[] = [
+    {
+      id: 'disks',
+      title: 'Disks',
+      content: (
+        <DisksView
+          vm={vm}
+          node={node}
+          auth={auth}
+          addAlert={addAlert}
+          refreshVMs={refreshVMs}
+          snapshots={snapshots}
+          hasSnapshots={hasSnapshots}
+          setIsAddingDisk={setIsAddingDisk}
+          isAddingDisk={isAddingDisk}
+        />
+      ),
+    },
+    {
+      id: 'networking',
+      title: 'Networking',
+      content: (
+        <NetworkingView
+          vm={vm}
+          node={node}
+          auth={auth}
+          addAlert={addAlert}
+          refreshVMs={refreshVMs}
+          refreshKey={netRefreshKey}
+        />
+      ),
+    },
+    {
+      id: 'snapshots',
+      title: 'Snapshots',
+      visible: snapshotView.has(vm.vmid),
+      content: (
+        <SnapshotsView
+          vm={vm}
+          snapshots={snapshots}
+          snapshotsLoading={snapshotsLoading}
+          snapshotsError={snapshotsError}
+          snapshotMutation={snapshotMutation}
+          deleteSnapshotMutation={deleteSnapshotMutation}
+          createSnapshotMutation={createSnapshotMutation}
+          pendingActions={pendingActions}
+          isAddingDisk={isAddingDisk}
+          node={node}
+          auth={auth}
+          addAlert={addAlert}
+        />
+      ),
+    },
+    {
+      id: 'firewall',
+      title: 'Firewall',
+      fullWidth: true, // the rules table needs the room
+      content: (
+        <FirewallView
+          vm={vm}
+          node={node}
+          addAlert={addAlert}
+          onNicChange={() => setNetRefreshKey((k) => k + 1)}
+        />
+      ),
+    },
+  ];
+
+  return (
     <tr className="relative">
       <td colSpan={13} className="px-2 py-2 align-top relative bg-gray-100">
-        <div className={styles.container}>
-          {/* Disks card */}
-          <div className={styles.column}>
-            <DisksView
-              vm={vm}
-              node={node}
-              auth={auth}
-              addAlert={addAlert}
-              refreshVMs={refreshVMs}
-              snapshots={snapshots}
-              hasSnapshots={hasSnapshots}
-              setIsAddingDisk={setIsAddingDisk}
-              isAddingDisk={isAddingDisk}
-            />
-          </div>
-
-          {/* Networking card */}
-          <div className={styles.column}>
-            <NetworkingView
-              vm={vm}
-              node={node}
-              auth={auth}
-              addAlert={addAlert}
-              refreshVMs={refreshVMs}
-            />
-          </div>
-
-          {/* Snapshots card */}
-          {snapshotView.has(vm.vmid) && (
-            <div className={styles.column}>
-              <SnapshotsView
-                vm={vm}
-                snapshots={snapshots}
-                snapshotsLoading={snapshotsLoading}
-                snapshotsError={snapshotsError}
-                snapshotMutation={snapshotMutation}
-                deleteSnapshotMutation={deleteSnapshotMutation}
-                createSnapshotMutation={createSnapshotMutation}
-                pendingActions={pendingActions}
-                isAddingDisk={isAddingDisk}
-                node={node}
-                auth={auth}
-                addAlert={addAlert}
-              />
-            </div>
-          )}
-        </div>
+        <ExpandedCards cards={cards} label={`Details of VM ${vm.vmid}${vm.name ? ` (${vm.name})` : ''}`} />
       </td>
     </tr>
-  ) : null;
+  );
 };
 
 export default ExpandedRow;

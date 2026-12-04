@@ -181,6 +181,22 @@ th, td {
 .animate-fade-in-up {
   animation: fadeInUp 0.4s ease-out forwards;
 }
+@media (prefers-reduced-motion: reduce) {
+  .animate-fade-in-up { animation: none; }
+}
+
+/* ── Sign-in form (Login.tsx) ──
+   Errors show only after the user has interacted (:user-invalid), never on page load.
+   Login.tsx keeps aria-invalid / aria-describedby in step with the same state. */
+.lp-field-error { display: none; }
+.lp-login-field:has(.lp-login-input:user-invalid) .lp-field-error { display: flex; }
+.lp-login-input:user-invalid {
+  @apply border-red-600 ring-1 ring-inset ring-red-600;
+}
+/* Autofilled fields: a thicker ring as a non-colour cue; keep the browser's own tint. */
+.lp-login-input:autofill {
+  @apply border-blue-500 ring-1 ring-inset ring-blue-500;
+}
 
 .sidebar-scroll {
   overflow-y: auto;
@@ -317,12 +333,14 @@ dialog.lp-confirm::backdrop {
 
 /* Stacked cards. */
 @container vmtable (width < 830px) {
-  .lp-vmtable :is(table, thead, tbody) {
+  /* Child combinators: these must not reach tables nested in an expanded row (Firewall rules). */
+  .lp-vmtable > table,
+  .lp-vmtable > table > :is(thead, tbody) {
     display: block;
   }
 
   /* Header: select-all + sort buttons, wrapping. */
-  .lp-vmtable thead tr {
+  .lp-vmtable > table > thead > tr {
     display: flex;
     flex-wrap: wrap;
     align-items: center;
@@ -425,9 +443,119 @@ dialog.lp-confirm::backdrop {
   }
 
   /* Warning and expanded rows span the card. */
-  .lp-vmtable tbody tr:not(.lp-vmrow),
-  .lp-vmtable tbody tr:not(.lp-vmrow) > td {
+  .lp-vmtable > table > tbody > tr:not(.lp-vmrow),
+  .lp-vmtable > table > tbody > tr:not(.lp-vmrow) > td {
     display: block;
+  }
+}
+
+/* ── Tabs (admin Firewall page) ──
+   One row, never wrapped: the tablist scrolls sideways when the tabs don't fit. The selected
+   tab is styled from aria-selected, with an underline (a border, so forced colours keep it)
+   that takes no space. */
+.lp-tabs {
+  display: flex;
+  gap: 0.25rem;
+  overflow-x: auto;
+  scrollbar-width: thin;
+}
+.lp-tabs > button {
+  position: relative;
+  flex: none;
+  display: inline-flex;
+  align-items: center;
+  gap: 0.375rem;
+  padding: 0.75rem 0.75rem;
+  font-size: 0.875rem;
+  font-weight: 600;
+  white-space: nowrap;
+  @apply text-gray-500;
+}
+.lp-tabs > button:hover {
+  @apply text-gray-900;
+}
+.lp-tabs > button:focus-visible {
+  outline: 2px solid #3b82f6;
+  outline-offset: -4px;
+  border-radius: 0.375rem;
+}
+.lp-tabs > button[aria-selected='true'] {
+  @apply text-blue-700;
+}
+.lp-tabs > button[aria-selected='true']::after {
+  content: '';
+  position: absolute;
+  inset: auto 0.5rem 0;
+  border-block-end: 3px solid currentColor;
+}
+
+/* ── VM firewall card (ExpandedRow/Firewall) ──
+   .lp-fw-layout: Options beside Rules when the card is wide, stacked otherwise.
+   .lp-fw-rules: the rules table never scrolls sideways; below 760 px of its own width each
+   rule becomes a card of "label  value" lines (labels from data-label). It sits inside
+   .lp-vmtable, whose stacked rules (< 830 px) only apply when this one is stacked too. */
+.lp-fw-layout {
+  container: fwlayout / inline-size;
+}
+.lp-fw-layout > div {
+  display: grid;
+  gap: 1.25rem;
+  align-items: start;
+}
+@container fwlayout (width >= 1400px) {
+  .lp-fw-layout > div {
+    grid-template-columns: minmax(16rem, 22rem) minmax(0, 1fr);
+  }
+}
+
+.lp-fw-rules {
+  container: fwrules / inline-size;
+}
+.lp-fw-rules :is(th, td) {
+  text-align: start; /* the global th, td rule centres */
+}
+.lp-fw-rules :is(th, td).lp-fw-actions {
+  text-align: end;
+}
+@container fwrules (width < 760px) {
+  .lp-fw-rules :is(table, tbody, tr, td) {
+    display: block;
+  }
+  .lp-fw-rules thead {
+    display: none;
+  }
+  .lp-fw-rules tbody tr {
+    padding: 0.5rem 0.875rem;
+  }
+  .lp-fw-rules tbody td {
+    padding: 0.2rem 0;
+    max-width: none;
+  }
+  .lp-fw-rules tbody td[data-label] {
+    display: flex;
+    align-items: center;
+    justify-content: space-between;
+    gap: 0.75rem;
+    text-align: end;
+  }
+  .lp-fw-rules tbody td[data-label]::before {
+    content: attr(data-label);
+    flex-shrink: 0;
+    font-family: theme('fontFamily.sans');
+    font-size: 0.6875rem;
+    font-weight: 600;
+    letter-spacing: 0.05em;
+    text-transform: uppercase;
+    color: var(--lp-gray-500);
+  }
+  .lp-fw-rules tbody td[data-label] > * {
+    min-width: 0;
+  }
+  .lp-fw-rules tbody td.lp-fw-actions {
+    display: flex;
+    justify-content: flex-end;
+    gap: 0.25rem;
+    padding-top: 0.375rem;
   }
 }
 
