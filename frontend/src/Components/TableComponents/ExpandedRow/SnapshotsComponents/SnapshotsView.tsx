@@ -108,7 +108,7 @@ const SnapshotsView = ({
   };
 
   return (
-    <div className="w-full flex-1 min-h-[300px] max-h-[600px] overflow-y-auto">
+    <div className="w-full flex-1 min-h-[300px] max-h-[600px] overflow-y-auto overflow-x-hidden">
       {snapshotsLoading && <p className="sr-only">Loading snapshots...</p>}
       {snapshotsError && <p className="text-red-500">Error loading snapshots: {snapshotsError.message}</p>}
 

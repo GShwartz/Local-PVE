@@ -46,20 +46,28 @@ const IPAddressCell = ({ vm }: IPAddressCellProps) => {
   };
 
   const shouldShowCopy = vm.ip_address && vm.ip_address !== 'N/A';
+  // One per line. When the table is narrow only the first is shown, plus "+N" (index.css).
+  const ips = (vm.ip_address || 'N/A').split(',').map(ip => ip.trim()).filter(Boolean);
 
   const hideCopy =
     vm.ip_address === 'N/A' && vm.status === 'stopped';
 
   return (
-    <td className="px-3 py-3 text-center relative">
+    <td data-col="ip" data-label="IP" className="px-3 py-3 text-center relative">
       <div className="flex items-center justify-center gap-1 text-sm text-gray-700">
-        <span className="select-none">{vm.ip_address}</span>
+        <span className="lp-ip-list min-w-0 select-none" title={ips.length > 1 ? ips.join('\n') : undefined}>
+          {ips.map((ip, i) => (
+            <span key={ip} title={ip} className={`lp-ip block ${i > 0 ? 'lp-ip-extra' : ''}`}>{ip}</span>
+          ))}
+          {ips.length > 1 && <span className="lp-ip-more text-xs text-gray-500">+{ips.length - 1} more</span>}
+        </span>
         {shouldShowCopy && !hideCopy && (
           <button
             onClick={handleCopy}
             onMouseEnter={handleMouseEnter}
             onMouseLeave={handleMouseLeave}
-            className="text-gray-400 hover:text-blue-500 p-0.5"
+            aria-label="Copy IP address"
+            className="flex-shrink-0 text-gray-400 hover:text-blue-500 p-0.5"
           >
             <Copy size={14} />
           </button>

@@ -129,8 +129,11 @@ const SuspendResumeButton: React.FC<SuspendResumeButtonProps> = ({
       onClick={handleClick}
       disabled={isButtonDisabled}
       variant={localSuspended ? 'green' : 'yellow'}
+      title={localSuspended ? 'Resume' : 'Suspend'}
     >
-      {localSuspended ? <><FiPlay size={13} /> Resume</> : <><FiPause size={13} /> Suspend</>}
+      {localSuspended
+        ? <><FiPlay size={13} aria-hidden="true" /> <span className="lp-btn-label">Resume</span></>
+        : <><FiPause size={13} aria-hidden="true" /> <span className="lp-btn-label">Suspend</span></>}
     </ActionButton>
   );
 };

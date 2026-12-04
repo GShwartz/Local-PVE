@@ -1,6 +1,7 @@
-import { useState, useRef, useEffect } from 'react';
+import { useId, useRef } from 'react';
 import { FiCopy } from 'react-icons/fi';
 import { ChevronDown, Monitor, HardDrive } from 'lucide-react';
+import PopupMenu from './PopupMenu';
 import ClonePopover from './ClonePopover';
 import DiskClonePopover from './DiskClonePopover';
 
@@ -43,95 +44,62 @@ const CloneButton = ({
   onDiskCloneCancel,
   vmName,
 }: CloneButtonProps) => {
-  const [dropdownOpen, setDropdownOpen] = useState(false);
-  const dropdownRef = useRef<HTMLDivElement>(null);
-
-  // Close dropdown when clicking outside
-  useEffect(() => {
-    if (!dropdownOpen) return;
-    const handle = (e: MouseEvent) => {
-      if (dropdownRef.current && !dropdownRef.current.contains(e.target as Node)) {
-        setDropdownOpen(false);
-      }
-    };
-    document.addEventListener('mousedown', handle);
-    return () => document.removeEventListener('mousedown', handle);
-  }, [dropdownOpen]);
-
-  const baseBtn =
-    'flex items-center gap-1 px-2 py-1.5 text-xs font-semibold rounded transition-colors focus:outline-none disabled:opacity-40 disabled:cursor-not-allowed';
+  // Shared by the menu and the clone-name popover, which both anchor to the Clone button.
+  const triggerRef = useRef<HTMLButtonElement>(null);
+  const anchorName = `--clone-${useId().replace(/[^a-zA-Z0-9_-]/g, '')}`;
 
   return (
-    <div ref={dropdownRef} className="relative inline-flex flex-col items-center">
-      {/* Main split button */}
-      <div className="flex rounded overflow-hidden border border-purple-500/40">
-        {/* Left: label / status */}
-        <button
-          onClick={(e) => { e.stopPropagation(); setDropdownOpen(v => !v); }}
-          disabled={disabled}
-          className={`${baseBtn} bg-purple-600 hover:bg-purple-700 text-white rounded-none border-r border-purple-500/40 pr-2`}
-        >
-          <FiCopy size={12} />
-          {showCloningLabel ? 'Cloning…' : 'Clone'}
-        </button>
-        {/* Right: chevron */}
-        <button
-          onClick={(e) => { e.stopPropagation(); setDropdownOpen(v => !v); }}
-          disabled={disabled}
-          className={`${baseBtn} bg-purple-600 hover:bg-purple-700 text-white rounded-none px-1.5`}
-        >
-          <ChevronDown size={11} className={`transition-transform ${dropdownOpen ? 'rotate-180' : ''}`} />
-        </button>
-      </div>
-
-      {/* Dropdown menu */}
-      {dropdownOpen && !disabled && (
-        <div
-          className="absolute bottom-full mb-1.5 left-0 bg-white border border-gray-300 rounded-lg shadow-lg
-                     z-50 py-1 min-w-[160px]"
-          onClick={e => e.stopPropagation()}
-        >
-          <button
-            onClick={() => { setDropdownOpen(false); onVMCloneToggle(); }}
-            className="w-full flex items-center gap-2 px-3 py-2 text-xs text-gray-700 hover:bg-gray-50
-                       hover:text-gray-900 transition-colors"
-          >
-            <Monitor size={13} className="text-purple-500 flex-shrink-0" />
-            VM Clone
-          </button>
-          <button
-            onClick={() => { setDropdownOpen(false); onDiskCloneToggle(); }}
-            className="w-full flex items-center gap-2 px-3 py-2 text-xs text-gray-700 hover:bg-gray-50
-                       hover:text-gray-900 transition-colors"
-          >
-            <HardDrive size={13} className="text-blue-500 flex-shrink-0" />
-            Disk Only Clone
-          </button>
-        </div>
-      )}
-
-      {/* VM Clone popover — self-positions via its own absolute styles */}
-      {isVMCloning && (
-        <ClonePopover
-          cloneName={cloneName}
-          existingNames={existingNames}
-          onChange={onChange}
-          onConfirm={onVMCloneConfirm}
-          onCancel={onVMCloneCancel}
-        />
-      )}
-
-      {/* Disk Only Clone popover — self-positions via its own absolute styles */}
-      {isDiskCloning && (
-        <DiskClonePopover
-          vmName={vmName}
-          vmDisks={vmDisks}
-          onConfirm={onDiskCloneConfirm}
-          onCancel={onDiskCloneCancel}
-          isLoading={isDiskCloneLoading}
-        />
-      )}
-    </div>
+    <PopupMenu
+      triggerRef={triggerRef}
+      anchorName={anchorName}
+      // flexBasis: the other row buttons are <button>s whose px-3 padding (1.5rem) sets their flex
+      // base size; this <div> slot has none, so without it Clone ends up ~24px narrower than the rest.
+      wrapperClassName="relative flex w-full"
+      wrapperStyle={{ flexBasis: '1.5rem' }}
+      triggerDisabled={disabled}
+      triggerTitle="Clone this VM or one of its disks"
+      triggerStyle={{ height: '30px' }}
+      // Same height, radius, shadow, type and disabled look as ActionButton (the other row buttons).
+      triggerClassName={`lp-action flex w-full min-w-0 items-center justify-center gap-1 rounded-md px-2 text-xs font-semibold
+                         whitespace-nowrap transition-colors duration-150 focus:outline-none
+                         focus-visible:ring-2 focus-visible:ring-blue-500 focus-visible:ring-offset-1
+                         ${disabled
+                           ? 'bg-gray-100 text-gray-400 cursor-not-allowed'
+                           : 'bg-purple-600 text-white shadow-sm hover:bg-purple-700 aria-expanded:bg-purple-700'}`}
+      items={[
+        { key: 'vm', label: 'VM Clone', icon: Monitor, iconClassName: 'text-purple-500', onSelect: onVMCloneToggle },
+        { key: 'disk', label: 'Disk Only Clone', icon: HardDrive, iconClassName: 'text-blue-500', onSelect: onDiskCloneToggle },
+      ]}
+      after={<>
+        {isVMCloning && (
+          <ClonePopover
+            cloneName={cloneName}
+            existingNames={existingNames}
+            onChange={onChange}
+            onConfirm={onVMCloneConfirm}
+            onCancel={onVMCloneCancel}
+            anchorName={anchorName}
+            anchorRef={triggerRef}
+          />
+        )}
+        {/* Portaled, centered dialog. */}
+        {isDiskCloning && (
+          <DiskClonePopover
+            vmName={vmName}
+            vmDisks={vmDisks}
+            onConfirm={onDiskCloneConfirm}
+            onCancel={onDiskCloneCancel}
+            isLoading={isDiskCloneLoading}
+          />
+        )}
+      </>}
+    >
+      {open => (<>
+        <FiCopy size={12} aria-hidden="true" />
+        <span className="lp-btn-label">{showCloningLabel ? 'Cloning…' : 'Clone'}</span>
+        <ChevronDown size={12} aria-hidden="true" className={`-mr-0.5 opacity-80 transition-transform ${open ? 'rotate-180' : ''}`} />
+      </>)}
+    </PopupMenu>
   );
 };
 

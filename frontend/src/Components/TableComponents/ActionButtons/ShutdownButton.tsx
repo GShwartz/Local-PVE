@@ -15,8 +15,9 @@ const ShutdownButton = ({ disabled, onClick }: ShutdownButtonProps) => {
       }}
       disabled={disabled}
       variant="purple"
+      title="Shut down"
     >
-      <FiPower size={13} /> Shutdown
+      <FiPower size={13} aria-hidden="true" /> <span className="lp-btn-label">Shutdown</span>
     </ActionButton>
   );
 };

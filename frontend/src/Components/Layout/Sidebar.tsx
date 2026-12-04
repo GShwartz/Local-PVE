@@ -12,6 +12,8 @@ interface SidebarProps {
   onCreateK8sClick?: () => void;
   onDeployAppClick?: () => void;
   isOpen: boolean;
+  /** Narrow window: the sidebar floats over the content instead of taking space from it. */
+  overlay?: boolean;
   pageTitle: string;
   role?: Role;
 }
@@ -26,16 +28,20 @@ const allNavItems: { page: Page; label: string; icon: LucideIcon; minRole: Role 
 const roleRank: Record<Role, number> = { viewer: 0, operator: 1, admin: 2 };
 const canAccess = (role: Role, minRole: Role) => roleRank[role] >= roleRank[minRole];
 
-const Sidebar = ({ activePage, onNavigate, onCreateClick, onCreateLXCClick, onCreateK8sClick, onDeployAppClick, isOpen, pageTitle, role = 'admin' }: SidebarProps) => {
+const Sidebar = ({ activePage, onNavigate, onCreateClick, onCreateLXCClick, onCreateK8sClick, onDeployAppClick, isOpen, overlay = false, pageTitle, role = 'admin' }: SidebarProps) => {
   const [vmMenuOpen, setVmMenuOpen] = useState(true);
 
   const visibleNavItems = allNavItems.filter(item => canAccess(role, item.minRole));
   const showVmManagement = role !== 'viewer';
 
   return (
-    <aside className={`flex flex-col bg-white border-r border-gray-200 h-full overflow-hidden
-                       transition-[width,min-width,opacity] duration-300 ease-[cubic-bezier(0.4,0,0.2,1)]
-                       ${isOpen ? 'w-60 min-w-[240px] opacity-100' : 'w-0 min-w-0 opacity-0'}`}>
+    <aside
+      // Collapsed: inert, so its links can't be tabbed to while invisible.
+      {...(!isOpen ? { inert: '' } : {})}
+      className={`flex flex-col bg-white border-r border-gray-200 h-full overflow-hidden
+                  transition-[width,min-width,opacity,visibility] duration-300 ease-[cubic-bezier(0.4,0,0.2,1)]
+                  ${overlay ? 'absolute inset-y-0 left-0 z-40 shadow-xl' : ''}
+                  ${isOpen ? 'w-60 min-w-[240px] opacity-100' : 'invisible w-0 min-w-0 opacity-0'}`}>
 
       {/* ── Navigation ── */}
       <nav className="flex-1 px-3 py-3 overflow-y-auto sidebar-scroll space-y-4">

@@ -46,7 +46,7 @@ const DisksView = ({
   };
 
   return (
-    <div className="w-full flex-1 min-h-[300px] max-h-[600px] overflow-y-auto">
+    <div className="w-full flex-1 min-h-[300px] max-h-[600px] overflow-y-auto overflow-x-hidden">
       <div className={styles.cardHeader}>
         <h5 className={styles.cardTitle}>{getHeaderTitle()}</h5>
         <div className="flex-grow flex justify-center">

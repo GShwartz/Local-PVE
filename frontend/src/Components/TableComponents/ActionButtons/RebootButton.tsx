@@ -15,8 +15,9 @@ const RebootButton = ({ disabled, onClick }: RebootButtonProps) => {
       }}
       disabled={disabled}
       variant="yellow"
+      title="Reboot"
     >
-      <FiRotateCw size={13} /> Reboot
+      <FiRotateCw size={13} aria-hidden="true" /> <span className="lp-btn-label">Reboot</span>
     </ActionButton>
   );
 };

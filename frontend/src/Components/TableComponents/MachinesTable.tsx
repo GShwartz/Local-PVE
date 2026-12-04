@@ -114,8 +114,11 @@ const MachinesTable = ({ vms, auth, queryClient, node, addAlert, openConsole }: 
   const displayedVms = useMemo(() => {
     const q = searchQuery.trim().toLowerCase();
     if (!q) return sortedVms;
+    // Name, OS label, or any of the VM's (non-loopback) IPs, e.g. "10.0.0" or "fe80".
     return sortedVms.filter(vm =>
-      vm.name?.toLowerCase().includes(q) || vm.os?.toLowerCase().includes(q)
+      vm.name?.toLowerCase().includes(q)
+      || vm.os?.toLowerCase().includes(q)
+      || vm.ip_address?.toLowerCase().includes(q)
     );
   }, [sortedVms, searchQuery]);
 
@@ -194,7 +197,8 @@ const MachinesTable = ({ vms, auth, queryClient, node, addAlert, openConsole }: 
           type="text"
           value={searchQuery}
           onChange={e => setSearchQuery(e.target.value)}
-          placeholder="Search by name or OS…"
+          placeholder="Search by name, OS or IP…"
+          aria-label="Search VMs by name, OS or IP"
           className="w-full max-w-xs px-3 py-1.5 text-sm bg-white border border-gray-200 rounded-lg text-gray-800 placeholder-gray-400 focus:outline-none focus:ring-2 focus:ring-blue-500/20 focus:border-blue-400"
         />
       </div>
@@ -241,7 +245,9 @@ const MachinesTable = ({ vms, auth, queryClient, node, addAlert, openConsole }: 
         </div>
       )}
 
-      <div className="overflow-x-auto mb-6 bg-white rounded-xl border border-gray-200 shadow-sm">
+      {/* .lp-vmtable is a size container: the table adapts to its own width (index.css), so it never
+          needs to scroll sideways. overflow-x stays as a last-resort guard. */}
+      <div className="lp-vmtable overflow-x-auto mb-6 bg-white rounded-xl border border-gray-200 shadow-sm">
         <table className="w-full text-sm text-gray-700 border-collapse">
           <TableHeader
             sortConfig={sortConfig}

@@ -19,16 +19,20 @@ const Section = ({ title, icon: Icon, children }: { title: string; icon: LucideI
   </div>
 );
 
-/** `stacked` puts the control under the label at full width (for content that wraps, like chip lists). */
+/**
+ * Label left, control right; the control wraps under the label when the card is too narrow
+ * for both. `stacked` always puts it under the label at full width (for content that wraps,
+ * like chip lists).
+ */
 const Field = ({
   label, description, stacked = false, children,
 }: { label: string; description?: string; stacked?: boolean; children: ReactNode }) => (
-  <div className={`py-3 border-b border-gray-100 last:border-0 ${stacked ? 'space-y-2' : 'flex items-start justify-between gap-8'}`}>
-    <div className="min-w-0">
+  <div className={`py-3 border-b border-gray-100 last:border-0 ${stacked ? 'space-y-2' : 'flex flex-wrap items-start justify-between gap-x-6 gap-y-2'}`}>
+    <div className={stacked ? 'min-w-0' : 'min-w-[8rem] flex-1'}>
       <p className="text-sm font-medium text-gray-800">{label}</p>
       {description && <p className="text-xs text-gray-400 mt-0.5">{description}</p>}
     </div>
-    <div className={stacked ? '' : 'flex-shrink-0'}>{children}</div>
+    <div className={stacked ? '' : 'max-w-full flex-shrink-0'}>{children}</div>
   </div>
 );
 
@@ -170,21 +174,21 @@ const SettingsView = ({ addAlert }: SettingsViewProps) => {
   return (
     <div className="animate-fade-in-up max-w-4xl">
       {/* Header */}
-      <div className="flex items-center justify-between mb-6">
+      <div className="flex flex-wrap items-center justify-between gap-3 mb-6">
         <div>
           <h2 className="text-xl font-bold text-gray-900">Settings</h2>
           <p className="text-sm text-gray-500 mt-0.5">Application and connection configuration</p>
         </div>
-        <div className="flex items-center gap-2">
+        <div className="flex flex-wrap items-center gap-2">
           <button
             onClick={handleExportSettings}
-            className="flex items-center gap-2 px-4 py-2 border border-gray-300 rounded-lg text-sm font-medium text-gray-700 hover:bg-gray-50 transition-colors"
+            className="flex items-center gap-2 whitespace-nowrap px-4 py-2 border border-gray-300 rounded-lg text-sm font-medium text-gray-700 hover:bg-gray-50 transition-colors"
           >
             <Download size={15} /> Export Settings
           </button>
           <button
             onClick={handleSave}
-            className="flex items-center gap-2 px-4 py-2 bg-blue-600 hover:bg-blue-700
+            className="flex items-center gap-2 whitespace-nowrap px-4 py-2 bg-blue-600 hover:bg-blue-700
                        text-white rounded-lg text-sm font-semibold transition-colors
                        shadow-sm shadow-blue-200 focus:outline-none focus:ring-2 focus:ring-blue-400 focus:ring-offset-1"
           >
@@ -193,8 +197,8 @@ const SettingsView = ({ addAlert }: SettingsViewProps) => {
         </div>
       </div>
 
-      {/* 2-column grid */}
-      <div className="grid grid-cols-2 gap-4">
+      {/* Two columns when there is room for both at ≥ 22rem, else one. */}
+      <div className="grid gap-4 grid-cols-[repeat(auto-fit,minmax(min(100%,22rem),1fr))]">
 
         {/* Left column */}
         <div>

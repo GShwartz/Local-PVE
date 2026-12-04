@@ -209,10 +209,11 @@ const TableRow = ({
         </tr>
       )}
 
-      <tr className={`group border-b border-gray-100 hover:bg-blue-50/40 transition-colors duration-150 text-sm
+      <tr className={`lp-vmrow group border-b border-gray-100 hover:bg-blue-50/40 transition-colors duration-150 text-sm
                       ${isSelected ? 'bg-blue-50' : ''}`}>
         {/* Checkbox */}
         <td
+          data-col="select"
           className="px-3 py-3 text-center"
           onClick={e => { e.stopPropagation(); onToggleSelect(); }}
         >
@@ -221,12 +222,14 @@ const TableRow = ({
             checked={isSelected}
             onChange={onToggleSelect}
             onClick={e => e.stopPropagation()}
+            aria-label={`Select ${vm.name}`}
             className="w-4 h-4 rounded border-gray-300 text-blue-600 cursor-pointer
                        focus:ring-2 focus:ring-blue-500/30 focus:ring-offset-0 accent-blue-600"
           />
         </td>
 
         <td
+          data-col="toggle"
           className="px-2 py-3 text-center cursor-pointer text-gray-400 group-hover:text-blue-500 transition-colors"
           onClick={() => toggleRow(vm.vmid)}
         >
@@ -237,13 +240,13 @@ const TableRow = ({
           )}
         </td>
 
-        <td className="px-3 py-3 text-center font-semibold text-blue-600">{vm.vmid}</td>
+        <td data-col="id" className="px-3 py-3 text-center font-semibold text-blue-600">{vm.vmid}</td>
 
         <VMNameCell
           {...{ vm, editingVmid, openEditModal, cancelEdit, setChangesToApply, isApplying: isApplyingOrCooldown }}
         />
 
-        <td className="px-3 py-3 text-center">
+        <td data-col="node" className="px-3 py-3 text-center">
           <span className="text-xs font-mono bg-gray-100 text-gray-600 px-1.5 py-0.5 rounded border border-gray-200">
             {vm.node || node}
           </span>
@@ -252,7 +255,7 @@ const TableRow = ({
         {/* Use masked VM for IP address display */}
         <IPAddressCell vm={maskedVM} />
 
-        <td className="px-3 py-3 text-center text-gray-600">{vm.os}</td>
+        <td data-col="os" className="px-3 py-3 text-center text-gray-600">{vm.os}</td>
 
         <CPUCell
           {...{ vm, editingVmid, openEditModal, cancelEdit, setChangesToApply, isApplying: isApplyingOrCooldown }}
@@ -264,7 +267,7 @@ const TableRow = ({
 
         <HDDCell hdd_sizes={vm.hdd_sizes} />
 
-        <td className="px-2 py-1 text-center">
+        <td data-col="config" className="px-2 py-1 text-center">
           <ApplyButton
             onClick={handleApplyWithCooldown}
             hasChanges={hasChanges}
@@ -273,7 +276,7 @@ const TableRow = ({
           />
         </td>
 
-        <td className="px-2 py-3 text-center narrow-col">
+        <td data-col="state" className="px-2 py-3 text-center narrow-col">
           {/* Use masked status for StatusBadge */}
           <StatusBadge
             status={maskedVM.status}

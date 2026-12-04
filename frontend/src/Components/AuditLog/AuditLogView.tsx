@@ -68,7 +68,7 @@ const AuditLogView = () => {
   return (
     <div className="animate-fade-in-up">
       {/* Header */}
-      <div className="flex items-center justify-between mb-6">
+      <div className="flex flex-wrap items-center justify-between gap-3 mb-6">
         <div>
           <h2 className="text-xl font-bold text-gray-900">Audit Log</h2>
           <p className="text-sm text-gray-500 mt-0.5">Track all state-changing actions across the platform</p>
@@ -131,8 +131,8 @@ const AuditLogView = () => {
         </div>
       </div>
 
-      {/* Table */}
-      <div className="bg-white rounded-xl border border-gray-200 shadow-sm overflow-hidden">
+      {/* Table. lp-fit-table: stacks into labeled rows when narrow (index.css). */}
+      <div className="lp-fit-table bg-white rounded-xl border border-gray-200 shadow-sm overflow-hidden">
         {isLoading && (
           <div className="flex justify-center items-center py-16">
             <div className="animate-spin rounded-full h-8 w-8 border-b-2 border-blue-500" />
@@ -178,7 +178,7 @@ const AuditLogView = () => {
                         onClick={() => hasDetails && setExpandedId(isExpanded ? null : entry.id)}
                       >
                         {/* Expand toggle */}
-                        <td className="pl-4 pr-2 py-3 w-8">
+                        <td className="lp-fit-aside pl-4 pr-2 py-3 w-8">
                           {hasDetails && (
                             <span className="text-gray-400">
                               {isExpanded ? <ChevronUp size={14} /> : <ChevronDown size={14} />}
@@ -186,32 +186,32 @@ const AuditLogView = () => {
                           )}
                         </td>
                         {/* Timestamp */}
-                        <td className="px-4 py-3 text-xs text-gray-500 whitespace-nowrap">
+                        <td data-label="Time" className="px-4 py-3 text-xs text-gray-500 whitespace-nowrap">
                           {new Date(entry.timestamp).toLocaleString(undefined, {
                             month: 'short', day: 'numeric',
                             hour: '2-digit', minute: '2-digit', second: '2-digit',
                           })}
                         </td>
                         {/* Action badge */}
-                        <td className="px-4 py-3">
+                        <td data-label="Action" className="px-4 py-3">
                           <span className={`inline-flex items-center px-2.5 py-1 rounded-full text-xs font-semibold ${actionBadge}`}>
                             {entry.action}
                           </span>
                         </td>
                         {/* Node */}
-                        <td className="px-4 py-3 text-gray-600 text-xs">
+                        <td data-label="Node" className="px-4 py-3 text-gray-600 text-xs">
                           {entry.node ?? <span className="text-gray-300">—</span>}
                         </td>
                         {/* VM ID */}
-                        <td className="px-4 py-3 text-gray-600 text-xs font-mono">
+                        <td data-label="VM ID" className="px-4 py-3 text-gray-600 text-xs font-mono">
                           {entry.vmid ?? <span className="text-gray-300">—</span>}
                         </td>
                         {/* Username */}
-                        <td className="px-4 py-3 text-gray-600 text-xs">
+                        <td data-label="User" className="px-4 py-3 text-gray-600 text-xs">
                           {entry.username ?? <span className="text-gray-300 italic">anonymous</span>}
                         </td>
                         {/* Status */}
-                        <td className="px-4 py-3">
+                        <td data-label="Status" className="px-4 py-3">
                           <span className={`inline-flex items-center gap-1.5 px-2 py-0.5 rounded-full text-xs font-semibold
                             ${entry.status === 'success' ? 'bg-green-100 text-green-700' : 'bg-red-100 text-red-700'}`}
                           >

@@ -4,17 +4,17 @@
   align-items: stretch;
   gap: 1.5rem;
   padding: 1.5rem;
-  flex-wrap: nowrap;
+  /* Cards wrap onto new lines instead of scrolling sideways when the row is narrow. */
+  flex-wrap: wrap;
   width: 100%;
   position: relative;
-  overflow-x: auto;
 }
 
 .column {
   flex: 1 1 0%;
   display: flex;
   flex-direction: column;
-  min-width: 280px;
+  min-width: min(280px, 100%);
   @apply bg-gray-50 border border-gray-200;
   border-radius: 0.75rem;
   padding: 1.25rem;
@@ -39,7 +39,7 @@
 
 /* Unified button styling */
 .button {
-  @apply inline-flex items-center justify-center gap-2 px-4 py-2 text-xs font-semibold rounded-lg transition-all duration-200 border border-transparent shadow-sm transform hover:scale-[1.02] active:scale-[0.98];
+  @apply inline-flex items-center justify-center gap-2 px-4 py-2 text-xs font-semibold rounded-lg transition-all duration-200 border border-transparent shadow-sm transform active:scale-[0.98];
   height: 34px;
   min-width: 80px;
 }
@@ -65,13 +65,13 @@
 }
 
 .button-disabled {
-  @apply bg-gray-100 text-gray-400 cursor-not-allowed opacity-70 hover:scale-100 shadow-none border-gray-200;
+  @apply bg-gray-100 text-gray-400 cursor-not-allowed opacity-70 shadow-none border-gray-200;
   pointer-events: none;
 }
 
 /* Smaller button variant for networking actions */
 .button-small {
-  @apply inline-flex items-center justify-center gap-1 px-2 py-1 text-xs font-semibold rounded transition-all duration-200 border border-transparent shadow-sm transform hover:scale-[1.02] active:scale-[0.98];
+  @apply inline-flex items-center justify-center gap-1 px-2 py-1 text-xs font-semibold rounded transition-all duration-200 border border-transparent shadow-sm transform active:scale-[0.98];
   height: 24px;
   min-width: 50px;
 }
@@ -97,7 +97,7 @@
 }
 
 .button-small-disabled {
-  @apply bg-gray-100 text-gray-500 cursor-not-allowed hover:scale-100 shadow-none border-gray-200;
+  @apply bg-gray-100 text-gray-500 cursor-not-allowed shadow-none border-gray-200;
   pointer-events: none;
 }
 

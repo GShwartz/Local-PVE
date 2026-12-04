@@ -1,4 +1,5 @@
 import { useState, useEffect, useRef } from 'react';
+import { createPortal } from 'react-dom';
 
 interface RemoveConfirmModalProps {
   vmName: string;
@@ -20,7 +21,9 @@ const RemoveConfirmModal = ({ vmName, onConfirm, onCancel }: RemoveConfirmModalP
     if (e.key === 'Enter' && matches) onConfirm();
   };
 
-  return (
+  // Portal to <body>: the table sits inside transformed ancestors, which would make this
+  // fixed overlay cover only the content area instead of the viewport.
+  return createPortal(
     <div
       className="fixed inset-0 z-[9999] flex items-center justify-center bg-black/40 backdrop-blur-sm"
       onClick={onCancel}
@@ -80,7 +83,8 @@ const RemoveConfirmModal = ({ vmName, onConfirm, onCancel }: RemoveConfirmModalP
           </button>
         </div>
       </div>
-    </div>
+    </div>,
+    document.body,
   );
 };
 

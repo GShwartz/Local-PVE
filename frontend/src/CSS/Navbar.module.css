@@ -7,11 +7,11 @@
 }
 
 .navbar-container {
-  @apply w-full flex justify-between items-center px-6;
+  @apply w-full flex justify-between items-center gap-2 px-3 sm:px-6;
 }
 
 .navbar-left {
-  @apply flex items-center gap-3;
+  @apply flex items-center gap-1 sm:gap-3 min-w-0;
 }
 
 .navbar-title {
@@ -19,27 +19,27 @@
 }
 
 .navbar-right {
-  @apply flex items-center gap-2 relative;
+  @apply flex items-center gap-0.5 sm:gap-2 relative flex-shrink-0;
 }
 
 .logout-button {
-  @apply flex items-center gap-2 px-3 py-2 text-sm font-medium text-gray-600
+  @apply flex items-center gap-2 px-2 sm:px-3 py-2 text-sm font-medium text-gray-600
          rounded-lg transition-all duration-150 hover:bg-red-50 hover:text-red-600
          border border-transparent hover:border-red-200;
 }
 
 .notifications-button {
-  @apply flex items-center gap-2 px-3 py-2 text-sm font-medium text-gray-500
+  @apply flex items-center gap-2 px-2 sm:px-3 py-2 text-sm font-medium text-gray-500
          rounded-lg transition-all duration-150 hover:bg-gray-100 hover:text-gray-800
          focus:outline-none border border-transparent;
 }
 
 .username-badge {
-  @apply flex items-center gap-2 px-3 py-2 text-sm font-medium text-gray-600;
+  @apply flex items-center gap-2 px-3 py-2 text-sm font-medium text-gray-600 max-sm:hidden;
 }
 
 .history-container {
-  @apply absolute top-[3.2rem] right-0 w-[500px] max-h-80 overflow-y-auto
+  @apply absolute top-[3.2rem] right-0 w-[min(500px,calc(100vw-1.5rem))] max-h-80 overflow-y-auto
          bg-white rounded-xl shadow-xl z-[100] text-gray-700
          border border-gray-300;
   scrollbar-width: thin !important;

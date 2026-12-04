@@ -97,7 +97,8 @@ const VMNameCell = ({ vm, editingVmid, openEditModal, cancelEdit, setChangesToAp
 
   return (
     <td
-      className="px-3 py-3 text-center relative min-w-[180px]"
+      data-col="name"
+      className="px-3 py-3 text-center relative"
       ref={cellRef}
       style={{ height: '48px', verticalAlign: 'middle' }}
       onClick={(e) => e.stopPropagation()}
@@ -142,9 +143,9 @@ const VMNameCell = ({ vm, editingVmid, openEditModal, cancelEdit, setChangesToAp
           </button>
         </form>
       ) : (
-        <div className="flex flex-col items-center justify-center" style={{ height: '48px' }}>
-          <div className="flex items-center whitespace-nowrap" style={{ height: '32px', lineHeight: '1.5' }}>
-            {editVMName}
+        <div className="lp-name flex flex-col items-center justify-center" style={{ minHeight: '48px' }}>
+          <div className="flex min-w-0 max-w-full items-center whitespace-nowrap" style={{ height: '32px', lineHeight: '1.5' }}>
+            <span className="lp-name-text" title={editVMName}>{editVMName}</span>
             <span className="relative inline-flex items-center ml-2">
               <button
                 onClick={(e) => {
@@ -180,6 +181,8 @@ const VMNameCell = ({ vm, editingVmid, openEditModal, cancelEdit, setChangesToAp
               )}
             </span>
           </div>
+          {/* OS and node, shown here when the table is too narrow for their own columns (index.css). */}
+          <span className="lp-name-meta text-[11px] leading-tight text-gray-500">{vm.os} · {vm.node}</span>
           {oldVMName && (
             <span className="text-xs text-gray-400 mt-1">Old name: {oldVMName}</span>
           )}

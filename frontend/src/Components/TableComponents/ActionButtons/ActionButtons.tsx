@@ -9,7 +9,7 @@ import ShutdownButton from './ShutdownButton';
 import RebootButton from './RebootButton';
 import ConsoleButton from './ConsoleButton';
 import CloneButton from './CloneButton';
-import RemoveButton from './RemoveButton';
+import MoreActionsMenu from './MoreActionsMenu';
 import SuspendResumeButton from './SuspendResumeButton';
 import { openProxmoxConsole } from './openProxmoxConsole';
 import styles from '../../../CSS/ActionButtons.module.css';
@@ -335,12 +335,13 @@ const ActionButtons = ({
 
   return (
     <td
+      data-col="actions"
       className="px-2 py-2 text-center"
       style={{ verticalAlign: 'middle', overflow: 'visible', position: 'relative' }}
       onClick={onToggleRow}
     >
       <div style={{ display: 'flex', flexDirection: 'column', alignItems: 'stretch', width: '100%', gap: '5px' }}>
-        <div className={styles.buttonGroup}>
+        <div className={`lp-actions ${styles.buttonGroup}`}>
 
           <StartButton
             vm={vm}
@@ -425,12 +426,13 @@ const ActionButtons = ({
             onDiskCloneCancel={() => setIsDiskCloning(false)}
           />
 
-          <RemoveButton
-            disabled={!buttonStates.canRemove}
+          <MoreActionsMenu
             vmName={vm.name}
-            onConfirm={handleRemove}
-            showConfirm={showRemoveConfirm}
-            setShowConfirm={setShowRemoveConfirm}
+            canRemove={buttonStates.canRemove}
+            removeHint={vm.status !== 'stopped' ? 'Stop the VM first' : 'Wait for the current task to finish'}
+            onRemoveConfirm={handleRemove}
+            showRemoveConfirm={showRemoveConfirm}
+            setShowRemoveConfirm={setShowRemoveConfirm}
           />
 
         </div>

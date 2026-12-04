@@ -19,6 +19,11 @@ import { Auth, VM } from './src/types';
 
 const NODE = 'pve';
 
+// Below this width the sidebar starts collapsed and opens over the content instead of
+// taking space from it.
+const NARROW_QUERY = '(width < 1024px)';
+const isNarrowNow = () => typeof window !== 'undefined' && window.matchMedia(NARROW_QUERY).matches;
+
 const pageTitles: Record<Page, string> = {
   dashboard:    'Dashboard',
   users:        'User Management',
@@ -51,7 +56,27 @@ function App() {
   const [alertHistory, setAlertHistory] = useState<Alert[]>([]);
   const [_selectedVMId, setSelectedVMId] = useState<number | null>(null);
   const [activePage, setActivePage] = useState<Page>('dashboard');
-  const [sidebarOpen, setSidebarOpen] = useState(true);
+  const [isNarrow, setIsNarrow] = useState(isNarrowNow);
+  const [sidebarOpen, setSidebarOpen] = useState(() => !isNarrowNow());
+
+  // Crossing the breakpoint (e.g. dragging the window edge) collapses or restores the sidebar.
+  useEffect(() => {
+    const mq = window.matchMedia(NARROW_QUERY);
+    const onChange = (e: MediaQueryListEvent) => { setIsNarrow(e.matches); setSidebarOpen(!e.matches); };
+    mq.addEventListener('change', onChange);
+    return () => mq.removeEventListener('change', onChange);
+  }, []);
+
+  // Overlay sidebar: Esc closes it.
+  const sidebarOverlay = isNarrow && sidebarOpen;
+  useEffect(() => {
+    if (!sidebarOverlay) return;
+    const onKey = (e: KeyboardEvent) => { if (e.key === 'Escape') setSidebarOpen(false); };
+    document.addEventListener('keydown', onKey);
+    return () => document.removeEventListener('keydown', onKey);
+  }, [sidebarOverlay]);
+  // After picking something in the overlay sidebar, get it out of the way.
+  const closeOverlay = () => { if (isNarrow) setSidebarOpen(false); };
 
   // Restore auth from localStorage on mount
   useEffect(() => {
@@ -176,24 +201,32 @@ function App() {
       </div>
 
       {/* ── Body: sidebar + main ── */}
-      <div className="flex flex-1 overflow-hidden">
+      <div className="relative flex flex-1 overflow-hidden">
         <Sidebar
           activePage={activePage}
-          onNavigate={page => { closeAllModals(); setActivePage(page); }}
-          onCreateClick={() => { closeAllModals(); setIsCreateModalOpen(true); }}
-          onCreateLXCClick={() => { closeAllModals(); addAlert('Create LXC Container — coming soon.', 'info'); }}
-          onCreateK8sClick={() => { closeAllModals(); setIsCreateK8sModalOpen(true); }}
-          onDeployAppClick={() => { closeAllModals(); setIsDeployAppModalOpen(true); }}
+          onNavigate={page => { closeAllModals(); closeOverlay(); setActivePage(page); }}
+          onCreateClick={() => { closeAllModals(); closeOverlay(); setIsCreateModalOpen(true); }}
+          onCreateLXCClick={() => { closeAllModals(); closeOverlay(); addAlert('Create LXC Container — coming soon.', 'info'); }}
+          onCreateK8sClick={() => { closeAllModals(); closeOverlay(); setIsCreateK8sModalOpen(true); }}
+          onDeployAppClick={() => { closeAllModals(); closeOverlay(); setIsDeployAppModalOpen(true); }}
           role={role}
           isOpen={sidebarOpen}
+          overlay={isNarrow}
           pageTitle={pageTitles[activePage]}
         />
+        {sidebarOverlay && (
+          <div
+            className="absolute inset-0 z-30 bg-black/30"
+            aria-hidden="true"
+            onClick={() => setSidebarOpen(false)}
+          />
+        )}
 
         {/* Main content with scale-down effect */}
-        <main className={`flex-1 overflow-y-auto bg-gray-50 relative transition-all duration-500 ease-out ${anyModalOpen ? 'scale-[0.985]' : 'scale-100'}`}>
+        <main className={`min-w-0 flex-1 overflow-y-auto bg-gray-50 relative transition-all duration-500 ease-out ${anyModalOpen ? 'scale-[0.985]' : 'scale-100'}`}>
           <Alerts alerts={alerts} dismissAlert={dismissAlert} />
 
-          <div className="p-6 min-h-full">
+          <div className="p-3 sm:p-6 min-h-full">
             {activePage === 'dashboard' && (
               <>
                 {vmsError && (

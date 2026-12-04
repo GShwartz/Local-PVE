@@ -74,6 +74,8 @@ const CPUCell = ({ vm, editingVmid, openEditModal, cancelEdit, setChangesToApply
 
   return (
     <td
+      data-col="cpus"
+      data-label="Cores"
       className="px-3 py-3 text-center narrow-col relative"
       ref={cpuCellRef}
       style={{ height: '48px', verticalAlign: 'middle', position: 'relative' }}

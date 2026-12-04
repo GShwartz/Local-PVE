@@ -229,14 +229,14 @@ const UserManagementView = ({ addAlert }: UserManagementViewProps) => {
   return (
     <div className="animate-fade-in-up">
       {/* Header */}
-      <div className="flex items-center justify-between mb-6">
+      <div className="flex flex-wrap items-center justify-between gap-3 mb-6">
         <div>
           <h2 className="text-xl font-bold text-gray-900">User Management</h2>
           <p className="text-sm text-gray-500 mt-0.5">Manage application users, roles, and permissions</p>
         </div>
         <button
           onClick={() => setShowCreate(true)}
-          className="flex items-center gap-2 px-4 py-2 bg-blue-600 hover:bg-blue-700 text-white
+          className="flex items-center gap-2 px-4 py-2 bg-blue-600 hover:bg-blue-700 text-white whitespace-nowrap
                      rounded-lg text-sm font-semibold transition-colors shadow-sm shadow-blue-200
                      focus:outline-none focus:ring-2 focus:ring-blue-400 focus:ring-offset-1"
         >
@@ -258,8 +258,8 @@ const UserManagementView = ({ addAlert }: UserManagementViewProps) => {
         })}
       </div>
 
-      {/* Table */}
-      <div className="bg-white rounded-xl border border-gray-200 shadow-sm overflow-hidden">
+      {/* Table. lp-fit-table: stacks into labeled rows when narrow (index.css). */}
+      <div className="lp-fit-table bg-white rounded-xl border border-gray-200 shadow-sm overflow-hidden">
         {isLoading && (
           <div className="flex justify-center items-center py-16">
             <div className="animate-spin rounded-full h-8 w-8 border-b-2 border-blue-500" />
@@ -298,10 +298,10 @@ const UserManagementView = ({ addAlert }: UserManagementViewProps) => {
                 return (
                   <tr key={user.id} className="hover:bg-gray-50 transition-colors">
                     {/* Username */}
-                    <td className="px-5 py-3.5 font-medium text-gray-900">{user.username}</td>
+                    <td data-label="Username" className="px-5 py-3.5 font-medium text-gray-900">{user.username}</td>
 
                     {/* Role */}
-                    <td className="px-5 py-3.5">
+                    <td data-label="Role" className="px-5 py-3.5">
                       {isEditing ? (
                         <select
                           value={editRole}
@@ -322,7 +322,7 @@ const UserManagementView = ({ addAlert }: UserManagementViewProps) => {
                     </td>
 
                     {/* Status */}
-                    <td className="px-5 py-3.5">
+                    <td data-label="Status" className="px-5 py-3.5">
                       <span className={`inline-flex items-center gap-1.5 px-2.5 py-1 rounded-full text-xs font-semibold
                                         ${user.is_active ? 'bg-green-100 text-green-700' : 'bg-gray-100 text-gray-500'}`}>
                         <span className={`w-1.5 h-1.5 rounded-full ${user.is_active ? 'bg-green-500' : 'bg-gray-400'}`} />
@@ -331,12 +331,12 @@ const UserManagementView = ({ addAlert }: UserManagementViewProps) => {
                     </td>
 
                     {/* Created */}
-                    <td className="px-5 py-3.5 text-gray-500 text-xs">
+                    <td data-label="Created" className="px-5 py-3.5 text-gray-500 text-xs">
                       {new Date(user.created_at).toLocaleDateString(undefined, { year: 'numeric', month: 'short', day: 'numeric' })}
                     </td>
 
                     {/* Last login */}
-                    <td className="px-5 py-3.5 text-gray-500 text-xs">
+                    <td data-label="Last login" className="px-5 py-3.5 text-gray-500 text-xs">
                       {user.last_login
                         ? new Date(user.last_login).toLocaleString(undefined, { month: 'short', day: 'numeric', hour: '2-digit', minute: '2-digit' })
                         : <span className="text-gray-300 italic">Never</span>

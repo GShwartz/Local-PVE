@@ -35,8 +35,9 @@ const StopButton = ({
       onClick={handleClick}
       disabled={isDisabled}
       variant="cyan"
+      title="Force stop"
     >
-      <FiSquare size={13} /> Stop
+      <FiSquare size={13} aria-hidden="true" /> <span className="lp-btn-label">Stop</span>
     </ActionButton>
   );
 };

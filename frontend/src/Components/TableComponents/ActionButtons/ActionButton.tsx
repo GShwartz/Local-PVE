@@ -26,7 +26,7 @@ const ActionButton = ({
   ...props
 }: ActionButtonProps) => {
   const base =
-    'inline-flex items-center justify-center px-3 text-xs font-semibold rounded-md transition-colors duration-150 border-0 shadow-sm whitespace-nowrap select-none';
+    'lp-action inline-flex items-center justify-center px-3 text-xs font-semibold rounded-md transition-colors duration-150 border-0 shadow-sm whitespace-nowrap select-none';
 
   return (
     <button

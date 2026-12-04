@@ -60,8 +60,9 @@ const StartButton = ({
       onClick={handleStart}
       disabled={isInactive}
       variant="blue"
+      title="Start"
     >
-      <FiPlay size={13} /> Start
+      <FiPlay size={13} aria-hidden="true" /> <span className="lp-btn-label">Start</span>
     </ActionButton>
   );
 };

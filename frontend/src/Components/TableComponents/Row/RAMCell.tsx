@@ -90,6 +90,8 @@ const RAMCell = ({ vm, editingVmid, openEditModal, cancelEdit, setChangesToApply
 
   return (
     <td
+      data-col="ram"
+      data-label="RAM"
       className="px-3 py-3 text-center narrow-col"
       ref={ramCellRef}
       style={{ height: '48px', verticalAlign: 'middle', position: 'relative' }}

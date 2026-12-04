@@ -12,8 +12,9 @@ const ConsoleButton = ({ onClick, disabled }: ConsoleButtonProps) => (
     onClick={onClick}
     disabled={disabled}
     variant="blue"
+    title="Open console"
   >
-    <FiTerminal size={13} /> Console
+    <FiTerminal size={13} aria-hidden="true" /> <span className="lp-btn-label">Console</span>
   </ActionButton>
 );
 
