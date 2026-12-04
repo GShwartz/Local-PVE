@@ -316,7 +316,7 @@ const DeployAppModal = ({ isOpen, closeModal, auth, node, queryClient, addAlert 
 
   return (
     <div className="fixed inset-0 bg-black/40 backdrop-blur-sm flex items-center justify-center z-50">
-      <div className="bg-white rounded-2xl shadow-2xl border border-gray-200 w-full max-w-4xl mx-4 overflow-hidden" style={modalStyle}>
+      <div className="bg-white rounded-2xl shadow-2xl border border-gray-300 w-full max-w-4xl mx-4 overflow-hidden" style={modalStyle}>
 
         {/* Header — draggable */}
         <div
@@ -572,7 +572,7 @@ const DeployAppModal = ({ isOpen, closeModal, auth, node, queryClient, addAlert 
                   <div className="flex items-center gap-2.5">
                     <button type="button" onClick={() => setPowerOn(v => !v)}
                       className={`relative inline-flex h-5 w-9 items-center rounded-full transition-colors flex-shrink-0 ${powerOn ? 'bg-blue-600' : 'bg-gray-200'}`}>
-                      <span className={`inline-block h-3.5 w-3.5 transform rounded-full bg-white shadow transition-transform ${powerOn ? 'translate-x-[18px]' : 'translate-x-[3px]'}`} />
+                      <span className={`inline-block h-3.5 w-3.5 transform rounded-full bg-[#fff] shadow transition-transform ${powerOn ? 'translate-x-[18px]' : 'translate-x-[3px]'}`} />
                     </button>
                     <span className="text-xs font-medium text-gray-600">Power on after deploy</span>
                   </div>

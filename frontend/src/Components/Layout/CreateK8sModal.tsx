@@ -100,7 +100,7 @@ const CreateK8sModal = ({ isOpen, closeModal, node, addAlert }: CreateK8sModalPr
     <div className="fixed inset-0 z-50 pointer-events-none">
       <div
         ref={dragRef}
-        className="pointer-events-auto bg-white rounded-2xl shadow-2xl border border-gray-200 w-full max-w-sm max-h-[90vh] overflow-y-auto"
+        className="pointer-events-auto bg-white rounded-2xl shadow-2xl border border-gray-300 w-full max-w-sm max-h-[90vh] overflow-y-auto"
         style={{ position: 'fixed', top: '50%', left: '50%', transform: 'translate(-50%, -50%)' }}
       >
         {/* Header — drag handle */}

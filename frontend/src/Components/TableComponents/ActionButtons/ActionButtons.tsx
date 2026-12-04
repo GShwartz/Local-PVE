@@ -445,7 +445,7 @@ const ActionButtons = ({
               borderRadius: '2px',
               overflow: 'hidden',
               position: 'relative',
-              background: 'rgba(255, 255, 255, 0.08)',
+              background: 'var(--lp-gray-200)',
             }}
           >
             {/* Animated progress bar */}

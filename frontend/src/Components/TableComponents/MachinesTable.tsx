@@ -294,7 +294,7 @@ const MachinesTable = ({ vms, auth, queryClient, node, addAlert, openConsole }: 
             onClick={() => setBroadcastConfirm(null)}
           />
           <div className="fixed top-1/2 left-1/2 -translate-x-1/2 -translate-y-1/2 z-[9991]
-                          bg-white rounded-xl shadow-xl p-5 border border-gray-200 w-72">
+                          bg-white rounded-xl shadow-xl p-5 border border-gray-300 w-72">
             <h3 className="text-sm font-semibold text-gray-900 mb-1">{broadcastConfirm.label}</h3>
             <p className="text-sm text-gray-500 mb-3">
               This will {broadcastConfirm.action === 'stop' ? 'force stop' : broadcastConfirm.action}{' '}

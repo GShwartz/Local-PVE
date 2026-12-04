@@ -1,6 +1,7 @@
 import { useState, useRef, useEffect, type ChangeEvent } from 'react';
 import { FiBell, FiLogOut, FiCheckCircle, FiTrash2, FiUser } from 'react-icons/fi';
-import { Menu, PanelLeftClose, Server } from 'lucide-react';
+import { Menu, PanelLeftClose, Server, Sun, Moon } from 'lucide-react';
+import { toggleScheme, useColorScheme } from '../../theme';
 import { Alert } from '../Alerts';
 import styles from '../../CSS/Navbar.module.css';
 
@@ -27,6 +28,7 @@ const Navbar = ({ username, onLogout, alertHistory, markAsRead, markAllAsRead, s
   const popconfirmRef = useRef<HTMLDivElement>(null);
   const trashButtonRef = useRef<HTMLButtonElement>(null);
 
+  const { resolved: scheme } = useColorScheme();
   const [isHistoryCleared, setIsHistoryCleared] = useState(false);
   const lastAlertCount = useRef(alertHistory.length);
 
@@ -162,6 +164,16 @@ const Navbar = ({ username, onLogout, alertHistory, markAsRead, markAllAsRead, s
           )}
 
           <button
+            type="button"
+            onClick={toggleScheme}
+            className={styles['notifications-button']}
+            aria-label={scheme === 'dark' ? 'Switch to light theme' : 'Switch to dark theme'}
+            title={scheme === 'dark' ? 'Switch to light theme' : 'Switch to dark theme'}
+          >
+            {scheme === 'dark' ? <Moon size={18} /> : <Sun size={18} />}
+          </button>
+
+          <button
             ref={buttonRef}
             onClick={() => setShowHistory(prev => !prev)}
             className={styles['notifications-button']}
@@ -275,7 +287,7 @@ const Navbar = ({ username, onLogout, alertHistory, markAsRead, markAllAsRead, s
       {showPopconfirm && (
         <div
           ref={popconfirmRef}
-          className="fixed z-[9999] bg-white rounded-xl shadow-xl p-4 border border-gray-200 w-56"
+          className="fixed z-[9999] bg-white rounded-xl shadow-xl p-4 border border-gray-300 w-56"
           style={{ top: popconfirmPos.top, right: popconfirmPos.right }}
         >
           <p className="text-sm mb-3 text-gray-700">Clear all notification history?</p>

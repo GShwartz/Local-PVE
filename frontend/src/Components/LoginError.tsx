@@ -5,8 +5,8 @@ interface LoginErrorProps {
 
 const LoginError = ({ error, onRetry }: LoginErrorProps) => {
   return (
-    <div className="flex items-center justify-center h-screen">
-      <div className="p-8 bg-gray-800 rounded shadow-md">
+    <div className="flex items-center justify-center h-screen bg-gray-50">
+      <div className="p-8 bg-white text-gray-800 rounded-xl border border-gray-300 shadow-md">
         <h1 className="text-2xl mb-4 text-red-500">Login Failed</h1>
         <p>{error}</p>
         <button

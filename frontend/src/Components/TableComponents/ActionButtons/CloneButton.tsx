@@ -87,7 +87,7 @@ const CloneButton = ({
       {/* Dropdown menu */}
       {dropdownOpen && !disabled && (
         <div
-          className="absolute bottom-full mb-1.5 left-0 bg-white border border-gray-200 rounded-lg shadow-lg
+          className="absolute bottom-full mb-1.5 left-0 bg-white border border-gray-300 rounded-lg shadow-lg
                      z-50 py-1 min-w-[160px]"
           onClick={e => e.stopPropagation()}
         >

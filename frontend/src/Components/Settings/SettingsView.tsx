@@ -1,5 +1,6 @@
 import { useState, type ReactNode } from 'react';
-import { Server, Database, ShieldAlert, Save, RefreshCw, Check, Network, Plus, Trash2, Download, type LucideIcon } from 'lucide-react';
+import { Server, Database, ShieldAlert, Save, RefreshCw, Check, Network, Plus, Trash2, Download, Palette, Sun, Moon, Monitor, type LucideIcon } from 'lucide-react';
+import { setSchemePreference, useColorScheme, type SchemePreference } from '../../theme';
 import AddNodeModal from './AddNodeModal';
 import AddDatastoreModal from './AddDatastoreModal';
 
@@ -10,7 +11,7 @@ interface SettingsViewProps {
 
 const Section = ({ title, icon: Icon, children }: { title: string; icon: LucideIcon; children: ReactNode }) => (
   <div className="bg-white rounded-xl border border-gray-200 shadow-sm overflow-hidden mb-5">
-    <div className="flex items-center gap-2.5 px-5 py-3.5 border-b border-gray-100 bg-gray-50">
+    <div className="flex items-center gap-2.5 px-5 py-3.5 border-b border-gray-200 bg-gray-50">
       <Icon size={16} className="text-blue-500" />
       <h3 className="text-sm font-semibold text-gray-700">{title}</h3>
     </div>
@@ -21,7 +22,7 @@ const Section = ({ title, icon: Icon, children }: { title: string; icon: LucideI
 const Field = ({
   label, description, children,
 }: { label: string; description?: string; children: ReactNode }) => (
-  <div className="flex items-start justify-between gap-8 py-3 border-b border-gray-50 last:border-0">
+  <div className="flex items-start justify-between gap-8 py-3 border-b border-gray-100 last:border-0">
     <div className="min-w-0">
       <p className="text-sm font-medium text-gray-800">{label}</p>
       {description && <p className="text-xs text-gray-400 mt-0.5">{description}</p>}
@@ -29,6 +30,43 @@ const Field = ({
     <div className="flex-shrink-0">{children}</div>
   </div>
 );
+
+const SCHEME_OPTIONS: { value: SchemePreference; label: string; icon: LucideIcon }[] = [
+  { value: 'light',  label: 'Light',  icon: Sun },
+  { value: 'dark',   label: 'Dark',   icon: Moon },
+  { value: 'system', label: 'System', icon: Monitor },
+];
+
+const AppearanceField = () => {
+  const { preference, system } = useColorScheme();
+  return (
+    <Field
+      label="Theme"
+      description={`System follows your OS setting (currently ${system}).`}
+    >
+      <div role="radiogroup" aria-label="Theme" className="inline-flex rounded-lg border border-gray-300 bg-gray-100 p-0.5">
+        {SCHEME_OPTIONS.map(({ value, label, icon: Icon }) => {
+          const active = preference === value;
+          return (
+            <button
+              key={value}
+              type="button"
+              role="radio"
+              aria-checked={active}
+              onClick={() => setSchemePreference(value)}
+              className={`flex items-center gap-1.5 px-3 py-1 rounded-md text-xs font-semibold transition-colors
+                          ${active
+                            ? 'bg-white text-gray-900 border border-gray-300 shadow-sm'
+                            : 'text-gray-500 border border-transparent hover:text-gray-800'}`}
+            >
+              <Icon size={13} /> {label}
+            </button>
+          );
+        })}
+      </div>
+    </Field>
+  );
+};
 
 interface PVENode { name: string; host: string; port: string; username: string; }
 interface Datastore { id: string; name: string; path: string; type: string; node: string; }
@@ -159,6 +197,10 @@ const SettingsView = ({ addAlert }: SettingsViewProps) => {
 
         {/* Left column */}
         <div>
+          <Section title="Appearance" icon={Palette}>
+            <AppearanceField />
+          </Section>
+
           {/* Proxmox connection */}
           <Section title="Proxmox Connection" icon={Server}>
             <Field label="Proxmox Host" description="Hostname or IP address of the Proxmox server">
@@ -185,7 +227,7 @@ const SettingsView = ({ addAlert }: SettingsViewProps) => {
                 className={`relative inline-flex h-6 w-11 items-center rounded-full transition-colors
                             ${verifySSL ? 'bg-blue-600' : 'bg-gray-200'}`}
               >
-                <span className={`inline-block h-4 w-4 transform rounded-full bg-white shadow transition-transform
+                <span className={`inline-block h-4 w-4 transform rounded-full bg-[#fff] shadow transition-transform
                                   ${verifySSL ? 'translate-x-6' : 'translate-x-1'}`} />
               </button>
             </Field>

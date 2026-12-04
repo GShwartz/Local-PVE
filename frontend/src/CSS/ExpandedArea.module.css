@@ -15,11 +15,10 @@
   display: flex;
   flex-direction: column;
   min-width: 280px;
-  background: #f8fafc;
-  border: 1px solid #e2e8f0;
+  @apply bg-gray-50 border border-gray-200;
   border-radius: 0.75rem;
   padding: 1.25rem;
-  box-shadow: 0 1px 3px rgba(0, 0, 0, 0.05);
+  box-shadow: 0 1px 3px rgb(0 0 0 / 0.06);
 }
 
 .cardHeader {
@@ -28,13 +27,13 @@
   justify-content: space-between;
   margin-bottom: 1rem;
   padding-bottom: 0.75rem;
-  border-bottom: 1px solid #e5e7eb;
+  @apply border-b border-gray-200;
 }
 
 .cardTitle {
   font-size: 1rem;
   font-weight: 600;
-  color: #1f2937;
+  @apply text-gray-800;
   letter-spacing: 0.01em;
 }
 
@@ -109,13 +108,11 @@
 
 .listItem {
   @apply flex flex-col p-3 rounded-lg border transition-colors gap-2;
-  background: #f9fafb;
-  border-color: #e5e7eb;
+  @apply bg-white border-gray-200;
 }
 
 .listItem:hover {
-  border-color: #d1d5db;
-  background: #f3f4f6;
+  @apply border-gray-300 bg-gray-100;
 }
 
 .listItemHeader {
@@ -148,10 +145,10 @@
 }
 
 .listContainer::-webkit-scrollbar-thumb {
-  background: #d1d5db;
+  background: var(--lp-scrollbar-thumb);
   border-radius: 2px;
 }
 
 .listContainer::-webkit-scrollbar-thumb:hover {
-  background: #9ca3af;
+  background: var(--lp-gray-400);
 }

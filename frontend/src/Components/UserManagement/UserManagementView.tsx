@@ -69,7 +69,7 @@ const CreateUserModal = ({
 
   return (
     <div className="fixed inset-0 z-50 flex items-center justify-center bg-black/30 backdrop-blur-sm">
-      <div className="bg-white rounded-2xl shadow-2xl border border-gray-200 w-full max-w-md mx-4 animate-fade-in-up">
+      <div className="bg-white rounded-2xl shadow-2xl border border-gray-300 w-full max-w-md mx-4 animate-fade-in-up">
         {/* Header */}
         <div className="flex items-center justify-between px-6 py-4 border-b border-gray-100">
           <div className="flex items-center gap-2">

@@ -288,7 +288,7 @@ const CreateVMModal = ({
       onClick={handleClose}
     >
       <div 
-        className="bg-[#f8fafc] rounded-3xl shadow-2xl border border-white/20 w-full max-w-7xl mx-4 overflow-hidden relative" 
+        className="bg-gray-50 rounded-3xl shadow-2xl border border-gray-300 w-full max-w-7xl mx-4 overflow-hidden relative" 
         style={draggables.main.modalStyle}
         onClick={(e) => e.stopPropagation()}
       >
@@ -394,6 +394,7 @@ const CreateVMModal = ({
         ciUser={state.ciUser}
         setCiUser={state.setCiUser}
         isoMode={state.isoMode}
+        onSwitchToCloudImage={() => state.setIsoMode('qcow2')}
         userDataEnabled={userDataEnabled}
         userDataNote={userDataNote}
       />

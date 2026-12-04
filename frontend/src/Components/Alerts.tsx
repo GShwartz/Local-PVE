@@ -29,15 +29,15 @@ const getAlertStyles = (type: string) => {
 const getButtonStyles = (type: string) => {
   switch (type) {
     case 'success':
-      return 'ms-auto -mx-1 -my-1 bg-green-50 text-green-500 rounded-lg focus:ring-2 focus:ring-green-400 p-1 hover:bg-green-200 inline-flex items-center justify-center h-5 w-5 dark:bg-gray-800 dark:text-green-400 dark:hover:bg-gray-700';
+      return 'ms-auto -mx-1 -my-1 bg-green-50 text-green-500 rounded-lg focus:ring-2 focus:ring-green-400 p-1 hover:bg-green-200 inline-flex items-center justify-center h-5 w-5';
     case 'error':
-      return 'ms-auto -mx-1 -my-1 bg-red-50 text-red-500 rounded-lg focus:ring-2 focus:ring-red-400 p-1 hover:bg-red-200 inline-flex items-center justify-center h-5 w-5 dark:bg-gray-800 dark:text-red-400 dark:hover:bg-gray-700';
+      return 'ms-auto -mx-1 -my-1 bg-red-50 text-red-500 rounded-lg focus:ring-2 focus:ring-red-400 p-1 hover:bg-red-200 inline-flex items-center justify-center h-5 w-5';
     case 'info':
-      return 'ms-auto -mx-1 -my-1 bg-blue-50 text-blue-500 rounded-lg focus:ring-2 focus:ring-blue-400 p-1 hover:bg-blue-200 inline-flex items-center justify-center h-5 w-5 dark:bg-gray-800 dark:text-blue-400 dark:hover:bg-gray-700';
+      return 'ms-auto -mx-1 -my-1 bg-blue-50 text-blue-500 rounded-lg focus:ring-2 focus:ring-blue-400 p-1 hover:bg-blue-200 inline-flex items-center justify-center h-5 w-5';
     case 'warning':
-      return 'ms-auto -mx-1 -my-1 bg-yellow-50 text-yellow-500 rounded-lg focus:ring-2 focus:ring-yellow-400 p-1 hover:bg-yellow-200 inline-flex items-center justify-center h-5 w-5 dark:bg-gray-800 dark:text-yellow-300 dark:hover:bg-gray-700';
+      return 'ms-auto -mx-1 -my-1 bg-yellow-50 text-yellow-500 rounded-lg focus:ring-2 focus:ring-yellow-400 p-1 hover:bg-yellow-200 inline-flex items-center justify-center h-5 w-5';
     default:
-      return 'ms-auto -mx-1 -my-1 bg-gray-50 text-gray-500 rounded-lg focus:ring-2 focus:ring-gray-400 p-1 hover:bg-gray-200 inline-flex items-center justify-center h-5 w-5 dark:bg-gray-800 dark:text-gray-300 dark:hover:bg-gray-700';
+      return 'ms-auto -mx-1 -my-1 bg-gray-50 text-gray-500 rounded-lg focus:ring-2 focus:ring-gray-400 p-1 hover:bg-gray-200 inline-flex items-center justify-center h-5 w-5';
   }
 };
 

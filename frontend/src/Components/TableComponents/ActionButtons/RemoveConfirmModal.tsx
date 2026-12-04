@@ -26,7 +26,7 @@ const RemoveConfirmModal = ({ vmName, onConfirm, onCancel }: RemoveConfirmModalP
       onClick={onCancel}
     >
       <div
-        className="bg-white rounded-xl shadow-2xl border border-gray-200 w-full max-w-sm mx-4 p-6"
+        className="bg-white rounded-xl shadow-2xl border border-gray-300 w-full max-w-sm mx-4 p-6"
         onClick={e => e.stopPropagation()}
       >
         {/* Icon + title */}

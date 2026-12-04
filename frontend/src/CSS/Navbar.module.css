@@ -41,16 +41,16 @@
 .history-container {
   @apply absolute top-[3.2rem] right-0 w-[500px] max-h-80 overflow-y-auto
          bg-white rounded-xl shadow-xl z-[100] text-gray-700
-         border border-gray-200;
+         border border-gray-300;
   scrollbar-width: thin !important;
-  scrollbar-color: #d1d5db #f9fafb !important;
+  scrollbar-color: var(--lp-scrollbar-thumb) var(--lp-scrollbar-track) !important;
   overflow-x: hidden;
 }
 
 .history-container::-webkit-scrollbar { width: 6px !important; }
-.history-container::-webkit-scrollbar-track { background: #f9fafb !important; border-radius: 4px !important; }
-.history-container::-webkit-scrollbar-thumb { background: #d1d5db !important; border-radius: 4px !important; }
-.history-container::-webkit-scrollbar-thumb:hover { background: #9ca3af !important; }
+.history-container::-webkit-scrollbar-track { background: var(--lp-scrollbar-track) !important; border-radius: 4px !important; }
+.history-container::-webkit-scrollbar-thumb { background: var(--lp-scrollbar-thumb) !important; border-radius: 4px !important; }
+.history-container::-webkit-scrollbar-thumb:hover { background: var(--lp-gray-400) !important; }
 
 .history-table {
   @apply w-full text-sm text-left text-gray-600 bg-white table-fixed border-0;
@@ -111,7 +111,7 @@
 
 .popconfirm {
   @apply absolute top-6 right-0 bg-white text-gray-800 rounded-xl shadow-xl
-         p-4 z-[1000] border border-gray-200 w-64;
+         p-4 z-[1000] border border-gray-300 w-64;
 }
 
 .popconfirm-text {

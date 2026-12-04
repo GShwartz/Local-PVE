@@ -38,7 +38,7 @@ const Toggle = ({ label, sub, value, onChange, color = 'bg-blue-600' }: TogglePr
       }`}
     >
       <span
-        className={`inline-block h-4 w-4 transform rounded-full bg-white transition-transform ${
+        className={`inline-block h-4 w-4 transform rounded-full bg-[#fff] transition-transform ${
           value ? 'translate-x-6' : 'translate-x-1'
         }`}
       />

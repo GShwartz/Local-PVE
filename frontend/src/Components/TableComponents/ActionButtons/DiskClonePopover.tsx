@@ -30,7 +30,7 @@ const DiskClonePopover = ({ vmName, vmDisks, onConfirm, onCancel, isLoading }: D
       {/* Modal centered on screen */}
       <div
         className="fixed top-1/2 left-1/2 -translate-x-1/2 -translate-y-1/2 z-[9999]
-                   bg-white border border-gray-200 rounded-xl p-4 flex flex-col gap-3 w-80 shadow-xl"
+                   bg-white border border-gray-300 rounded-xl p-4 flex flex-col gap-3 w-80 shadow-xl"
         onClick={e => e.stopPropagation()}
       >
         {/* Header */}

@@ -59,7 +59,7 @@ const ApplyButton = ({
             borderRadius: '2px',
             overflow: 'hidden',
             position: 'relative',
-            background: 'rgba(0, 0, 0, 0.06)',
+            background: 'var(--lp-gray-200)',
           }}
         >
           <div

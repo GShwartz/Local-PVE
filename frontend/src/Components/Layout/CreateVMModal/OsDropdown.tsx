@@ -128,7 +128,7 @@ const OsDropdown = ({ value, onSelect, node }: OsDropdownProps) => {
       </button>
 
       {isOpen && (
-        <div className="absolute z-[60] mt-2 w-full bg-white border border-gray-100 rounded-2xl shadow-2xl overflow-hidden animate-in fade-in zoom-in-95 duration-150 origin-top">
+        <div className="absolute z-[60] mt-2 w-full bg-white border border-gray-300 rounded-2xl shadow-2xl overflow-hidden animate-in fade-in zoom-in-95 duration-150 origin-top">
           <div className="p-3 border-b border-gray-50 bg-gray-50/30">
             <div className="relative">
               <Search className="absolute left-3 top-1/2 -translate-y-1/2 text-gray-400" size={14} />

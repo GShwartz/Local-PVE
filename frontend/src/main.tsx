@@ -36,13 +36,13 @@ class ErrorBoundary extends React.Component<
   render() {
     if (this.state.hasError) {
       return (
-        <div className="min-h-screen flex items-center justify-center bg-gray-900 text-white">
-          <div className="p-8 bg-gray-800 rounded-lg">
+        <div className="min-h-screen flex items-center justify-center bg-gray-50 text-gray-900">
+          <div className="p-8 bg-white border border-gray-300 rounded-lg">
             <h1 className="text-2xl mb-4 text-red-500">Something went wrong</h1>
             <p className="mb-4">The application encountered an error.</p>
             <details className="mb-4">
               <summary className="cursor-pointer text-blue-400">Error details</summary>
-              <pre className="mt-2 p-2 bg-gray-700 rounded text-sm overflow-auto">
+              <pre className="mt-2 p-2 bg-gray-100 border border-gray-200 rounded text-sm overflow-auto">
                 {this.state.error?.toString()}
               </pre>
             </details>
