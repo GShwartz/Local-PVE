@@ -261,18 +261,18 @@ dialog.lp-confirm::backdrop {
   }
 }
 
-@container vmtable (width < 1630px) {
-  .lp-vmtable .lp-btn-label {
-    position: absolute;
-    width: 1px;
-    height: 1px;
-    overflow: hidden;
-    clip-path: inset(50%);
-    white-space: nowrap;
-  }
-  .lp-vmtable .lp-action {
-    padding-inline: 0.5rem;
-  }
+/* Action buttons are icon-only at every width (the user prefers the look). The label stays in
+   the accessibility tree for screen readers; each button's `title` is the hover tooltip. */
+.lp-vmtable .lp-btn-label {
+  position: absolute;
+  width: 1px;
+  height: 1px;
+  overflow: hidden;
+  clip-path: inset(50%);
+  white-space: nowrap;
+}
+.lp-vmtable .lp-action {
+  padding-inline: 0.5rem;
 }
 
 @container vmtable (width < 1280px) {
@@ -428,17 +428,6 @@ dialog.lp-confirm::backdrop {
   .lp-vmtable tbody tr:not(.lp-vmrow),
   .lp-vmtable tbody tr:not(.lp-vmrow) > td {
     display: block;
-  }
-}
-
-/* Cards have room for button labels again until it gets really narrow. */
-@container vmtable (700px <= width < 830px) {
-  .lp-vmtable .lp-btn-label {
-    position: static;
-    width: auto;
-    height: auto;
-    overflow: visible;
-    clip-path: none;
   }
 }
 
