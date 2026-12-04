@@ -1,4 +1,5 @@
 import React from 'react';
+import { FiTerminal } from 'react-icons/fi';
 import ActionButton from './ActionButton';
 
 interface ConsoleButtonProps {
@@ -11,8 +12,9 @@ const ConsoleButton = ({ onClick, disabled }: ConsoleButtonProps) => (
     onClick={onClick}
     disabled={disabled}
     variant="blue"
+    title="Open console"
   >
-    Console
+    <FiTerminal size={13} aria-hidden="true" /> <span className="lp-btn-label">Console</span>
   </ActionButton>
 );
 

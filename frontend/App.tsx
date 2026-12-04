@@ -1,22 +1,39 @@
 import { useState, useEffect } from 'react';
-import axios from 'axios';
-import { useQuery, useQueryClient } from '@tanstack/react-query';
+import { useQuery, useQueryClient, keepPreviousData } from '@tanstack/react-query';
+import api, { startTicketRenewal } from './src/api';
+import { startIdleLogout, clearActivity } from './src/idleLogout';
 import Navbar from './src/Components/Layout/Navbar';
-import Footer from './src/Components/Layout/Footer';
+import Sidebar, { Page } from './src/Components/Layout/Sidebar';
 import MachinesTable from './src/Components/TableComponents/MachinesTable';
 import LoginError from './src/Components/LoginError';
 import Login from './src/Components/Login';
 import CreateVMModal from './src/Components/Layout/CreateVMModal';
-import Alerts, { Alert } from './src/Components/Alerts';
+import CreateK8sModal from './src/Components/Layout/CreateK8sModal';
+import DeployAppModal from './src/Components/Layout/DeployAppModal';
+import { Alert } from './src/Components/Alerts';
+import UserManagementView from './src/Components/UserManagement/UserManagementView';
+import AuditLogView from './src/Components/AuditLog/AuditLogView';
+import SettingsView from './src/Components/Settings/SettingsView';
+import IntegrationsView from './src/Components/Integrations/IntegrationsView';
 import { Auth, VM } from './src/types';
 
-// Define types for API responses and state
+const NODE = 'pve';
 
-const API_BASE = 'http://localhost:8000'; // Backend URL (env var in prod)
-const NODE = 'pve'; // Fixed node name
+// Below this width the sidebar starts collapsed and opens over the content instead of
+// taking space from it.
+const NARROW_QUERY = '(width < 1024px)';
+const isNarrowNow = () => typeof window !== 'undefined' && window.matchMedia(NARROW_QUERY).matches;
 
-const fetchVMs = async ({ node, csrf, ticket }: { node: string; csrf: string; ticket: string }): Promise<VM[]> => {
-  const { data } = await axios.get<VM[]>(`${API_BASE}/vms/${node}`, { params: { csrf_token: csrf, ticket } });
+const pageTitles: Record<Page, string> = {
+  dashboard:    'Dashboard',
+  users:        'User Management',
+  audit:        'Audit Log',
+  integrations: 'Integrations',
+  settings:     'Settings',
+};
+
+const fetchVMs = async (node: string): Promise<VM[]> => {
+  const { data } = await api.get<VM[]>(`/vms/${node}`);
   return data;
 };
 
@@ -24,34 +41,108 @@ function App() {
   const [auth, setAuth] = useState<Auth | null>(null);
   const [loginError, setLoginError] = useState<string | null>(null);
   const queryClient = useQueryClient();
+  
   const [isCreateModalOpen, setIsCreateModalOpen] = useState(false);
+  const [isCreateK8sModalOpen, setIsCreateK8sModalOpen] = useState(false);
+  const [isDeployAppModalOpen, setIsDeployAppModalOpen] = useState(false);
+
+  const closeAllModals = () => {
+    setIsCreateModalOpen(false);
+    setIsCreateK8sModalOpen(false);
+    setIsDeployAppModalOpen(false);
+  };
+
   const [alerts, setAlerts] = useState<Alert[]>([]);
   const [alertHistory, setAlertHistory] = useState<Alert[]>([]);
   const [_selectedVMId, setSelectedVMId] = useState<number | null>(null);
+  const [activePage, setActivePage] = useState<Page>('dashboard');
+  const [isNarrow, setIsNarrow] = useState(isNarrowNow);
+  const [sidebarOpen, setSidebarOpen] = useState(() => !isNarrowNow());
+
+  // Crossing the breakpoint (e.g. dragging the window edge) collapses or restores the sidebar.
+  useEffect(() => {
+    const mq = window.matchMedia(NARROW_QUERY);
+    const onChange = (e: MediaQueryListEvent) => { setIsNarrow(e.matches); setSidebarOpen(!e.matches); };
+    mq.addEventListener('change', onChange);
+    return () => mq.removeEventListener('change', onChange);
+  }, []);
+
+  // Overlay sidebar: Esc closes it.
+  const sidebarOverlay = isNarrow && sidebarOpen;
+  useEffect(() => {
+    if (!sidebarOverlay) return;
+    const onKey = (e: KeyboardEvent) => { if (e.key === 'Escape') setSidebarOpen(false); };
+    document.addEventListener('keydown', onKey);
+    return () => document.removeEventListener('keydown', onKey);
+  }, [sidebarOverlay]);
+  // After picking something in the overlay sidebar, get it out of the way.
+  const closeOverlay = () => { if (isNarrow) setSidebarOpen(false); };
+
+  // Restore auth from localStorage on mount
+  useEffect(() => {
+    const ticket = localStorage.getItem('ticket');
+    const csrf_token = localStorage.getItem('csrf_token');
+    if (ticket && csrf_token) {
+      const username = localStorage.getItem('username') ?? undefined;
+      const role = (localStorage.getItem('role') as Auth['role']) ?? 'admin';
+      const user_dir = localStorage.getItem('user_dir') ?? undefined;
+      setAuth({ ticket, csrf_token, username, role, user_dir });
+    }
+  }, []);
+
+  // Listen for auth events from the API interceptor
+  useEffect(() => {
+    const onLogout = (e: Event) => {
+      ['ticket', 'csrf_token', 'username', 'role', 'user_dir'].forEach(k => localStorage.removeItem(k));
+      clearActivity();
+      setAuth(null);
+      const idle = (e as CustomEvent).detail?.reason === 'idle';
+      addAlert(idle ? 'Logged out after 30 minutes of inactivity.' : 'Session expired. Please log in again.', 'warning');
+    };
+    const onRefreshed = (e: Event) => {
+      const { ticket, csrf_token, silent } = (e as CustomEvent).detail;
+      setAuth(prev => prev ? { ...prev, ticket, csrf_token } : prev);
+      if (!silent) addAlert('Session refreshed automatically.', 'info');
+    };
+    window.addEventListener('auth:logout', onLogout);
+    window.addEventListener('auth:refreshed', onRefreshed);
+    return () => {
+      window.removeEventListener('auth:logout', onLogout);
+      window.removeEventListener('auth:refreshed', onRefreshed);
+    };
+  }, []);
+
+  // Keep the Proxmox ticket fresh while logged in (tickets expire after 2 hours).
+  const isLoggedIn = !!auth;
+  useEffect(() => (isLoggedIn ? startTicketRenewal() : undefined), [isLoggedIn]);
+  // Log out after 30 minutes without any interaction (in any open tab).
+  useEffect(() => (isLoggedIn
+    ? startIdleLogout(() => window.dispatchEvent(new CustomEvent('auth:logout', { detail: { reason: 'idle' } })))
+    : undefined), [isLoggedIn]);
+
+  const role = auth?.role ?? 'admin';
+
+  // Redirect to dashboard if current page is inaccessible
+  useEffect(() => {
+    const restricted = role === 'viewer'
+      ? ['users', 'audit', 'settings']
+      : role === 'operator'
+        ? ['users', 'audit', 'settings']
+        : [];
+    if (restricted.includes(activePage)) setActivePage('dashboard');
+  }, [role, activePage]);
 
   const addAlert = (message: string, type: string): void => {
-    const id: string = `${Date.now()}-${Math.random()}`;
+    const id = `${Date.now()}-${Math.random()}`;
     const newAlert = { id, message, type, read: false, timestamp: Date.now() };
-    setAlerts((prev) => [...prev, newAlert]);
-    setAlertHistory((prev) => [...prev, newAlert]);
-    setTimeout(() => {
-      setAlerts((prev) => prev.filter((alert) => alert.id !== id));
-    }, 5000);
+    setAlerts(prev => [...prev, newAlert]);
+    setAlertHistory(prev => [...prev, newAlert]);
+    setTimeout(() => setAlerts(prev => prev.filter(a => a.id !== id)), 5000);
   };
 
-  const markAsRead = (id: string): void => {
-    setAlertHistory((prev) => prev.map(alert =>
-      alert.id === id ? { ...alert, read: true } : alert
-    ));
-  };
-
-  const markAllAsRead = (): void => {
-    setAlertHistory((prev) => prev.map(alert => ({ ...alert, read: true })));
-  };
-
-  const dismissAlert = (id: string): void => {
-    setAlerts((prevState) => prevState.filter((alert) => alert.id !== id));
-  };
+  const markAsRead = (id: string) => setAlertHistory(prev => prev.map(a => a.id === id ? { ...a, read: true } : a));
+  const markAllAsRead = () => setAlertHistory(prev => prev.map(a => ({ ...a, read: true })));
+  const dismissAlert = (id: string) => setAlerts(prev => prev.filter(a => a.id !== id));
 
   const openConsole = (vmid: number) => {
     setSelectedVMId(vmid);
@@ -59,68 +150,105 @@ function App() {
   };
 
   const { data: vms, error: vmsError, isLoading } = useQuery({
-    queryKey: ['vms', NODE, auth?.csrf_token, auth?.ticket],
-    queryFn: () => fetchVMs({ node: NODE, csrf: auth?.csrf_token || '', ticket: auth?.ticket || '' }),
+    queryKey: ['vms', NODE],
+    queryFn: () => fetchVMs(NODE),
     enabled: !!auth,
     refetchInterval: 2000,
+    placeholderData: keepPreviousData,
   });
 
-  useEffect(() => {
-    if (vms) {
-      console.log('VMs data:', vms); // Log raw data for debugging
-    }
-  }, [vms]);
-
-  if (loginError) {
-    return <LoginError error={loginError} onRetry={() => setLoginError(null)} />;
-  }
+  if (loginError) return <LoginError error={loginError} onRetry={() => setLoginError(null)} />;
 
   if (!auth) {
-    return <Login onLoginSuccess={(authData) => {
-      console.log('Login success, setting auth:', authData);
-      setAuth(authData);
-    }} />;
+    return (
+      <Login onLoginSuccess={authData => {
+        setAuth(authData);
+      }} />
+    );
   }
 
-  console.log('Rendering main app with auth:', auth);
+  // UI state for modals
+  const anyModalOpen = isCreateModalOpen || isCreateK8sModalOpen || isDeployAppModalOpen;
 
   return (
-    <>
-      {/* Global Background Ambience */}
-      <div className="fixed inset-0 bg-gray-900 -z-20" />
-      <div className="fixed top-[-20%] left-[-10%] w-[50%] h-[50%] rounded-full bg-blue-600/20 blur-[120px] pointer-events-none -z-10" />
-      <div className="fixed bottom-[-20%] right-[-10%] w-[50%] h-[50%] rounded-full bg-purple-600/20 blur-[120px] pointer-events-none -z-10" />
+    <div className="relative flex flex-col h-screen bg-gray-50 overflow-hidden">
+      
+      {/* ── SHARED BACKDROP ── */}
+      {/* Darkens background but NO blur to keep dashboard clear */}
+      {anyModalOpen && (
+        <div 
+          className="fixed inset-0 z-[40] bg-slate-900/40 transition-opacity duration-300 animate-in fade-in"
+          onClick={closeAllModals}
+        />
+      )}
 
-      <div className="flex flex-col min-h-screen">
+      {/* ── TopBar ── */}
+      <div className={`flex-shrink-0 transition-all duration-500 ${anyModalOpen ? 'opacity-50 pointer-events-none' : 'opacity-100'}`}>
         <Navbar
-          onCreateClick={() => setIsCreateModalOpen(true)}
-          onLogout={() => setAuth(null)}
+          username={auth.username}
+          onLogout={() => {
+            ['ticket', 'csrf_token', 'username', 'role', 'user_dir'].forEach(k => localStorage.removeItem(k));
+            clearActivity();
+            setAuth(null);
+          }}
           alertHistory={alertHistory}
+          liveAlerts={alerts}
+          dismissAlert={dismissAlert}
           markAsRead={markAsRead}
           markAllAsRead={markAllAsRead}
+          sidebarOpen={sidebarOpen}
+          onToggleSidebar={() => setSidebarOpen(v => !v)}
+          onNavigateDashboard={() => setActivePage('dashboard')}
         />
+      </div>
 
-        <div className="flex flex-1 relative z-10">
-          <div className="flex-1 flex flex-col">
-            <Alerts alerts={alerts} dismissAlert={dismissAlert} />
-            <main className="flex-1 p-4 sm:p-8 overflow-y-auto w-full">
-              <div className="w-full">
-                {vmsError && <p className="text-red-400 mb-4 text-center bg-red-900/20 p-4 rounded-lg border border-red-500/20">Error fetching machines: {vmsError.message}</p>}
-                {isLoading && (
+      {/* ── Body: sidebar + main ── */}
+      <div className="relative flex flex-1 overflow-hidden">
+        <Sidebar
+          activePage={activePage}
+          onNavigate={page => { closeAllModals(); closeOverlay(); setActivePage(page); }}
+          onCreateClick={() => { closeAllModals(); closeOverlay(); setIsCreateModalOpen(true); }}
+          onCreateLXCClick={() => { closeAllModals(); closeOverlay(); addAlert('Create LXC Container — coming soon.', 'info'); }}
+          onCreateK8sClick={() => { closeAllModals(); closeOverlay(); setIsCreateK8sModalOpen(true); }}
+          onDeployAppClick={() => { closeAllModals(); closeOverlay(); setIsDeployAppModalOpen(true); }}
+          role={role}
+          isOpen={sidebarOpen}
+          overlay={isNarrow}
+          pageTitle={pageTitles[activePage]}
+        />
+        {sidebarOverlay && (
+          <div
+            className="absolute inset-0 z-30 bg-black/30"
+            aria-hidden="true"
+            onClick={() => setSidebarOpen(false)}
+          />
+        )}
+
+        {/* Main content with scale-down effect */}
+        <main className={`min-w-0 flex-1 overflow-y-auto bg-gray-50 relative transition-all duration-500 ease-out ${anyModalOpen ? 'scale-[0.985]' : 'scale-100'}`}>
+          <div className="p-3 sm:p-6 min-h-full">
+            {activePage === 'dashboard' && (
+              <>
+                {vmsError && (
+                  <div className="mb-4 p-4 rounded-xl border border-red-200 bg-red-50 text-red-600 text-sm">
+                    Error fetching machines: {vmsError.message}
+                  </div>
+                )}
+                {isLoading && !vms && (
                   <div className="flex justify-center items-center py-20">
-                    <div className="animate-spin rounded-full h-12 w-12 border-b-2 border-blue-500"></div>
+                    <div className="animate-spin rounded-full h-10 w-10 border-b-2 border-blue-500" />
                   </div>
                 )}
                 {!isLoading && !vms?.length && (
-                  <p className="mb-4 text-gray-400 text-center py-20 bg-gray-800/40 rounded-xl border border-white/5">
-                    No machines available. Create one to get started.
-                  </p>
+                  <div className="flex flex-col items-center justify-center py-24 text-gray-400">
+                    <p className="text-sm">No machines available. Create one to get started.</p>
+                  </div>
                 )}
                 {vms && vms.length > 0 && (
                   <div className="animate-fade-in-up">
                     <MachinesTable
-                      vms={vms!}
-                      auth={auth!}
+                      vms={vms}
+                      auth={auth}
                       queryClient={queryClient}
                       node={NODE}
                       addAlert={addAlert}
@@ -128,13 +256,29 @@ function App() {
                     />
                   </div>
                 )}
-              </div>
-            </main>
+              </>
+            )}
+
+            {activePage === 'users' && role === 'admin' && (
+              <UserManagementView addAlert={addAlert} />
+            )}
+
+            {activePage === 'audit' && role === 'admin' && (
+              <AuditLogView />
+            )}
+
+            {activePage === 'integrations' && role === 'admin' && (
+              <IntegrationsView addAlert={addAlert} />
+            )}
+
+            {activePage === 'settings' && role === 'admin' && (
+              <SettingsView addAlert={addAlert} auth={auth} />
+            )}
           </div>
-        </div>
-        <Footer />
+        </main>
       </div>
 
+      {/* ── Modals ── */}
       <CreateVMModal
         isOpen={isCreateModalOpen}
         closeModal={() => setIsCreateModalOpen(false)}
@@ -142,8 +286,26 @@ function App() {
         node={NODE}
         queryClient={queryClient}
         addAlert={addAlert}
+        onNavigateToCloudInit={() => { 
+          setIsCreateModalOpen(false); 
+          setActivePage('integrations'); 
+        }}
       />
-    </>
+      <CreateK8sModal
+        isOpen={isCreateK8sModalOpen}
+        closeModal={() => setIsCreateK8sModalOpen(false)}
+        node={NODE}
+        addAlert={addAlert}
+      />
+      <DeployAppModal
+        isOpen={isDeployAppModalOpen}
+        closeModal={() => setIsDeployAppModalOpen(false)}
+        node={NODE}
+        auth={auth}
+        queryClient={queryClient}
+        addAlert={addAlert}
+      />
+    </div>
   );
 }
 

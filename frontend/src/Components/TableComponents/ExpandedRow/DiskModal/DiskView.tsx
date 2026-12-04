@@ -1,4 +1,5 @@
 import { useState } from 'react';
+import { FiPlus } from 'react-icons/fi';
 import { VM, Snapshot } from '../../../../types';
 import DiskModal from '../DiskModal/DiskModal';
 import DiskList from '../DiskModal/DiskList';
@@ -45,7 +46,7 @@ const DisksView = ({
   };
 
   return (
-    <div className="w-full flex-1 min-h-[300px] max-h-[600px] overflow-y-auto p-4 bg-white border border-gray-200 rounded-lg shadow-sm sm:p-6 dark:bg-gray-800 dark:border-gray-700">
+    <div className="w-full flex-1 min-h-[300px] max-h-[600px] overflow-y-auto overflow-x-hidden">
       <div className={styles.cardHeader}>
         <h5 className={styles.cardTitle}>{getHeaderTitle()}</h5>
         <div className="flex-grow flex justify-center">
@@ -54,7 +55,7 @@ const DisksView = ({
         {isModalOpen ? (
           <button
             onClick={closeModal}
-            className="p-2 hover:bg-red-50 dark:hover:bg-red-950/50 hover:text-red-600 dark:hover:text-red-400 rounded-lg transition-all duration-200 group"
+            className="p-2 hover:bg-red-50 hover:text-red-600 rounded-lg transition-all duration-200 group"
             aria-label="Close"
           >
             <svg className="w-4 h-4 group-hover:rotate-90 group-hover:scale-110 transition-all duration-200" fill="none" stroke="currentColor" viewBox="0 0 24 24">
@@ -70,7 +71,8 @@ const DisksView = ({
                 : styles['button-blue']
               }`}
           >
-            <span className="text-lg">+</span> {isAddingDisk
+            <FiPlus className="inline-block mr-1" />
+            {isAddingDisk
               ? 'Adding...'
               : deletingDiskKey !== null
                 ? 'Removing...'

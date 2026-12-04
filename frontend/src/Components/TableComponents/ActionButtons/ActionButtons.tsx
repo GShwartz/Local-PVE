@@ -1,6 +1,7 @@
 import { useState, useEffect, useLayoutEffect, useMemo, useCallback } from 'react';
 import { VM, Auth } from '../../../types';
-import { UseMutationResult, QueryClient } from '@tanstack/react-query';
+import { UseMutationResult } from '@tanstack/react-query';
+import api from '../../../api';
 
 import StartButton from './StartButton';
 import StopButton from './StopButton';
@@ -8,7 +9,7 @@ import ShutdownButton from './ShutdownButton';
 import RebootButton from './RebootButton';
 import ConsoleButton from './ConsoleButton';
 import CloneButton from './CloneButton';
-import RemoveButton from './RemoveButton';
+import MoreActionsMenu from './MoreActionsMenu';
 import SuspendResumeButton from './SuspendResumeButton';
 import { openProxmoxConsole } from './openProxmoxConsole';
 import styles from '../../../CSS/ActionButtons.module.css';
@@ -26,15 +27,14 @@ interface ActionButtonsProps {
   auth: Auth;
   addAlert: (message: string, type: string) => void;
   refreshVMs: () => void;
-  queryClient: QueryClient;
   isApplying: boolean;
+  existingVmNames?: string[];
   onResumeHintsChange?: (hints: { resumeShowing: boolean; resumeEnabled: boolean }) => void;
   onRebootingHintChange?: (isRebooting: boolean) => void;
   onStoppingHintChange?: (isStopping: boolean) => void;
 }
 
 const PROXMOX_NODE = 'pve';
-const API_BASE_URL = 'http://localhost:8000';
 
 const ActionButtons = ({
   vm,
@@ -44,8 +44,8 @@ const ActionButtons = ({
   auth,
   addAlert,
   refreshVMs,
-  queryClient,
   isApplying,
+  existingVmNames = [],
   onResumeHintsChange,
   onRebootingHintChange,
   onStoppingHintChange,
@@ -54,54 +54,38 @@ const ActionButtons = ({
   const [activeOperations, setActiveOperations] = useState<Set<string>>(new Set());
 
   // UI-specific states
-  const [isCloning, setIsCloning] = useState(false);
-  const [cloneName, setCloneName] = useState(vm.name);
-  const [showRemoveConfirm, setShowRemoveConfirm] = useState(false);
-  const [isSuspending, setIsSuspending] = useState(false);
-  const [initialVmCount, setInitialVmCount] = useState<number | null>(null);
+  const [isVMCloning,        setIsVMCloning]        = useState(false);
+  const [isDiskCloning,      setIsDiskCloning]      = useState(false);
+  const [isDiskCloneLoading, setIsDiskCloneLoading] = useState(false);
+  const [cloneName,          setCloneName]          = useState(vm.name);
+  const [showRemoveConfirm,  setShowRemoveConfirm]  = useState(false);
+  const [isSuspending,       setIsSuspending]       = useState(false);
 
-  // Inject animation keyframes for the futuristic loader
+  // Keep clone name in sync with VM name (e.g. after config loads)
+  useEffect(() => {
+    if (!isVMCloning) setCloneName(vm.name);
+  }, [vm.name, isVMCloning]);
+
+  // Inject animation keyframes for the professional loader
   useEffect(() => {
     const styleTag = document.createElement('style');
     styleTag.type = 'text/css';
     styleTag.textContent = `
-      @keyframes abtn_bar_sweep {
-        0% { 
-          transform: translateX(-120%) skewX(-15deg);
-          opacity: 0;
-          filter: blur(2px);
+      @keyframes abtn_progress_sweep {
+        0% {
+          transform: translateX(-100%);
         }
-        10% {
-          opacity: 0.3;
-          filter: blur(1px);
-        }
-        20% {
-          opacity: 1;
-          filter: blur(0px);
-        }
-        80% {
-          opacity: 1;
-          filter: blur(0px);
-        }
-        90% {
-          opacity: 0.3;
-          filter: blur(1px);
-        }
-        100% { 
-          transform: translateX(320%) skewX(-15deg);
-          opacity: 0;
-          filter: blur(2px);
+        100% {
+          transform: translateX(400%);
         }
       }
       
-      @keyframes abtn_particle_float {
-        0%, 100% { 
-          transform: translateY(0px) scale(1);
-          opacity: 0.6;
+      @keyframes abtn_shimmer {
+        0% {
+          background-position: -200% 0;
         }
-        50% { 
-          transform: translateY(-2px) scale(1.1);
-          opacity: 1;
+        100% {
+          background-position: 200% 0;
         }
       }
     `;
@@ -138,31 +122,12 @@ const ActionButtons = ({
     }
   }, [vm.status, activeOperations]);
 
-  // Clone operation tracking
-  useEffect(() => {
-    if (activeOperations.has('clone') && initialVmCount === null) {
-      const currentVms = queryClient.getQueryData(['vms']) as VM[] | undefined;
-      setInitialVmCount(currentVms?.length || 0);
-    }
-
-    if (activeOperations.has('clone') && initialVmCount !== null) {
-      const currentVms = queryClient.getQueryData(['vms']) as VM[] | undefined;
-      const currentCount = currentVms?.length || 0;
-
-      if (currentCount > initialVmCount) {
-        setActiveOperations(prev => {
-          const next = new Set(prev);
-          next.delete('clone');
-          return next;
-        });
-        setInitialVmCount(null);
-      }
-    }
-  }, [activeOperations, initialVmCount, queryClient.getQueryData(['vms'])]);
+  // Clone completion is tracked via pendingActions (task poller in vmMutations).
+  // activeOperations.clone is cleared in handleCloneConfirm's onSuccess below.
 
   // Fallback timers to prevent stuck operations
   useEffect(() => {
-    const timers: NodeJS.Timeout[] = [];
+    const timers: ReturnType<typeof setTimeout>[] = [];
 
     activeOperations.forEach(operation => {
       if (operation !== 'remove') {
@@ -181,6 +146,19 @@ const ActionButtons = ({
 
     return () => timers.forEach(clearTimeout);
   }, [activeOperations, refreshVMs]);
+
+  // Derive connected disk keys from VM config (excludes CDROMs)
+  const vmDisks = useMemo(() => {
+    const config = vm.config;
+    const diskPattern = /^(scsi|virtio|sata|ide)\d+$/;
+    // If config hasn't loaded yet (empty/undefined), return a minimal safe default
+    if (!config || Object.keys(config).length === 0) {
+      return ['scsi0'];
+    }
+    return Object.keys(config)
+      .filter(k => diskPattern.test(k) && !String(config[k]).includes('media=cdrom'))
+      .sort();
+  }, [vm.config]);
 
   // Simple status logic
   const status = vm.status?.toLowerCase() || '';
@@ -298,7 +276,7 @@ const ActionButtons = ({
   }, [vm.vmid, vm.name, vmMutation, addAlert, vm.status, actionsForVm, pendingActions]);
 
   const handleCloneConfirm = useCallback(() => {
-    setIsCloning(false);
+    setIsVMCloning(false);
     setActiveOperations(prev => new Set([...prev, 'clone']));
     addAlert(`Cloning VM "${vm.name}" to "${cloneName}"...`, 'info');
 
@@ -306,6 +284,12 @@ const ActionButtons = ({
       { vmid: vm.vmid, action: 'clone', name: cloneName },
       {
         onSuccess: () => {
+          // UPID received — hand off tracking to pendingActions (task poller)
+          setActiveOperations(prev => {
+            const next = new Set(prev);
+            next.delete('clone');
+            return next;
+          });
           addAlert(`VM "${vm.name}" clone initiated.`, 'success');
         },
         onError: () => {
@@ -320,20 +304,28 @@ const ActionButtons = ({
     );
   }, [vm.vmid, vm.name, cloneName, vmMutation, addAlert]);
 
+  const handleDiskCloneConfirm = useCallback(async (diskKey: string, targetStorage: string, savePath: string) => {
+    setIsDiskCloning(false);
+    setIsDiskCloneLoading(true);
+    addAlert(`Cloning disk "${diskKey}" of VM "${vm.name}"...`, 'info');
+    try {
+      await api.post(`/vm/${PROXMOX_NODE}/qemu/${vm.vmid}/clone-disk`, {
+        disk_key: diskKey, target_storage: targetStorage, save_path: savePath,
+      });
+      addAlert(`Disk "${diskKey}" clone initiated.`, 'success');
+    } catch (e: any) {
+      addAlert(`Disk clone failed: ${e.message}`, 'error');
+    } finally {
+      setIsDiskCloneLoading(false);
+    }
+  }, [vm.vmid, vm.name, auth.csrf_token, auth.ticket, addAlert]);
+
   const handleRemove = useCallback(async () => {
     setShowRemoveConfirm(false);
     addAlert(`Removing VM "${vm.name}"...`, 'warning');
 
     try {
-      const response = await fetch(
-        `${API_BASE_URL}/vm/${PROXMOX_NODE}/qemu/${vm.vmid}?csrf_token=${encodeURIComponent(
-          auth.csrf_token
-        )}&ticket=${encodeURIComponent(auth.ticket)}`,
-        { method: 'DELETE' }
-      );
-
-      if (!response.ok) throw new Error('Failed to delete VM');
-
+      await api.delete(`/vm/${PROXMOX_NODE}/qemu/${vm.vmid}`);
       addAlert(`VM "${vm.name}" removed successfully.`, 'success');
       await refreshVMs();
     } catch (error: any) {
@@ -343,19 +335,13 @@ const ActionButtons = ({
 
   return (
     <td
-      className="px-2 py-1 text-center action-buttons-cell"
-      style={{
-        height: '34px',
-        verticalAlign: 'middle',
-        position: 'relative',
-        display: 'flex',
-        justifyContent: 'center',
-        alignItems: 'center',
-      }}
+      data-col="actions"
+      className="px-2 py-2 text-center"
+      style={{ verticalAlign: 'middle', overflow: 'visible', position: 'relative' }}
       onClick={onToggleRow}
     >
-      <div style={{ display: 'flex', flexDirection: 'column', alignItems: 'stretch', width: '100%' }}>
-        <div className={styles.buttonGroup}>
+      <div style={{ display: 'flex', flexDirection: 'column', alignItems: 'stretch', width: '100%', gap: '5px' }}>
+        <div className={`lp-actions ${styles.buttonGroup}`}>
 
           <StartButton
             vm={vm}
@@ -367,17 +353,29 @@ const ActionButtons = ({
             onSent={() => {
               setActiveOperations(prev => new Set([...prev, 'start']));
             }}
+            onError={() => {
+              // Reset after notification auto-dismiss duration (5 s)
+              setTimeout(() => {
+                setActiveOperations(prev => {
+                  const next = new Set(prev);
+                  next.delete('start');
+                  return next;
+                });
+              }, 5000);
+            }}
           />
 
           <StopButton
             disabled={!buttonStates.canStop || activeOperations.has('stop')}
             onClick={handleStop}
             vmStatus={vm.status}
+            vmName={vm.name}
           />
 
           <ShutdownButton
             disabled={!buttonStates.canShutdown}
             onClick={handleShutdown}
+            vmName={vm.name}
           />
 
           <RebootButton
@@ -404,7 +402,7 @@ const ActionButtons = ({
           <ConsoleButton
             onClick={(e) => {
               e.stopPropagation();
-              openProxmoxConsole(PROXMOX_NODE, vm.vmid, auth.csrf_token, auth.ticket);
+              openProxmoxConsole(PROXMOX_NODE, vm.vmid, vm.name);
             }}
             disabled={!buttonStates.canConsole}
           />
@@ -412,112 +410,62 @@ const ActionButtons = ({
           <CloneButton
             disabled={!buttonStates.canClone}
             showCloningLabel={actionsForVm.includes('clone')}
-            isCloning={isCloning}
+            vmName={vm.name}
+            vmDisks={vmDisks}
+            // VM clone
+            isVMCloning={isVMCloning}
             cloneName={cloneName}
-            onToggle={() => setIsCloning(!isCloning)}
+            existingNames={existingVmNames}
+            onVMCloneToggle={() => setIsVMCloning(v => !v)}
             onChange={setCloneName}
-            onConfirm={handleCloneConfirm}
-            onCancel={() => {
-              setIsCloning(false);
-              setCloneName(vm.name);
-            }}
+            onVMCloneConfirm={handleCloneConfirm}
+            onVMCloneCancel={() => { setIsVMCloning(false); setCloneName(vm.name); }}
+            // Disk clone
+            isDiskCloning={isDiskCloning}
+            isDiskCloneLoading={isDiskCloneLoading}
+            onDiskCloneToggle={() => setIsDiskCloning(v => !v)}
+            onDiskCloneConfirm={handleDiskCloneConfirm}
+            onDiskCloneCancel={() => setIsDiskCloning(false)}
           />
 
-          <RemoveButton
-            disabled={!buttonStates.canRemove}
-            onConfirm={handleRemove}
-            showConfirm={showRemoveConfirm}
-            setShowConfirm={setShowRemoveConfirm}
+          <MoreActionsMenu
+            vmName={vm.name}
+            canRemove={buttonStates.canRemove}
+            removeHint={vm.status !== 'stopped' ? 'Stop the VM first' : 'Wait for the current task to finish'}
+            onRemoveConfirm={handleRemove}
+            showRemoveConfirm={showRemoveConfirm}
+            setShowRemoveConfirm={setShowRemoveConfirm}
           />
 
         </div>
 
-        {/* Clean futuristic loader effect */}
-        {(activeOperations.size > 0 || isSuspending || actionsForVm.includes('reboot')) && (
+        {/* Professional loader — shows for ANY pending or active operation */}
+        {(activeOperations.size > 0 || isSuspending || actionsForVm.length > 0) && (
           <div
             aria-live="polite"
             style={{
               width: '100%',
-              height: '8px',
-              marginTop: 0,
-              borderRadius: '12px',
+              height: '3px',
+              borderRadius: '2px',
               overflow: 'hidden',
               position: 'relative',
-              background: 'linear-gradient(90deg, rgba(15,23,42,0.8), rgba(30,41,59,0.9), rgba(15,23,42,0.8))',
-              backdropFilter: 'blur(4px)',
+              background: 'var(--lp-gray-200)',
             }}
           >
-            {/* Primary energy beam */}
+            {/* Animated progress bar */}
             <div
               style={{
                 position: 'absolute',
                 left: 0,
                 top: 0,
                 height: '100%',
-                width: '50%',
-                background: `
-                  linear-gradient(90deg, 
-                    transparent 0%,
-                    rgba(0, 247, 255, 0.2) 10%,
-                    rgba(0, 247, 255, 0.8) 30%,
-                    rgba(59, 130, 246, 1) 50%,
-                    rgba(147, 51, 234, 1) 70%,
-                    rgba(236, 72, 153, 0.8) 90%,
-                    transparent 100%
-                  )
-                `,
-                borderRadius: '12px',
-                animation: 'abtn_bar_sweep 2.2s cubic-bezier(0.25, 0.46, 0.45, 0.94) infinite',
-                boxShadow: `
-                  0 0 20px rgba(0, 247, 255, 0.6),
-                  0 0 40px rgba(147, 51, 234, 0.4),
-                  0 0 60px rgba(236, 72, 153, 0.2)
-                `,
+                width: '30%',
+                background: 'linear-gradient(90deg, rgba(59, 130, 246, 0.6), rgba(59, 130, 246, 1), rgba(59, 130, 246, 0.6))',
+                backgroundSize: '200% 100%',
+                borderRadius: '2px',
+                animation: 'abtn_progress_sweep 1.5s ease-in-out infinite, abtn_shimmer 2s linear infinite',
               }}
             />
-
-            {/* Secondary plasma trail */}
-            <div
-              style={{
-                position: 'absolute',
-                left: 0,
-                top: 0,
-                height: '100%',
-                width: '25%',
-                background: `
-                  linear-gradient(90deg, 
-                    transparent 0%,
-                    rgba(255, 255, 255, 0.4) 20%,
-                    rgba(255, 255, 255, 0.9) 50%,
-                    rgba(255, 255, 255, 0.4) 80%,
-                    transparent 100%
-                  )
-                `,
-                borderRadius: '12px',
-                animation: 'abtn_bar_sweep 2.2s cubic-bezier(0.25, 0.46, 0.45, 0.94) infinite 300ms',
-                filter: 'blur(0.5px)',
-                opacity: 0.8,
-              }}
-            />
-
-            {/* Particle effects */}
-            {[...Array(5)].map((_, i) => (
-              <div
-                key={i}
-                style={{
-                  position: 'absolute',
-                  left: `${15 + i * 20}%`,
-                  top: '50%',
-                  width: '2px',
-                  height: '2px',
-                  background: 'rgba(0, 247, 255, 0.8)',
-                  borderRadius: '50%',
-                  transform: 'translateY(-50%)',
-                  animation: `abtn_particle_float 1.5s ease-in-out infinite ${i * 0.3}s`,
-                  boxShadow: '0 0 4px rgba(0, 247, 255, 0.8)',
-                }}
-              />
-            ))}
           </div>
         )}
       </div>

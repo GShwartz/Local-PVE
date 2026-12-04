@@ -1,4 +1,4 @@
-import axios from 'axios';
+import api from '../../../../api';
 import { VM } from '../../../../types';
 import { useState, useRef, useEffect } from 'react';
 import DiskExpandForm from './DiskExpandForm';
@@ -58,23 +58,11 @@ const DiskListItem = ({
     try {
       if (vm.status === 'running') {
         addAlert(`VM ${vm.vmid} is running. Sending shutdown before disk removal...`, 'info');
-        await axios.post(
-          `http://localhost:8000/vm/${node}/qemu/${vm.vmid}/shutdown`,
-          null,
-          {
-            params: {
-              csrf_token: auth.csrf_token,
-              ticket: auth.ticket
-            }
-          }
-        );
+        await api.post(`/vm/${node}/qemu/${vm.vmid}/shutdown`);
       }
 
       // Delete the disk
-      await axios.delete(`http://localhost:8000/vm/${node}/qemu/${vm.vmid}/disk/${diskKey}`, {
-        params: { csrf_token: auth.csrf_token, ticket: auth.ticket },
-        headers: { 'Content-Type': 'application/json' }
-      });
+      await api.delete(`/vm/${node}/qemu/${vm.vmid}/disk/${diskKey}`);
 
       // Wait a moment for the backend operation to complete
       await new Promise(resolve => setTimeout(resolve, 1000));
@@ -86,14 +74,8 @@ const DiskListItem = ({
 
       while (attempts < maxAttempts) {
         try {
-          const configResp = await axios.get<{ config: any }>(
-            `http://localhost:8000/vm/${node}/qemu/${vm.vmid}/config`,
-            {
-              params: {
-                csrf_token: auth.csrf_token,
-                ticket: auth.ticket
-              }
-            }
+          const configResp = await api.get<{ config: any }>(
+            `/vm/${node}/qemu/${vm.vmid}/config`,
           );
 
           const config = configResp.data.config || {};
@@ -146,7 +128,7 @@ const DiskListItem = ({
     if (disableRemove) {
       const rect = e.currentTarget.getBoundingClientRect();
       setTooltipPosition({
-        top: rect.top - 30,
+        top: rect.top,
         left: rect.left + rect.width / 2
       });
 
@@ -173,7 +155,7 @@ const DiskListItem = ({
       <div className={styles.listItemHeader}>
         <div className="flex items-center space-x-4">
           <span className="text-[16px] font-semibold">💾 {controllerLabel} {controllerNumber}</span>
-          <span className="text-base font-medium text-gray-200">{size}</span>
+          <span className="text-base font-medium text-gray-700">{size}</span>
         </div>
 
         {isPending ? (
@@ -181,7 +163,7 @@ const DiskListItem = ({
             <Loader />
           ) : (
             <div className="flex items-center space-x-2 ml-auto">
-              <span className="text-xs text-red-300">
+              <span className="text-xs text-red-600">
                 {vm.status === 'running' ? 'Shutdown + Remove?' : 'Confirm remove?'}
               </span>
               <button
@@ -231,8 +213,9 @@ const DiskListItem = ({
         <div
           className="note-tooltip show"
           style={{
-            top: `${tooltipPosition.top}px`,
-            left: `${tooltipPosition.left}px`
+            top: `${tooltipPosition.top - 6}px`,
+            left: `${tooltipPosition.left}px`,
+            transform: 'translate(-50%, -100%)',
           }}
         >
           {tooltipMessage}
@@ -240,7 +223,7 @@ const DiskListItem = ({
       )}
 
       {isExpanded && (
-        <div className="mt-3 pt-3 border-t border-gray-600">
+        <div className="mt-3 pt-3 border-t border-gray-200">
           <DiskExpandForm
             vm={vm}
             node={node}

@@ -32,7 +32,7 @@ const DiskList = ({
   hasSnapshots
 }: DiskListProps) => {
   if (!config) {
-    return <p className="text-sm text-gray-600 dark:text-gray-300">Loading disks...</p>;
+    return <p className="text-sm text-gray-600">Loading disks...</p>;
   }
 
   const diskEntries = Object.entries(config)

@@ -1,3 +1,4 @@
+import { FiPlay } from 'react-icons/fi';
 import ActionButton from './ActionButton';
 import { VM } from '../../../types';
 import { UseMutationResult } from '@tanstack/react-query';
@@ -14,36 +15,41 @@ interface StartButtonProps {
   /** Deprecated for now (loader moved under buttons), kept for compatibility */
   showLoader?: boolean;
 
-  /** NEW: called right after the action is sent (used to trigger the wide loader) */
+  /** Called right after the action is sent (used to trigger the wide loader) */
   onSent?: () => void;
+  /** Called when the mutation errors — parent uses this to reset state after notification duration */
+  onError?: () => void;
 }
 
 const StartButton = ({
   vm,
   disabled,
-  isStarting, // kept for parity
+  isStarting: _isStarting,
   setIsStarting,
   vmMutation,
   addAlert,
-  showLoader, // kept but unused
   onSent,
+  onError,
 }: StartButtonProps) => {
   const handleStart = (e: React.MouseEvent) => {
     e.stopPropagation();
     setIsStarting(true);
     addAlert(`Starting VM "${vm.name}"...`, 'info');
 
+    // Inform parent so it can show the wide loader under the buttons
+    onSent?.();
+
     // Send the action
     vmMutation.mutate(
       { vmid: vm.vmid, action: 'start', name: vm.name },
       {
         onSuccess: () => addAlert(`VM "${vm.name}" successfully started.`, 'success'),
-        onError: () => addAlert(`Failed to start VM "${vm.name}".`, 'error'),
+        onError: () => {
+          addAlert(`Failed to start VM "${vm.name}".`, 'error');
+          onError?.();
+        },
       }
     );
-
-    // Inform parent so it can show the wide loader under the buttons
-    onSent?.();
   };
 
   // Explicitly enable only when the VM is 'stopped' and not globally disabled.
@@ -54,8 +60,9 @@ const StartButton = ({
       onClick={handleStart}
       disabled={isInactive}
       variant="blue"
+      title="Start"
     >
-      Start
+      <FiPlay size={13} aria-hidden="true" /> <span className="lp-btn-label">Start</span>
     </ActionButton>
   );
 };

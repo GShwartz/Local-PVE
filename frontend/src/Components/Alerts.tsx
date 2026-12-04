@@ -14,30 +14,30 @@ export interface AlertsProps {
 const getAlertStyles = (type: string) => {
   switch (type) {
     case 'success':
-      return 'flex items-center p-4 text-green-800 rounded-lg bg-green-50/50 dark:bg-gray-800/50 dark:text-green-400';
+      return 'flex items-center p-4 text-green-800 rounded-lg bg-green-50 border border-green-200 shadow-sm';
     case 'error':
-      return 'flex items-center p-4 text-red-800 rounded-lg bg-red-50/50 dark:bg-gray-800/50 dark:text-red-400';
+      return 'flex items-center p-4 text-red-800 rounded-lg bg-red-50 border border-red-200 shadow-sm';
     case 'info':
-      return 'flex items-center p-4 text-blue-800 rounded-lg bg-blue-50/50 dark:bg-gray-800/50 dark:text-blue-400';
+      return 'flex items-center p-4 text-blue-800 rounded-lg bg-blue-50 border border-blue-200 shadow-sm';
     case 'warning':
-      return 'flex items-center p-4 text-yellow-800 rounded-lg bg-yellow-50/50 dark:bg-gray-800/50 dark:text-yellow-300';
+      return 'flex items-center p-4 text-yellow-800 rounded-lg bg-yellow-50 border border-yellow-200 shadow-sm';
     default:
-      return 'flex items-center p-4 rounded-lg bg-gray-50/50 dark:bg-gray-800/50 dark:text-gray-300';
+      return 'flex items-center p-4 text-gray-700 rounded-lg bg-gray-50 border border-gray-200 shadow-sm';
   }
 };
 
 const getButtonStyles = (type: string) => {
   switch (type) {
     case 'success':
-      return 'ms-auto -mx-1 -my-1 bg-green-50 text-green-500 rounded-lg focus:ring-2 focus:ring-green-400 p-1 hover:bg-green-200 inline-flex items-center justify-center h-5 w-5 dark:bg-gray-800 dark:text-green-400 dark:hover:bg-gray-700';
+      return 'ms-auto -mx-1 -my-1 bg-green-50 text-green-500 rounded-lg focus:ring-2 focus:ring-green-400 p-1 hover:bg-green-200 inline-flex items-center justify-center h-5 w-5';
     case 'error':
-      return 'ms-auto -mx-1 -my-1 bg-red-50 text-red-500 rounded-lg focus:ring-2 focus:ring-red-400 p-1 hover:bg-red-200 inline-flex items-center justify-center h-5 w-5 dark:bg-gray-800 dark:text-red-400 dark:hover:bg-gray-700';
+      return 'ms-auto -mx-1 -my-1 bg-red-50 text-red-500 rounded-lg focus:ring-2 focus:ring-red-400 p-1 hover:bg-red-200 inline-flex items-center justify-center h-5 w-5';
     case 'info':
-      return 'ms-auto -mx-1 -my-1 bg-blue-50 text-blue-500 rounded-lg focus:ring-2 focus:ring-blue-400 p-1 hover:bg-blue-200 inline-flex items-center justify-center h-5 w-5 dark:bg-gray-800 dark:text-blue-400 dark:hover:bg-gray-700';
+      return 'ms-auto -mx-1 -my-1 bg-blue-50 text-blue-500 rounded-lg focus:ring-2 focus:ring-blue-400 p-1 hover:bg-blue-200 inline-flex items-center justify-center h-5 w-5';
     case 'warning':
-      return 'ms-auto -mx-1 -my-1 bg-yellow-50 text-yellow-500 rounded-lg focus:ring-2 focus:ring-yellow-400 p-1 hover:bg-yellow-200 inline-flex items-center justify-center h-5 w-5 dark:bg-gray-800 dark:text-yellow-300 dark:hover:bg-gray-700';
+      return 'ms-auto -mx-1 -my-1 bg-yellow-50 text-yellow-500 rounded-lg focus:ring-2 focus:ring-yellow-400 p-1 hover:bg-yellow-200 inline-flex items-center justify-center h-5 w-5';
     default:
-      return 'ms-auto -mx-1 -my-1 bg-gray-50 text-gray-500 rounded-lg focus:ring-2 focus:ring-gray-400 p-1 hover:bg-gray-200 inline-flex items-center justify-center h-5 w-5 dark:bg-gray-800 dark:text-gray-300 dark:hover:bg-gray-700';
+      return 'ms-auto -mx-1 -my-1 bg-gray-50 text-gray-500 rounded-lg focus:ring-2 focus:ring-gray-400 p-1 hover:bg-gray-200 inline-flex items-center justify-center h-5 w-5';
   }
 };
 

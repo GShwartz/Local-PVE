@@ -2,229 +2,488 @@
 @tailwind components;
 @tailwind utilities;
 
+/* ── Color scheme ──
+   Default: follow the system. src/theme.ts pins light or dark by setting
+   <meta name="color-scheme" content="light|dark">; these rules map that back
+   onto the property so light-dark() and native UI follow the override. */
+:root {
+  color-scheme: light dark;
+
+  /* Neutral scale: warm grays in both themes.
+     Light: no pure white; cards are warm off-white (#f7f4ef) on a parchment
+     page (#ebe6de). Dark: warm charcoal, lifted (page #22201d, cards #2b2825).
+     200 = visible panel borders, 300 = 3:1 control borders, 400+ = text. */
+  --lp-surface:  light-dark(#f7f4ef, #2b2825);
+  --lp-gray-50:  light-dark(#ebe6de, #22201d);
+  --lp-gray-100: light-dark(#e2dcd2, #36322e);
+  --lp-gray-200: light-dark(#cdc5b8, #4a4540);
+  --lp-gray-300: light-dark(#8a8173, #7d756b);
+  --lp-gray-400: light-dark(#655d52, #aaa196);
+  --lp-gray-500: light-dark(#554e45, #bcb4a9);
+  --lp-gray-600: light-dark(#443e37, #ccc5bb);
+  --lp-gray-700: light-dark(#342f29, #dbd5cc);
+  --lp-gray-800: light-dark(#25211d, #e8e3dc);
+  --lp-gray-900: light-dark(#1a1714, #f3efe9);
+  --lp-gray-950: light-dark(#0f0d0b, #faf7f3);
+
+  /* Nested dialogs sit one step lighter in dark mode so they separate from
+     the dialog underneath. Light mode keeps the normal (non-white) surface. */
+  --lp-surface-raised: light-dark(#f7f4ef, #35312d);
+
+  --lp-scrollbar-track: light-dark(#e2dcd2, #36322e);
+  --lp-scrollbar-thumb: light-dark(#8a8173, #7d756b);
+
+  accent-color: light-dark(#2563eb, #60a5fa);
+}
+:root:has(> head > meta[name="color-scheme"][content="light"]) {
+  color-scheme: light;
+}
+:root:has(> head > meta[name="color-scheme"][content="dark"]) {
+  color-scheme: dark;
+}
+
+/* ── Reset & Root ── */
 html {
   height: 100%;
-  overflow-y: hidden; /* Disable main y-scrollbar */
+  height: 100dvh;
+  overflow: hidden;
 }
 
 body {
-  @apply bg-gray-900 text-white flex flex-col;
-  min-height: 100vh;
+  @apply bg-gray-50 text-gray-900 flex flex-col;
   margin: 0;
-  overflow-y: hidden; /* Disable main y-scrollbar */
-  background: radial-gradient(circle at top left, rgba(37, 99, 235, 0.08), transparent 40%),
-              radial-gradient(circle at bottom right, rgba(147, 51, 234, 0.06), transparent 40%);
+  height: 100%;
+  overflow: hidden;
+}
+
+/* Controls in a disabled <fieldset> look disabled; labels and notes around
+   them stay readable (no blanket opacity on the whole section). */
+fieldset:disabled :is(input, select, textarea, button) {
+  opacity: 0.55;
+  cursor: not-allowed;
+}
+
+/* Inputs without an explicit background follow the panel surface, not the
+   UA field color (a mid-gray in dark mode). :where() keeps specificity at 0,
+   so any bg-* utility on the element still wins. */
+:where(input:not([type="checkbox"], [type="radio"], [type="range"], [type="color"], [type="file"]), select, textarea) {
+  background-color: var(--lp-surface);
+}
+
+#root {
+  display: flex;
+  flex-direction: column;
+  height: calc(var(--vh, 1vh) * 100);
+  height: 100dvh;
+  overflow: hidden;
+}
+
+.card-panel {
+  @apply bg-white border border-gray-200 shadow-sm rounded-xl;
 }
 
 .glass-panel {
-  @apply bg-gray-800/40 backdrop-blur-xl border border-white/10 shadow-lg;
-}
-
-nav {
-  @apply glass-panel p-4 z-50;
-  position: sticky;
-  top: 0;
-  z-index: 50;
-  height: 80px; /* Stretch the navbar height */
+  @apply bg-white border border-gray-200 shadow-sm;
 }
 
 table {
   @apply border-collapse;
-  width: 100%; /* Ensure table takes full width */
-  margin-bottom: 5px; /* Add 5px gap beneath table */
-  max-height: 70rem; /* Fixed max height for table */
-}
-
-.action-buttons-cell {
-  margin-top: 5px;
+  width: 100%;
+  margin-bottom: 5px;
 }
 
 thead {
-  border-bottom: 1px solid #4b5563; /* Match row border style (less bold) */
-}
-
-main {
-  @apply flex-1 p-8;
-  margin-top: 2rem; /* Add gap below navbar */
-  margin-bottom: 80px; /* Adjusted for footer */
-  overflow-y: hidden; /* Disable main y-scrollbar */
-}
-
-footer {
-  @apply bg-gray-900 border-t border-gray-700 p-6;
-  width: 100%;
-  position: fixed;
-  bottom: 2rem;
-  left: 0;
-  height: 70px; /* Explicit height for calculation */
-  margin-top: 10px; /* Add gap above footer */
+  border-bottom: 1px solid var(--lp-gray-200);
 }
 
 th, td {
   @apply text-center;
 }
 
-/* Ensure table container allows scrolling for table */
 .overflow-x-auto {
-  max-height: 40rem; /* Increased by 10rem */
+  max-height: calc(100vh - 130px);
   overflow-y: auto;
-  /* Custom scrollbar styling */
-  scrollbar-width: thin; /* Firefox */
-  scrollbar-color: #4b5563 #1f2937; /* Thumb and track colors for Firefox */
+  scrollbar-width: thin;
+  scrollbar-color: var(--lp-scrollbar-thumb) var(--lp-scrollbar-track);
 }
 
-/* Webkit browsers (Chrome, Safari, Edge) */
-.overflow-x-auto::-webkit-scrollbar {
-  width: 8px; /* Scrollbar width */
-}
+.overflow-x-auto::-webkit-scrollbar { width: 6px; }
+.overflow-x-auto::-webkit-scrollbar-track { background: var(--lp-scrollbar-track); border-radius: 4px; }
+.overflow-x-auto::-webkit-scrollbar-thumb { background: var(--lp-scrollbar-thumb); border-radius: 4px; }
+.overflow-x-auto::-webkit-scrollbar-thumb:hover { background: var(--lp-gray-400); }
 
-.overflow-x-auto::-webkit-scrollbar-track {
-  background: #1f2937; /* Track color (dark gray) */
-  border-radius: 4px;
-}
-
-.overflow-x-auto::-webkit-scrollbar-thumb {
-  background: #4b5563; /* Thumb color (gray) */
-  border-radius: 4px;
-}
-
-.overflow-x-auto::-webkit-scrollbar-thumb:hover {
-  background: #6b7280; /* Lighter gray on hover */
-}
-
-/* Ensure expanded row content is scrollable */
 .expanded-content {
-  height: 10rem; /* Set to 10rem as starting height */
+  height: 10rem;
   overflow-y: auto;
-  /* Custom scrollbar styling for expanded content */
-  scrollbar-width: thin; /* Firefox */
-  scrollbar-color: #4b5563 #1f2937; /* Thumb and track colors for Firefox */
+  scrollbar-width: thin;
+  scrollbar-color: var(--lp-scrollbar-thumb) var(--lp-scrollbar-track);
 }
 
-/* Webkit browsers for expanded content */
-.expanded-content::-webkit-scrollbar {
-  width: 8px; /* Scrollbar width */
-}
+.expanded-content::-webkit-scrollbar { width: 6px; }
+.expanded-content::-webkit-scrollbar-track { background: var(--lp-scrollbar-track); border-radius: 4px; }
+.expanded-content::-webkit-scrollbar-thumb { background: var(--lp-scrollbar-thumb); border-radius: 4px; }
+.expanded-content::-webkit-scrollbar-thumb:hover { background: var(--lp-gray-400); }
 
-.expanded-content::-webkit-scrollbar-track {
-  background: #1f2937; /* Track color (dark gray) */
-  border-radius: 4px;
-}
-
-.expanded-content::-webkit-scrollbar-thumb {
-  background: #4b5563; /* Thumb color (gray) */
-  border-radius: 4px;
-}
-
-.expanded-content::-webkit-scrollbar-thumb:hover {
-  background: #6b7280; /* Lighter gray on hover */
-}
-
-/* Narrower columns for CPU, Status, RAM, HDD Sizes */
 .narrow-col {
-  @apply w-20; /* Fixed width for narrower columns */
+  @apply w-20;
 }
 
-/* Custom scrollbar for notification history */
 .custom-scrollbar {
-  scrollbar-width: thin; /* Firefox */
-  scrollbar-color: #4b5563 #1f2937; /* Thumb and track colors for Firefox */
+  scrollbar-width: thin;
+  scrollbar-color: var(--lp-scrollbar-thumb) var(--lp-scrollbar-track);
 }
 
-/* Webkit browsers (Chrome, Safari, Edge) */
-.custom-scrollbar::-webkit-scrollbar {
-  width: 8px; /* Scrollbar width */
-}
+.custom-scrollbar::-webkit-scrollbar { width: 6px; }
+.custom-scrollbar::-webkit-scrollbar-track { background: var(--lp-scrollbar-track); border-radius: 4px; }
+.custom-scrollbar::-webkit-scrollbar-thumb { background: var(--lp-scrollbar-thumb); border-radius: 4px; }
+.custom-scrollbar::-webkit-scrollbar-thumb:hover { background: var(--lp-gray-400); }
 
-.custom-scrollbar::-webkit-scrollbar-track {
-  background: #1f2937; /* Track color (dark gray) */
-  border-radius: 4px;
-}
-
-.custom-scrollbar::-webkit-scrollbar-thumb {
-  background: #4b5563; /* Thumb color (gray) */
-  border-radius: 4px;
-}
-
-.custom-scrollbar::-webkit-scrollbar-thumb:hover {
-  background: #6b7280; /* Lighter gray on hover */
-}
-
-/* Styling for snapshots card in ActionButtons */
 .snapshots-card {
-  @apply bg-gray-800 p-2 rounded-md mt-2 w-full;
-  width: 21rem; /* Increased by 1rem from max-w-xs (~20rem) */
-  margin-top: 2rem !important; /* Increased gap to 2rem with !important to override potential conflicts */
-  overflow-y: auto; /* Enable scrolling for snapshots */
-  scrollbar-width: thin; /* Firefox */
-  scrollbar-color: #4b5563 #1f2937; /* Thumb and track colors for Firefox */
+  @apply bg-gray-50 border border-gray-200 p-2 rounded-md mt-2 w-full;
+  width: 21rem;
+  margin-top: 2rem !important;
+  overflow-y: auto;
+  scrollbar-width: thin;
+  scrollbar-color: var(--lp-scrollbar-thumb) var(--lp-scrollbar-track);
 }
 
-/* Webkit browsers for snapshots card */
-.snapshots-card::-webkit-scrollbar {
-  width: 8px; /* Scrollbar width */
-}
+.snapshots-card::-webkit-scrollbar { width: 6px; }
+.snapshots-card::-webkit-scrollbar-track { background: var(--lp-scrollbar-track); border-radius: 4px; }
+.snapshots-card::-webkit-scrollbar-thumb { background: var(--lp-scrollbar-thumb); border-radius: 4px; }
+.snapshots-card::-webkit-scrollbar-thumb:hover { background: var(--lp-gray-400); }
 
-.snapshots-card::-webkit-scrollbar-track {
-  background: #1f2937; /* Track color (dark gray) */
-  border-radius: 4px;
-}
-
-.snapshots-card::-webkit-scrollbar-thumb {
-  background: #4b5563; /* Thumb color (gray) */
-  border-radius: 4px;
-}
-
-.snapshots-card::-webkit-scrollbar-thumb:hover {
-  background: #6b7280; /* Lighter gray on hover */
-}
-
-/* Global reusable styling for tooltips/notes */
 .note-tooltip {
-  position: fixed; /* Always floats above layout */
-  background: rgba(243, 200, 70, 0.95); /* Tailwind yellow-500 with slight transparency */
-  color: #720404; /* Tailwind red-900 for text */
-  font-size: 0.8125rem; /* text-xs + 1px (~13px) */
-  font-weight: 500; /* Semi-bold text */
-  padding: 0.375rem 0.625rem; /* Slightly larger padding for readability */
-  border-radius: 0.375rem; /* Rounded-md */
-  white-space: nowrap; /* Prevent line breaks */
-  border: 1px solid rgba(202, 138, 4, 0.8); /* More visible yellow-600 border */
-  box-shadow: 0 4px 12px rgba(0, 0, 0, 0.6); /* Stronger dark shadow */
-  z-index: 999999; /* Float above all UI elements */
-  pointer-events: none; /* Let clicks pass through */
-  transition: opacity 0.15s ease-in-out, transform 0.15s ease-in-out;
+  position: fixed;
+  background: var(--lp-surface);
+  color: var(--lp-gray-700);
+  font-size: 0.75rem;
+  font-weight: 500;
+  padding: 0.25rem 0.5rem;
+  border-radius: 0.375rem;
+  white-space: nowrap;
+  border: 1px solid var(--lp-gray-300);
+  box-shadow: 0 2px 8px rgb(0 0 0 / 0.15);
+  z-index: 999999;
+  pointer-events: none;
+  transition: opacity 0.12s ease-in-out;
   opacity: 0;
-  transform: translateY(-4px);
 }
 
 .note-tooltip.show {
   opacity: 1;
-  transform: translateY(0);
 }
 
-
-.note-tooltip::before {
-  content: "ℹ️";
-  margin-right: 0.4rem;
-  font-size: 0.85rem;
-  position: relative;
-  top: 1px; /* Adjust for perfect vertical centering */
-}
-
-/* Custom Animation for Login Page */
 @keyframes fadeInUp {
-  from {
-    opacity: 0;
-    transform: translateY(20px);
-  }
-  to {
-    opacity: 1;
-    transform: translateY(0);
-  }
+  from { opacity: 0; transform: translateY(20px); }
+  to   { opacity: 1; transform: translateY(0); }
 }
 
 .animate-fade-in-up {
-  animation: fadeInUp 0.5s ease-out forwards;
+  animation: fadeInUp 0.4s ease-out forwards;
 }
 
+.sidebar-scroll {
+  overflow-y: auto;
+  scrollbar-width: thin;
+  scrollbar-color: var(--lp-gray-200) transparent;
+}
+
+.sidebar-scroll::-webkit-scrollbar { width: 4px; }
+.sidebar-scroll::-webkit-scrollbar-track { background: transparent; }
+.sidebar-scroll::-webkit-scrollbar-thumb { background: var(--lp-gray-200); border-radius: 4px; }
+
+/* ── Confirm dialogs (ConfirmActionDialog) ──
+   Keep scroll gestures over the backdrop or inside the dialog from scrolling the page. */
+dialog.lp-confirm:modal {
+  overscroll-behavior: contain;
+}
+dialog.lp-confirm::backdrop {
+  background: rgb(0 0 0 / 0.4);
+  backdrop-filter: blur(4px);
+  overflow: hidden;
+  overscroll-behavior: contain;
+}
+
+/* ── Popup menus (e.g. the ⋮ "More actions" menu) ──
+   Anchored under the trigger, aligned to its end edge, flipping at viewport edges.
+   The anchor is set per menu (anchor-name / position-anchor inline). Without anchor
+   positioning the menu is placed from script (PopupMenu.tsx). */
+.lp-menu {
+  position: fixed;
+  margin: 0;
+  color: inherit;
+}
+@supports (position-area: block-end) {
+  .lp-menu {
+    inset: auto;
+    margin-block-start: 4px;
+    position-area: block-end span-inline-start;
+    position-try-fallbacks: flip-block, flip-inline, flip-block flip-inline;
+  }
+}
+@supports not (position-area: block-end) {
+  .lp-menu {
+    inset: auto;
+  }
+}
+
+/* ── VM table: fits its container at any width ──
+   .lp-vmtable (MachinesTable) is a size container; cells carry data-col (and data-label).
+   As the container narrows, in steps (breakpoints measured against real rows):
+     1. tighter cell padding
+     2. action buttons become icon-only (label kept for screen readers, title as tooltip)
+     3. Node and OS columns fold into a line under the name; IPs show the first plus "+N"
+     4. the HDD column hides (the expanded row lists the disks); actions wrap into a grid
+     5. rows become stacked cards (header becomes a row of sort buttons)
+   Container queries, not media queries: the sidebar changes the space the table gets. */
+.lp-vmtable {
+  container: vmtable / inline-size;
+}
+
+.lp-name-meta,
+.lp-ip-more {
+  display: none;
+}
+
+/* Long names and IPv6 addresses truncate (full text in the title) instead of widening the
+   table past what the breakpoints below were measured for. */
+.lp-vmtable :is(.lp-name-text, .lp-ip) {
+  min-width: 0;
+  max-width: 14rem;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+
+@container vmtable (width < 1700px) {
+  .lp-vmtable [data-col] {
+    padding-inline: 0.5rem;
+  }
+}
+
+/* Action buttons are icon-only at every width (the user prefers the look). The label stays in
+   the accessibility tree for screen readers; each button's `title` is the hover tooltip. */
+.lp-vmtable .lp-btn-label {
+  position: absolute;
+  width: 1px;
+  height: 1px;
+  overflow: hidden;
+  clip-path: inset(50%);
+  white-space: nowrap;
+}
+.lp-vmtable .lp-action {
+  padding-inline: 0.5rem;
+}
+
+@container vmtable (width < 1280px) {
+  .lp-vmtable :is([data-col="node"], [data-col="os"]) {
+    display: none;
+  }
+  .lp-vmtable .lp-name-meta {
+    display: block;
+  }
+  .lp-vmtable .lp-ip-extra {
+    display: none;
+  }
+  .lp-vmtable .lp-ip-more {
+    display: block;
+  }
+  .lp-vmtable .lp-name-text {
+    max-width: 10rem;
+  }
+}
+
+@container vmtable (width < 1075px) {
+  .lp-vmtable [data-col="hdd"] {
+    display: none;
+  }
+  .lp-vmtable .lp-name-text {
+    max-width: 8rem;
+  }
+}
+
+/* Table (not cards) at this size: actions wrap into a 4-column grid. */
+@container vmtable (830px <= width < 1075px) {
+  .lp-vmtable [data-col="actions"] .lp-actions {
+    display: grid;
+    grid-template-columns: repeat(4, minmax(30px, 1fr));
+    gap: 0.25rem;
+  }
+  /* The ⋮ trigger fills its grid cell like the other buttons. */
+  .lp-vmtable .lp-actions [aria-haspopup="menu"] {
+    width: 100% !important;
+  }
+}
+
+/* Stacked cards. */
+@container vmtable (width < 830px) {
+  .lp-vmtable :is(table, thead, tbody) {
+    display: block;
+  }
+
+  /* Header: select-all + sort buttons, wrapping. */
+  .lp-vmtable thead tr {
+    display: flex;
+    flex-wrap: wrap;
+    align-items: center;
+    gap: 0.25rem;
+    height: auto;
+    padding: 0.5rem 0.75rem;
+  }
+  .lp-vmtable thead th[data-col] {
+    display: block;
+    width: auto;
+    padding: 0.25rem 0.5rem;
+    border-radius: 0.375rem;
+  }
+  .lp-vmtable thead th:is([data-col="toggle"], [data-col="config"], [data-col="state"], [data-col="actions"]) {
+    display: none;
+  }
+  .lp-vmtable thead th[data-col]:hover {
+    background-color: var(--lp-gray-100);
+  }
+
+  /* Row: [select][toggle][name ............][state]
+          IP · Cores · RAM · HDD · Apply  (wraps)
+          actions                                   */
+  .lp-vmtable tr.lp-vmrow {
+    display: flex;
+    flex-wrap: wrap;
+    align-items: center;
+    column-gap: 0.75rem;
+    row-gap: 0.375rem;
+    padding: 0.625rem 0.75rem;
+  }
+  .lp-vmtable tr.lp-vmrow::before {
+    /* Line break after the first line. */
+    content: "";
+    order: 4;
+    flex-basis: 100%;
+  }
+  .lp-vmtable tr.lp-vmrow > td[data-col] {
+    display: block;
+    padding: 0;
+    width: auto;
+    height: auto !important;
+  }
+  .lp-vmtable tr.lp-vmrow > td:is([data-col="node"], [data-col="os"]) {
+    display: none; /* shown under the name */
+  }
+  .lp-vmtable tr.lp-vmrow > td:is([data-col="select"], [data-col="toggle"], [data-col="id"]) {
+    order: 1;
+  }
+  .lp-vmtable tr.lp-vmrow > td[data-col="name"] {
+    order: 2;
+    flex: 1 1 0;
+    min-width: 0;
+    text-align: start;
+  }
+  .lp-vmtable tr.lp-vmrow > td[data-col="name"] .lp-name {
+    align-items: flex-start;
+    min-height: 0 !important;
+  }
+  .lp-vmtable :is(.lp-name-text, .lp-ip) {
+    max-width: 100%;
+  }
+  .lp-vmtable tr.lp-vmrow > td[data-col="state"] {
+    order: 3;
+  }
+  .lp-vmtable tr.lp-vmrow > td:is([data-col="ip"], [data-col="cpus"], [data-col="ram"], [data-col="config"]) {
+    order: 5;
+    display: flex;
+    align-items: center;
+    gap: 0.375rem;
+  }
+  /* HDD as one line: "HDD 100G, 20G". */
+  .lp-vmtable tr.lp-vmrow > td[data-col="hdd"] {
+    order: 5;
+    display: block;
+  }
+  .lp-vmtable tr.lp-vmrow > td[data-col="hdd"]::before {
+    margin-inline-end: 0.375rem;
+  }
+  .lp-vmtable tr.lp-vmrow > td[data-col="hdd"] > div {
+    display: inline;
+  }
+  .lp-vmtable tr.lp-vmrow > td[data-col="hdd"] > div + div::before {
+    content: ", ";
+  }
+  .lp-vmtable tr.lp-vmrow > td:is([data-col="cpus"], [data-col="ram"]) div {
+    height: auto !important;
+  }
+  .lp-vmtable tr.lp-vmrow > td[data-label]::before {
+    content: attr(data-label);
+    font-size: 0.6875rem;
+    font-weight: 600;
+    letter-spacing: 0.05em;
+    text-transform: uppercase;
+    color: var(--lp-gray-500);
+  }
+  .lp-vmtable tr.lp-vmrow > td[data-col="actions"] {
+    order: 6;
+    flex-basis: 100%;
+  }
+
+  /* Warning and expanded rows span the card. */
+  .lp-vmtable tbody tr:not(.lp-vmrow),
+  .lp-vmtable tbody tr:not(.lp-vmrow) > td {
+    display: block;
+  }
+}
+
+/* ── Simple data tables (Users, Audit log): fit any width ──
+   The wrapper is a size container. Narrow: tighter cells. Narrower: each row stacks into
+   "label  value" lines (labels from data-label), header row hidden. */
+.lp-fit-table {
+  container: fittable / inline-size;
+}
+
+@container fittable (width < 760px) {
+  .lp-fit-table :is(th, td) {
+    padding-inline: 0.625rem;
+  }
+}
+
+@container fittable (width < 600px) {
+  .lp-fit-table :is(table, tbody, tr, td) {
+    display: block;
+  }
+  .lp-fit-table thead {
+    display: none;
+  }
+  .lp-fit-table tbody tr {
+    position: relative;
+    padding: 0.5rem 0.875rem;
+  }
+  .lp-fit-table tbody td {
+    padding: 0.25rem 0;
+    white-space: normal;
+  }
+  .lp-fit-table tbody td[data-label] {
+    display: flex;
+    align-items: center;
+    justify-content: space-between;
+    gap: 0.75rem;
+    text-align: end;
+  }
+  .lp-fit-table tbody td[data-label]::before {
+    content: attr(data-label);
+    flex-shrink: 0;
+    font-size: 0.6875rem;
+    font-weight: 600;
+    letter-spacing: 0.05em;
+    text-transform: uppercase;
+    color: var(--lp-gray-500);
+  }
+  /* Small row affordances (e.g. the expand chevron) sit in the row's top corner. */
+  .lp-fit-table tbody td.lp-fit-aside {
+    position: absolute;
+    inset-block-start: 0.375rem;
+    inset-inline-start: 0.25rem;
+    width: auto;
+    padding: 0.25rem;
+  }
+  .lp-fit-table tbody tr:has(> td.lp-fit-aside) {
+    padding-inline-start: 1.75rem;
+  }
+}

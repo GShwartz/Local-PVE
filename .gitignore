@@ -25,9 +25,19 @@ yarn-debug.log*
 pnpm-debug.log*
 
 # Editor/IDE
+.claude/
 .vscode/
 .idea/
 *.swp
+CLAUDE.md
 
 # Git
 .git/
+
+# Cloud-Init scripts written by the backend (may contain secrets)
+shared/*
+!shared/.gitkeep
+
+# Local secrets (Proxmox API token)
+docs/info.txt
+docs/iso-updates

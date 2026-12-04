@@ -1,6 +1,6 @@
 // src/components/TableComponents/ExpandedRow/DiskModal/DiskExpandForm.tsx
 import { useState, useEffect } from 'react';
-import axios from 'axios';
+import api from '../../../../api';
 import { VM } from '../../../../types';
 import styles from '../../../../CSS/ExpandedArea.module.css';
 
@@ -57,25 +57,13 @@ const DiskExpandForm = ({
       // First, check VM status and shutdown if running
       if (vm.status === 'running') {
         addAlert(`VM ${vm.vmid} is running. Shutting down before disk expansion...`, 'info');
-        await axios.post(
-          `http://localhost:8000/vm/${node}/qemu/${vm.vmid}/shutdown`,
-          null,
-          {
-            params: {
-              csrf_token: auth.csrf_token,
-              ticket: auth.ticket
-            }
-          }
-        );
+        await api.post(`/vm/${node}/qemu/${vm.vmid}/shutdown`);
 
         // Wait for shutdown
         let attempts = 0;
         while (attempts < 30) { // 30 attempts = 30 seconds
           try {
-            const statusRes = await axios.get(
-              `http://localhost:8000/vm/${node}/qemu/${vm.vmid}/status`,
-              { params: { csrf_token: auth.csrf_token, ticket: auth.ticket } }
-            );
+            const statusRes = await api.get<{ status: string }>(`/vm/${node}/qemu/${vm.vmid}/status`);
             if (statusRes.data.status === 'stopped') break;
           } catch (err) {
             // Ignore errors during status check
@@ -86,16 +74,7 @@ const DiskExpandForm = ({
       }
 
       // Expand the disk
-      await axios.post(
-        `http://localhost:8000/vm/${node}/qemu/${vm.vmid}/disk/${diskKey}/expand`,
-        { new_size: size },
-        {
-          params: {
-            csrf_token: auth.csrf_token,
-            ticket: auth.ticket
-          }
-        }
-      );
+      await api.post(`/vm/${node}/qemu/${vm.vmid}/disk/${diskKey}/expand`, { new_size: size });
 
       addAlert(`✅ Disk ${diskKey} expanded from ${currentSize}GB to ${size}GB`, 'success');
       await refreshConfig();
@@ -103,16 +82,7 @@ const DiskExpandForm = ({
       // Restart VM if it was running
       if (vm.status === 'running') {
         addAlert(`Starting VM ${vm.vmid}...`, 'info');
-        await axios.post(
-          `http://localhost:8000/vm/${node}/qemu/${vm.vmid}/start`,
-          null,
-          {
-            params: {
-              csrf_token: auth.csrf_token,
-              ticket: auth.ticket
-            }
-          }
-        );
+        await api.post(`/vm/${node}/qemu/${vm.vmid}/start`);
       }
     } catch (err: any) {
       const detail = err?.response?.data?.detail || err?.message || 'Unknown error';
@@ -126,7 +96,7 @@ const DiskExpandForm = ({
 
   if (availableSizes.length === 0) {
     return (
-      <div className="text-sm text-gray-500 bg-gray-800 p-3 rounded-lg border border-gray-600">
+      <div className="text-sm text-gray-500 bg-gray-100 p-3 rounded-lg border border-gray-300">
         Disk is already at maximum size (80GB)
       </div>
     );
@@ -135,14 +105,14 @@ const DiskExpandForm = ({
   return (
     <div className="space-y-3">
       <div className="flex items-center gap-3">
-        <label className="text-sm font-semibold text-gray-700 dark:text-gray-300">
+        <label className="text-sm font-semibold text-gray-700">
           Expand to:
         </label>
         <select
           value={size}
           onChange={(e) => setSize(Number(e.target.value))}
           disabled={loading}
-          className="px-3 py-1.5 bg-white dark:bg-gray-800 border border-gray-200 dark:border-gray-600 rounded-lg text-gray-900 dark:text-white focus:ring-2 focus:ring-blue-500/20 focus:border-blue-500 text-sm"
+          className="px-3 py-1.5 bg-white border border-gray-200 rounded-lg text-gray-900 focus:ring-2 focus:ring-blue-500/20 focus:border-blue-500 text-sm"
         >
           {availableSizes.map((s) => (
             <option key={s} value={s}>
@@ -154,7 +124,7 @@ const DiskExpandForm = ({
       </div>
 
       {error && (
-        <div className="text-sm text-red-500 bg-red-50 dark:bg-red-950/50 p-2 rounded-lg border border-red-200 dark:border-red-800">
+        <div className="text-sm text-red-500 bg-red-50 p-2 rounded-lg border border-red-200">
           {error}
         </div>
       )}

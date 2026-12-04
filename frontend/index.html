@@ -1,7 +1,15 @@
 <!doctype html>
-<html lang="en" class="dark">
+<html lang="en">
   <head>
     <meta charset="UTF-8" />
+    <meta name="color-scheme" content="light dark" />
+    <script>
+      // Apply a stored light/dark override before first paint (see src/theme.ts).
+      try {
+        var s = localStorage.getItem('lpve-color-scheme');
+        if (s === 'light' || s === 'dark') document.querySelector('meta[name="color-scheme"]').content = s;
+      } catch (e) {}
+    </script>
     <meta name="viewport" content="width=device-width, initial-scale=1.0" />
     <title>Local-PVE</title>
   </head>

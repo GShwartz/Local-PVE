@@ -1,10 +1,28 @@
-import React from 'react';
+import React, { Suspense, lazy } from 'react';
 import ReactDOM from 'react-dom/client';
 import { QueryClient, QueryClientProvider } from '@tanstack/react-query';
 import App from '../App.tsx';
 import './CSS/index.css';
 
 const queryClient = new QueryClient();
+
+// `/?console=<vmid>&node=<node>&name=<name>` opens only the VM console (see openProxmoxConsole).
+// Lazy, so noVNC isn't in the main bundle.
+const ConsolePage = lazy(() => import('./Components/Console/ConsolePage'));
+const pageParams = new URLSearchParams(window.location.search);
+const consoleVmid = Number(pageParams.get('console'));
+const consoleTarget = Number.isInteger(consoleVmid) && consoleVmid > 0
+  ? { vmid: consoleVmid, node: pageParams.get('node') || 'pve', name: pageParams.get('name') || undefined }
+  : null;
+
+// Keep the CSS custom property --vh in sync with the actual visible viewport height.
+// This ensures the layout recalculates when DevTools open, the browser chrome
+// shows/hides on mobile, or the window is resized.
+function syncViewportHeight() {
+  document.documentElement.style.setProperty('--vh', `${window.innerHeight * 0.01}px`);
+}
+syncViewportHeight();
+window.addEventListener('resize', syncViewportHeight);
 
 // Error boundary component
 class ErrorBoundary extends React.Component<
@@ -27,13 +45,13 @@ class ErrorBoundary extends React.Component<
   render() {
     if (this.state.hasError) {
       return (
-        <div className="min-h-screen flex items-center justify-center bg-gray-900 text-white">
-          <div className="p-8 bg-gray-800 rounded-lg">
+        <div className="min-h-screen flex items-center justify-center bg-gray-50 text-gray-900">
+          <div className="p-8 bg-white border border-gray-300 rounded-lg">
             <h1 className="text-2xl mb-4 text-red-500">Something went wrong</h1>
             <p className="mb-4">The application encountered an error.</p>
             <details className="mb-4">
               <summary className="cursor-pointer text-blue-400">Error details</summary>
-              <pre className="mt-2 p-2 bg-gray-700 rounded text-sm overflow-auto">
+              <pre className="mt-2 p-2 bg-gray-100 border border-gray-200 rounded text-sm overflow-auto">
                 {this.state.error?.toString()}
               </pre>
             </details>
@@ -55,9 +73,15 @@ class ErrorBoundary extends React.Component<
 ReactDOM.createRoot(document.getElementById('root')!).render(
   <React.StrictMode>
     <ErrorBoundary>
-      <QueryClientProvider client={queryClient}>
-        <App />
-      </QueryClientProvider>
+      {consoleTarget ? (
+        <Suspense fallback={null}>
+          <ConsolePage {...consoleTarget} />
+        </Suspense>
+      ) : (
+        <QueryClientProvider client={queryClient}>
+          <App />
+        </QueryClientProvider>
+      )}
     </ErrorBoundary>
   </React.StrictMode>
 );
