@@ -1,4 +1,5 @@
 import { useState } from 'react';
+import { createPortal } from 'react-dom';
 import { Network, X } from 'lucide-react';
 
 interface PVENode { name: string; host: string; port: string; username: string; }
@@ -25,7 +26,9 @@ const AddNodeModal = ({ onClose, onAdd, addAlert }: AddNodeModalProps) => {
     onClose();
   };
 
-  return (
+  // Portal to <body>: <main> and the page wrapper are transformed, which would
+  // make this fixed overlay cover only the content area instead of the viewport.
+  return createPortal(
     <div className="fixed inset-0 bg-black/40 backdrop-blur-sm flex items-center justify-center z-50">
       <div className="bg-white rounded-2xl shadow-2xl border border-gray-300 w-full max-w-sm mx-4">
         <div className="flex items-center justify-between px-5 py-4 border-b border-gray-100">
@@ -71,7 +74,8 @@ const AddNodeModal = ({ onClose, onAdd, addAlert }: AddNodeModalProps) => {
           </div>
         </div>
       </div>
-    </div>
+    </div>,
+    document.body,
   );
 };
 

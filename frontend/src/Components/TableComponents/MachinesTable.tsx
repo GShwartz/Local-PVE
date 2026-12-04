@@ -1,4 +1,5 @@
 import { useState, useMemo } from 'react';
+import { createPortal } from 'react-dom';
 import TableHeader from './TableHeader';
 import TableRow from './TableRow';
 import { Auth, VM } from '../../types';
@@ -286,11 +287,12 @@ const MachinesTable = ({ vms, auth, queryClient, node, addAlert, openConsole }: 
         </table>
       </div>
 
-      {/* Broadcast confirmation modal */}
-      {broadcastConfirm && (
+      {/* Broadcast confirmation modal. Portaled to <body>: <main> and the page wrapper are
+          transformed, which would make these fixed layers cover only the content area. */}
+      {broadcastConfirm && createPortal(
         <>
           <div
-            className="fixed inset-0 bg-black/40 z-[9990]"
+            className="fixed inset-0 bg-black/40 backdrop-blur-sm z-[9990]"
             onClick={() => setBroadcastConfirm(null)}
           />
           <div className="fixed top-1/2 left-1/2 -translate-x-1/2 -translate-y-1/2 z-[9991]
@@ -321,7 +323,8 @@ const MachinesTable = ({ vms, auth, queryClient, node, addAlert, openConsole }: 
               </button>
             </div>
           </div>
-        </>
+        </>,
+        document.body,
       )}
     </>
   );

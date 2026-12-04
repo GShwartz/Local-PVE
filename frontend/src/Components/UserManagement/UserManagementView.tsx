@@ -1,4 +1,5 @@
 import { useState, type FormEvent } from 'react';
+import { createPortal } from 'react-dom';
 import { useQuery, useMutation, useQueryClient } from '@tanstack/react-query';
 import api from '../../api';
 import { Users, Plus, Pencil, Trash2, ShieldCheck, Eye, Settings, X, Check, AlertCircle, type LucideIcon } from 'lucide-react';
@@ -67,7 +68,9 @@ const CreateUserModal = ({
     }
   };
 
-  return (
+  // Portal to <body>: <main> and the page wrapper are transformed, which would
+  // make this fixed overlay cover only the content area instead of the viewport.
+  return createPortal(
     <div className="fixed inset-0 z-50 flex items-center justify-center bg-black/30 backdrop-blur-sm">
       <div className="bg-white rounded-2xl shadow-2xl border border-gray-300 w-full max-w-md mx-4 animate-fade-in-up">
         {/* Header */}
@@ -178,7 +181,8 @@ const CreateUserModal = ({
           </div>
         </form>
       </div>
-    </div>
+    </div>,
+    document.body,
   );
 };
 
