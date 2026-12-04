@@ -46,6 +46,10 @@ class VMService:
         return response.json().get("data", {})
 
     def get_vm_status(self, node: str, vmid: int, csrf_token: str, ticket: str) -> str:
+        return self.get_vm_status_current(node, vmid, csrf_token, ticket).get("status", "")
+
+    def get_vm_status_current(self, node: str, vmid: int, csrf_token: str, ticket: str) -> Dict[str, Any]:
+        """Proxmox `status/current` data. A paused VM has status "running", qmpstatus "paused"."""
         self.logger.info(f"Getting status for VM {vmid} on node {node}")
         headers = self.set_auth_headers(csrf_token, ticket)
         self.session.cookies.set("PVEAuthCookie", ticket)
@@ -60,7 +64,7 @@ class VMService:
             self.logger.error(f"Failed to get VM status: {response.text}")
             raise HTTPException(status_code=response.status_code, detail="Failed to get VM status")
         
-        return response.json().get("data", {}).get("status", "")
+        return response.json().get("data", {})
 
     async def get_vms(self, node: str, csrf_token: str, ticket: str) -> List[Dict[str, Any]]:
         self.logger.info(f"Fetching VMs on node {node}")
@@ -110,6 +114,9 @@ class VMService:
                         "ram": int(config.get("memory", 0)),
                         "name": config.get("name", f"VM {vmid}"),
                         "status": status,
+                        # A paused (suspended) VM still has status "running"; the pause
+                        # shows only here ("running" | "paused" | "prelaunch" | ...).
+                        "qmpstatus": status_data.get("qmpstatus"),
                         "lock": lock,
                         "os": "Windows" if "win" in config.get("ostype", "").lower() else "Linux",
                         "num_hdd": len(disks),

@@ -80,6 +80,47 @@ const textColor = {
   ...Object.fromEntries(HUES.map((h) => [h, themedTextHue(h)])),
 };
 
+/*
+ * Enter animations: `animate-in` plus modifiers (`fade-in`, `zoom-in-95`,
+ * `slide-in-from-{top,bottom,left,right}-<spacing>`), the class names the
+ * tailwindcss-animate plugin uses. That plugin was never installed, so these
+ * classes did nothing; this is a small local version of the same thing.
+ * The modifiers set non-inheriting custom properties, so a parent's modifier
+ * doesn't leak into a nested `animate-in`.
+ */
+const plugin = require('tailwindcss/plugin');
+const enterAnimations = plugin(({ addBase, addUtilities, matchUtilities, theme }) => {
+  addBase({
+    '@property --lp-enter-opacity': { syntax: '"<number>"', inherits: 'false', 'initial-value': '1' },
+    '@property --lp-enter-scale': { syntax: '"<number>"', inherits: 'false', 'initial-value': '1' },
+    '@property --lp-enter-x': { syntax: '"<length-percentage>"', inherits: 'false', 'initial-value': '0px' },
+    '@property --lp-enter-y': { syntax: '"<length-percentage>"', inherits: 'false', 'initial-value': '0px' },
+    '@keyframes lp-enter': {
+      from: {
+        opacity: 'var(--lp-enter-opacity)',
+        transform: 'translate(var(--lp-enter-x), var(--lp-enter-y)) scale(var(--lp-enter-scale))',
+      },
+    },
+  });
+  addUtilities({
+    '.animate-in': {
+      animation: 'lp-enter 180ms cubic-bezier(0.2, 0, 0, 1)',
+      '@media (prefers-reduced-motion: reduce)': { animation: 'none' },
+    },
+    '.fade-in': { '--lp-enter-opacity': '0' },
+    '.zoom-in-95': { '--lp-enter-scale': '0.95' },
+  });
+  matchUtilities(
+    {
+      'slide-in-from-top': (v) => ({ '--lp-enter-y': `calc(${v} * -1)` }),
+      'slide-in-from-bottom': (v) => ({ '--lp-enter-y': v }),
+      'slide-in-from-left': (v) => ({ '--lp-enter-x': `calc(${v} * -1)` }),
+      'slide-in-from-right': (v) => ({ '--lp-enter-x': v }),
+    },
+    { values: theme('spacing') },
+  );
+});
+
 module.exports = {
   // `dark:` follows the same source of truth as the palette: the system preference,
   // unless <meta name="color-scheme"> pins light or dark (see src/theme.ts).
@@ -109,7 +150,18 @@ module.exports = {
         DEFAULT: 'var(--lp-surface)',
         white: 'var(--lp-surface)',
       },
+      keyframes: {
+        // Invalid-input pulse (e.g. a snapshot name that is already taken).
+        flicker: {
+          '0%, 100%': { opacity: '1' },
+          '25%, 75%': { opacity: '0.45' },
+          '50%': { opacity: '1' },
+        },
+      },
+      animation: {
+        flicker: 'flicker 0.5s ease-in-out 2',
+      },
     },
   },
-  plugins: [],
+  plugins: [enterAnimations],
 };

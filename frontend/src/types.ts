@@ -12,6 +12,8 @@ export interface VM {
   vmid: number;
   name: string;
   status: string;
+  /** QEMU state: "running", "paused" (suspended), "prelaunch", … (status stays "running" when paused). */
+  qmpstatus?: string;
   os: string;
   cpus: number;
   ram: number;

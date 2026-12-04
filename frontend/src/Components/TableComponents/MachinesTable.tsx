@@ -7,6 +7,7 @@ import {
   useVMMutation,
   useSnapshotMutation,
   useDeleteSnapshotMutation,
+  useCreateSnapshotMutation,
 } from '../vmMutations';
 
 interface MachinesTableProps {
@@ -125,6 +126,7 @@ const MachinesTable = ({ vms, auth, queryClient, node, addAlert, openConsole }: 
   const vmMutation = useVMMutation(auth, node, queryClient, addAlert, setPendingActions);
   const snapshotMutation = useSnapshotMutation(auth, node, queryClient, addAlert, setPendingActions);
   const deleteSnapshotMutation = useDeleteSnapshotMutation(auth, node, queryClient, addAlert, setPendingActions);
+  const createSnapshotMutation = useCreateSnapshotMutation(auth, node, queryClient, addAlert, setPendingActions);
 
   const refreshVMs = () => queryClient.invalidateQueries(['vms']);
 
@@ -273,6 +275,7 @@ const MachinesTable = ({ vms, auth, queryClient, node, addAlert, openConsole }: 
                   vmMutation={vmMutation}
                   snapshotMutation={snapshotMutation}
                   deleteSnapshotMutation={deleteSnapshotMutation}
+                  createSnapshotMutation={createSnapshotMutation}
                   auth={auth}
                   node={node}
                   openEditModal={openEditModal}

@@ -26,6 +26,7 @@ interface TableRowProps {
   vmMutation: UseMutationResult<string, any, any, unknown>;
   snapshotMutation: UseMutationResult<string, any, any, unknown>;
   deleteSnapshotMutation: UseMutationResult<string, any, any, unknown>;
+  createSnapshotMutation: UseMutationResult<string, any, any, unknown>;
   auth: Auth;
   node: string;
   openEditModal: (vm: VM) => void;
@@ -61,6 +62,7 @@ const TableRow = ({
   vmMutation,
   snapshotMutation,
   deleteSnapshotMutation,
+  createSnapshotMutation,
   auth,
   node,
   openEditModal,
@@ -312,6 +314,7 @@ const TableRow = ({
         expandedRows={expandedRows}
         snapshotMutation={snapshotMutation}
         deleteSnapshotMutation={deleteSnapshotMutation}
+        createSnapshotMutation={createSnapshotMutation}
         pendingActions={pendingActions}
         snapshots={snapshots}
         snapshotsLoading={snapshotsLoading}

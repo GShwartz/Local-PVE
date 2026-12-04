@@ -321,7 +321,9 @@ async def get_vm_status(
     ticket: str,
     svc: VMService = Depends(get_vm_service),
 ):
-    return {"status": svc.get_vm_status(node, vmid, csrf_token, ticket)}
+    data = svc.get_vm_status_current(node, vmid, csrf_token, ticket)
+    # qmpstatus tells a paused VM ("paused") from a running one; status is "running" for both.
+    return {"status": data.get("status", ""), "qmpstatus": data.get("qmpstatus")}
 
 @app.get("/vm/{node}/qemu/{vmid}/config")
 async def get_vm_config(

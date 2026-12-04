@@ -48,6 +48,26 @@ const createSnapshot = async ({ node, vmid, snapname }: SnapshotParams): Promise
 
 const isValidSnapshotName = (name: string): boolean => /^[a-zA-Z0-9_+.\-]{1,40}$/.test(name);
 
+const clearPending = (
+  setPendingActions: React.Dispatch<React.SetStateAction<{ [vmid: number]: string[] }>>,
+  vmid: number,
+  tag: string,
+) => setPendingActions(prev => ({ ...prev, [vmid]: (prev[vmid] || []).filter(a => a !== tag) }));
+
+/**
+ * Refetch the given queries, then run `done` (which clears the pending action).
+ * Waiting for the refetch keeps the "in progress" state on screen until the new
+ * data is there, so the list doesn't flash its old content in between.
+ */
+const refreshThenClear = async (queryClient: any, keys: unknown[][], done: () => void) => {
+  try {
+    await Promise.all(keys.map(queryKey => queryClient.invalidateQueries({ queryKey })));
+  } catch {
+    // A failed refetch shows up as the query's own error; still clear the pending state.
+  }
+  done();
+};
+
 export const useVMMutation = (
   auth: Auth,
   node: string,
@@ -193,11 +213,8 @@ export const useSnapshotMutation = (
             } else {
               addAlert(`VM ${name || ''} (${vmid}) successfully reverted to snapshot "${snapname}"`, 'success');
             }
-            queryClient.invalidateQueries(['vms']);
-            setPendingActions(prev => ({
-              ...prev,
-              [vmid]: (prev[vmid] || []).filter(a => a !== `revert-${snapname}`),
-            }));
+            await refreshThenClear(queryClient, [['vms'], ['snapshots', node, vmid]],
+              () => clearPending(setPendingActions, vmid, `revert-${snapname}`));
           } else {
             setTimeout(poll, 1000);
           }
@@ -249,11 +266,8 @@ export const useDeleteSnapshotMutation = (
             } else {
               addAlert(`Snapshot "${snapname}" deleted from VM ${name || ''} (${vmid})`, 'success');
             }
-            queryClient.invalidateQueries(['snapshots', node, vmid]);
-            setPendingActions(prev => ({
-              ...prev,
-              [vmid]: (prev[vmid] || []).filter(a => a !== `delete-${snapname}`),
-            }));
+            await refreshThenClear(queryClient, [['snapshots', node, vmid]],
+              () => clearPending(setPendingActions, vmid, `delete-${snapname}`));
           } else {
             setTimeout(poll, 1000);
           }
@@ -283,8 +297,7 @@ export const useCreateSnapshotMutation = (
   node: string,
   queryClient: any,
   addAlert: (message: string, type: string) => void,
-  setPendingActions: React.Dispatch<React.SetStateAction<{ [vmid: number]: string[] }>>,
-  closeModal: () => void
+  setPendingActions: React.Dispatch<React.SetStateAction<{ [vmid: number]: string[] }>>
 ) => {
   return useMutation<string, any, { vmid: number; snapname: string; name?: string }, unknown>({
     mutationFn: ({ vmid, snapname }) => {
@@ -301,7 +314,6 @@ export const useCreateSnapshotMutation = (
       }));
     },
     onSuccess: (upid, { vmid, snapname, name }) => {
-      closeModal();
       const poll = async () => {
         try {
           const { data: status } = await api.get<TaskStatus>(`/task/${node}/${upid}`);
@@ -311,11 +323,8 @@ export const useCreateSnapshotMutation = (
             } else {
               addAlert(`Snapshot "${snapname}" successfully created for VM ${name || ''} (${vmid})`, 'success');
             }
-            queryClient.invalidateQueries(['snapshots', node, vmid]);
-            setPendingActions(prev => ({
-              ...prev,
-              [vmid]: (prev[vmid] || []).filter(a => a !== `create-${snapname}`),
-            }));
+            await refreshThenClear(queryClient, [['snapshots', node, vmid]],
+              () => clearPending(setPendingActions, vmid, `create-${snapname}`));
           } else {
             setTimeout(poll, 1000);
           }
@@ -330,7 +339,6 @@ export const useCreateSnapshotMutation = (
       poll();
     },
     onError: (error, { vmid, snapname, name }) => {
-      closeModal();
       const msg = error?.response?.data?.detail || error.message;
       addAlert(`Snapshot create error for VM ${name || ''} (${vmid}): ${msg}`, 'error');
       setPendingActions(prev => ({

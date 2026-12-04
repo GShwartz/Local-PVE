@@ -1,6 +1,6 @@
 import React, { useState, useEffect, useCallback, useRef } from 'react';
-import { FiPause, FiPlay } from 'react-icons/fi';
-import { VM, Auth } from '../../../types';
+import { FiLoader, FiPause, FiPlay } from 'react-icons/fi';
+import { VM, Auth, TaskStatus } from '../../../types';
 import { UseMutationResult } from '@tanstack/react-query';
 import ActionButton from './ActionButton';
 import api from '../../../api';
@@ -36,10 +36,20 @@ const SuspendResumeButton: React.FC<SuspendResumeButtonProps> = ({
   onHintsChange,
 }) => {
   const [forceDelay, setForceDelay] = useState(false);
-  const [localSuspended, setLocalSuspended] = useState(
-    vm.status === 'paused' || (vm.status === 'running' && vm.ip_address === 'N/A')
-  );
-  // API calls use centralized api instance
+
+  // Proxmox keeps status "running" for a paused VM; the pause is in qmpstatus. (This used to
+  // guess "suspended" from a missing IP, so every running VM without a guest agent showed Resume.)
+  const serverPaused =
+    vm.qmpstatus === 'paused' || vm.qmpstatus === 'suspended' || vm.status === 'paused';
+  const [localSuspended, setLocalSuspended] = useState(serverPaused);
+
+  // Follow the server when it changes (e.g. paused or resumed from the Proxmox UI), except
+  // while our own suspend/resume is in flight: then the task result decides.
+  const busyRef = useRef(false);
+  busyRef.current = forceDelay;
+  useEffect(() => {
+    if (!busyRef.current) setLocalSuspended(serverPaused);
+  }, [serverPaused]);
 
   // Use ref to track the last sent hints to prevent unnecessary calls
   const lastHintsRef = useRef<{ resumeShowing: boolean; resumeEnabled: boolean } | null>(null);
@@ -51,56 +61,76 @@ const SuspendResumeButton: React.FC<SuspendResumeButtonProps> = ({
     disabled || isPending || shouldDisableDueToState || forceDelay;
 
   const action = localSuspended ? 'resume' : 'suspend';
-  const targetStatus = localSuspended ? 'running' : 'paused';
+  const sleep = (ms: number) => new Promise((r) => setTimeout(r, ms));
 
-  const handleClick = (e: React.MouseEvent) => {
+  // Step 1: the Proxmox task. A pause task finishes almost at once, so on its own it
+  // doesn't prove the VM is paused yet.
+  const waitForTask = async (upid: string): Promise<boolean> => {
+    for (let i = 0; i < 120; i++) {
+      try {
+        const { data } = await api.get<TaskStatus>(`/task/${node}/${upid}`);
+        if (data.status === 'stopped') return data.exitstatus === 'OK';
+      } catch {
+        return false;
+      }
+      await sleep(1000);
+    }
+    return false;
+  };
+
+  // Step 2: the VM itself reports the new state (qmpstatus "paused" or "running"; status stays
+  // "running" either way). Returns true once it does, false if it doesn't within ~30 s.
+  const waitForVmState = async (target: 'paused' | 'running'): Promise<boolean> => {
+    for (let i = 0; i < 60; i++) {
+      try {
+        const { data } = await api.get<{ status: string; qmpstatus?: string }>(`/vm/${node}/qemu/${vm.vmid}/status`);
+        if (data.qmpstatus === undefined) return true; // older backend without qmpstatus: the task result has to do
+        if (data.qmpstatus === target) return true;
+      } catch {
+        // transient; keep polling
+      }
+      await sleep(500);
+    }
+    return false;
+  };
+
+  const handleClick = async (e: React.MouseEvent) => {
     e.stopPropagation();
     if (isButtonDisabled) return;
 
+    // The button shows "Suspending…"/"Resuming…" and the row's progress bar runs until the
+    // VM reports the new state; only then does the button switch.
     setSuspending(true);
+    setForceDelay(true);
     addAlert(
       `${action === 'suspend' ? 'Suspending' : 'Resuming'} VM "${vm.name}"...`,
       'info'
     );
 
-    vmMutation.mutate(
-      { vmid: vm.vmid, action },
-      {
-        onSuccess: async () => {
-          const maxRetries = 10;
-          const delay = 1000;
-          let currentStatus = vm.status;
-
-          for (let i = 0; i < maxRetries; i++) {
-            try {
-              const response = await api.get<{ status: string }>(`/vm/${node}/qemu/${vm.vmid}/status`);
-              currentStatus = response.data.status;
-              if (currentStatus === targetStatus) break;
-            } catch {
-              break;
-            }
-            await new Promise((r) => setTimeout(r, delay));
-          }
-
-          if (currentStatus === targetStatus) {
-            addAlert(`VM "${vm.name}" is now ${targetStatus}.`, 'success');
-            refreshVMs();
-          } else {
-            addAlert(`Failed to ${action} VM "${vm.name}".`, 'error');
-          }
-        },
-        onError: () => {
-          addAlert(`Failed to ${action} VM "${vm.name}".`, 'error');
-        },
+    const target = action === 'suspend' ? 'paused' : 'running';
+    let result: 'ok' | 'task-failed' | 'not-confirmed' = 'task-failed';
+    try {
+      // mutateAsync, not mutate(…, { onSuccess }): vmMutation is shared by every row, and
+      // per-call callbacks only fire for the most recent mutate() call.
+      const upid = await vmMutation.mutateAsync({ vmid: vm.vmid, action, name: vm.name });
+      if (await waitForTask(upid)) {
+        result = (await waitForVmState(target)) ? 'ok' : 'not-confirmed';
       }
-    );
+    } catch {
+      result = 'task-failed';
+    }
 
-    setForceDelay(true);
-    setTimeout(() => {
-      setLocalSuspended((prev) => !prev);
-      setForceDelay(false);
-      setSuspending(false);
-    }, 10000);
+    if (result === 'ok') {
+      setLocalSuspended(action === 'suspend');
+      addAlert(`VM "${vm.name}" ${action === 'suspend' ? 'suspended' : 'resumed'}.`, 'success');
+    } else if (result === 'not-confirmed') {
+      addAlert(`VM "${vm.name}" did not report ${target} after the ${action} task. Check it in Proxmox.`, 'error');
+    } else {
+      addAlert(`Failed to ${action} VM "${vm.name}".`, 'error');
+    }
+    refreshVMs();
+    setForceDelay(false);
+    setSuspending(false);
   };
 
   // Memoized hint calculation to prevent unnecessary re-renders
@@ -124,16 +154,22 @@ const SuspendResumeButton: React.FC<SuspendResumeButtonProps> = ({
     }
   }, [calculateHints]);
 
+  // forceDelay is true from the click until the VM has confirmed the new state.
+  const inFlightLabel = localSuspended ? 'Resuming…' : 'Suspending…';
+
   return (
     <ActionButton
       onClick={handleClick}
       disabled={isButtonDisabled}
       variant={localSuspended ? 'green' : 'yellow'}
-      title={localSuspended ? 'Resume' : 'Suspend'}
+      title={forceDelay ? inFlightLabel : localSuspended ? 'Resume' : 'Suspend'}
+      aria-busy={forceDelay || undefined}
     >
-      {localSuspended
-        ? <><FiPlay size={13} aria-hidden="true" /> <span className="lp-btn-label">Resume</span></>
-        : <><FiPause size={13} aria-hidden="true" /> <span className="lp-btn-label">Suspend</span></>}
+      {forceDelay
+        ? <><FiLoader size={13} className="animate-spin" aria-hidden="true" /> <span className="lp-btn-label">{inFlightLabel}</span></>
+        : localSuspended
+          ? <><FiPlay size={13} aria-hidden="true" /> <span className="lp-btn-label">Resume</span></>
+          : <><FiPause size={13} aria-hidden="true" /> <span className="lp-btn-label">Suspend</span></>}
     </ActionButton>
   );
 };

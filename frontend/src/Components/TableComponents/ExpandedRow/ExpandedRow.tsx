@@ -17,6 +17,7 @@ interface ExpandedRowProps {
   expandedRows: Set<number>;
   snapshotMutation: UseMutationResult<string, any, any, unknown>;
   deleteSnapshotMutation: UseMutationResult<string, any, any, unknown>;
+  createSnapshotMutation: UseMutationResult<string, any, any, unknown>;
   pendingActions: { [vmid: number]: string[] };
   snapshots?: Snapshot[];
   snapshotsLoading: boolean;
@@ -33,6 +34,7 @@ const ExpandedRow = ({
   expandedRows,
   snapshotMutation,
   deleteSnapshotMutation,
+  createSnapshotMutation,
   pendingActions,
   snapshots,
   snapshotsLoading,
@@ -82,6 +84,7 @@ const ExpandedRow = ({
                 snapshotsError={snapshotsError}
                 snapshotMutation={snapshotMutation}
                 deleteSnapshotMutation={deleteSnapshotMutation}
+                createSnapshotMutation={createSnapshotMutation}
                 pendingActions={pendingActions}
                 isAddingDisk={isAddingDisk}
                 node={node}
