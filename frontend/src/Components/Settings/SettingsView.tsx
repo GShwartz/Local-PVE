@@ -19,15 +19,16 @@ const Section = ({ title, icon: Icon, children }: { title: string; icon: LucideI
   </div>
 );
 
+/** `stacked` puts the control under the label at full width (for content that wraps, like chip lists). */
 const Field = ({
-  label, description, children,
-}: { label: string; description?: string; children: ReactNode }) => (
-  <div className="flex items-start justify-between gap-8 py-3 border-b border-gray-100 last:border-0">
+  label, description, stacked = false, children,
+}: { label: string; description?: string; stacked?: boolean; children: ReactNode }) => (
+  <div className={`py-3 border-b border-gray-100 last:border-0 ${stacked ? 'space-y-2' : 'flex items-start justify-between gap-8'}`}>
     <div className="min-w-0">
       <p className="text-sm font-medium text-gray-800">{label}</p>
       {description && <p className="text-xs text-gray-400 mt-0.5">{description}</p>}
     </div>
-    <div className="flex-shrink-0">{children}</div>
+    <div className={stacked ? '' : 'flex-shrink-0'}>{children}</div>
   </div>
 );
 
@@ -238,6 +239,7 @@ const SettingsView = ({ addAlert }: SettingsViewProps) => {
             <Field
               label="Tables"
               description="Managed automatically by SQLAlchemy on startup"
+              stacked
             >
               <div className="flex flex-wrap gap-1.5">
                 {['app_users', 'audit_log', 'vm_metadata', 'user_sessions', 'disk_metadata'].map(t => (
