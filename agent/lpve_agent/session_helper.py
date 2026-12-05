@@ -1,12 +1,17 @@
 """Short-lived helper started by the service in the user's console session (contract §2.4).
 
-``python -m lpve_agent.session_helper screenshot OUT.png`` writes a PNG and exits 0 (2 on error).
+``python -m lpve_agent.session_helper screenshot OUT.png`` writes a PNG and exits 0 (2 on error, 3 for a bad
+monitor, 4 when the session shows a secure desktop).
 """
 
 from __future__ import annotations
 
 import argparse
 import sys
+
+# Exit code of ``screenshot`` (without --input-desktop) when the session shows a secure desktop (UAC prompt,
+# Ctrl+Alt+Del screen) that this user token can't capture.
+SECURE_DESKTOP = 4
 
 
 def main(argv: list[str] | None = None) -> int:
@@ -15,6 +20,8 @@ def main(argv: list[str] | None = None) -> int:
     shot = sub.add_parser("screenshot")
     shot.add_argument("out")
     shot.add_argument("--monitor", type=int, default=1)
+    # Started as SYSTEM at the sign-in screen: capture the desktop that has the input (Winlogon).
+    shot.add_argument("--input-desktop", action="store_true")
     msg = sub.add_parser("message")
     msg.add_argument("--title", required=True)
     msg.add_argument("--body", required=True)
@@ -50,9 +57,17 @@ def main(argv: list[str] | None = None) -> int:
 
     if args.cmd == "screenshot":
         from .protocol import ActionError
-        from .screenshot import capture_png
+        from .screenshot import attach_input_desktop, capture_png, input_desktop_name
 
         try:
+            if args.input_desktop:
+                attach_input_desktop()
+            else:
+                name = input_desktop_name()
+                if name is None or name.lower() != "default":
+                    # A secure desktop (UAC prompt, ...): only SYSTEM can capture it (the service retries).
+                    print(f"screenshot: the input desktop is {name or 'a secure desktop'}", file=sys.stderr)
+                    return SECURE_DESKTOP
             png = capture_png(args.monitor)
         except ActionError as exc:
             print(f"screenshot failed: {exc}", file=sys.stderr)

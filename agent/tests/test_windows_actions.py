@@ -427,10 +427,12 @@ def test_screenshot_via_session(monkeypatch, tmp_path):
 
     png = mss.tools.to_png(b"\x00\x00\xff" * 6, (3, 2))
     monkeypatch.setattr(W.win_session, "temp_dir_for_session_files", lambda: str(tmp_path))
+    monkeypatch.setattr(W.win_session, "active_session_id", lambda: 1)
+    monkeypatch.setattr(W.win_session, "run_as_system_in_session", lambda *a, **k: pytest.fail("no fallback"))
     seen = {}
 
-    def fake_run(argv, wait, timeout_s, cwd):
-        seen["argv"] = argv
+    def fake_run(argv, wait, timeout_s, cwd, session_id):
+        seen.update(argv=argv, session_id=session_id)
         Path(argv[4]).write_bytes(png)
         return 0
 
@@ -438,16 +440,132 @@ def test_screenshot_via_session(monkeypatch, tmp_path):
     data = W.screenshot_via_session()
     assert png_size(data) == (3, 2)
     assert seen["argv"][1:4] == ["-m", "lpve_agent.session_helper", "screenshot"]
+    assert "--input-desktop" not in seen["argv"] and seen["session_id"] == 1
     assert list(tmp_path.iterdir()) == []  # temp file deleted
 
 
-def test_screenshot_no_session(monkeypatch, tmp_path):
+def test_screenshot_locked_session_captures_as_system_in_that_session(monkeypatch, tmp_path):
+    """The user's helper exits 4 (locked / secure desktop): SYSTEM retries in the same session."""
+    from lpve_agent.screenshot import png_size
+
+    import mss.tools
+
+    png = mss.tools.to_png(b"\x00\x00\xff" * 6, (3, 2))
+    shared, private = tmp_path / "public", tmp_path / "programdata"
+    shared.mkdir()
+    monkeypatch.setattr(W.win_session, "temp_dir_for_session_files", lambda: str(shared))
+    monkeypatch.setattr(W, "data_dir", lambda: private)
+    sessions = iter([3])  # read once: both attempts must target the same session
+    monkeypatch.setattr(W.win_session, "active_session_id", lambda: next(sessions))
+    seen = {}
+
+    def user_run(argv, wait, timeout_s, cwd, session_id):
+        seen["user"] = (argv, session_id)
+        return W.SECURE_DESKTOP
+
+    def as_system(argv, *, session_id, wait, timeout_s, cwd):
+        seen["system"] = (argv, session_id)
+        Path(argv[4]).write_bytes(png)
+        return 0
+
+    monkeypatch.setattr(W.win_session, "run_in_session", user_run)
+    monkeypatch.setattr(W.win_session, "run_as_system_in_session", as_system)
+    assert png_size(W.screenshot_via_session()) == (3, 2)
+    assert seen["user"][1] == 3 and "--input-desktop" not in seen["user"][0]
+    assert seen["system"][1] == 3 and seen["system"][0][-1] == "--input-desktop"
+    assert list(private.iterdir()) == [] and list(shared.iterdir()) == []
+
+
+def test_screenshot_system_exit_4_is_a_plain_failure(monkeypatch, tmp_path):
     monkeypatch.setattr(W.win_session, "temp_dir_for_session_files", lambda: str(tmp_path))
+    monkeypatch.setattr(W, "data_dir", lambda: tmp_path)
+    monkeypatch.setattr(W.win_session, "active_session_id", lambda: 2)
+    monkeypatch.setattr(W.win_session, "run_in_session", lambda *a, **k: W.SECURE_DESKTOP)
+    monkeypatch.setattr(W.win_session, "run_as_system_in_session", lambda *a, **k: W.SECURE_DESKTOP)
+    with pytest.raises(ActionError) as info:
+        W.screenshot_via_session()
+    assert info.value.code == "failed"
+
+
+def test_screenshot_nobody_signed_in_captures_as_system(monkeypatch, tmp_path):
+    """Sign-in screen: no user token, so the helper runs as SYSTEM in the console session on the input desktop,
+    writing into the admin-only data dir (not the world-writable hand-off dir)."""
+    from lpve_agent.screenshot import png_size
+
+    import mss.tools
+
+    png = mss.tools.to_png(b"\x00\x00\xff" * 6, (3, 2))
+    shared, private = tmp_path / "public", tmp_path / "programdata"
+    shared.mkdir()
+    monkeypatch.setattr(W.win_session, "temp_dir_for_session_files", lambda: str(shared))
+    monkeypatch.setattr(W, "data_dir", lambda: private)
+    monkeypatch.setattr(W.win_session, "active_session_id", lambda: 2)
+
+    def no_session(*a, **k):
+        raise ActionError("no_user_session", "no user token for session 2")
+
+    seen = {}
+
+    def as_system(argv, *, session_id, wait, timeout_s, cwd):
+        seen.update(argv=argv, session_id=session_id)
+        Path(argv[4]).write_bytes(png)
+        return 0
+
+    monkeypatch.setattr(W.win_session, "run_in_session", no_session)
+    monkeypatch.setattr(W.win_session, "run_as_system_in_session", as_system)
+    assert png_size(W.screenshot_via_session(monitor=0)) == (3, 2)
+    assert seen["session_id"] == 2
+    assert seen["argv"][-3:] == ["--monitor", "0", "--input-desktop"]
+    assert Path(seen["argv"][4]).parent == private
+    assert list(private.iterdir()) == [] and list(shared.iterdir()) == []
+
+
+def test_screenshot_no_console_session(monkeypatch, tmp_path):
+    monkeypatch.setattr(W.win_session, "temp_dir_for_session_files", lambda: str(tmp_path))
+    monkeypatch.setattr(W.win_session, "active_session_id", lambda: None)
 
     def no_session(*a, **k):
         raise ActionError("no_user_session", "nobody")
 
     monkeypatch.setattr(W.win_session, "run_in_session", no_session)
+    monkeypatch.setattr(W.win_session, "run_as_system_in_session",
+                        lambda *a, **k: pytest.fail("must not launch without a session"))
     with pytest.raises(ActionError) as info:
         W.screenshot_via_session()
-    assert info.value.code == "no_user_session"
+    assert info.value.code == "failed"
+
+
+def test_screenshot_other_errors_do_not_fall_back(monkeypatch, tmp_path):
+    monkeypatch.setattr(W.win_session, "temp_dir_for_session_files", lambda: str(tmp_path))
+
+    def boom(*a, **k):
+        raise ActionError("timeout", "slow")
+
+    monkeypatch.setattr(W.win_session, "run_in_session", boom)
+    monkeypatch.setattr(W.win_session, "run_as_system_in_session", lambda *a, **k: pytest.fail("no fallback"))
+    with pytest.raises(ActionError) as info:
+        W.screenshot_via_session()
+    assert info.value.code == "timeout"
+
+
+def test_session_helper_input_desktop_flag(monkeypatch, tmp_path):
+    import lpve_agent.screenshot as S
+    import lpve_agent.session_helper as helper
+
+    calls = []
+    desktop = {"name": "Default"}
+    monkeypatch.setattr(S, "attach_input_desktop", lambda: calls.append("attach"))
+    monkeypatch.setattr(S, "input_desktop_name", lambda: calls.append("probe") or desktop["name"])
+    monkeypatch.setattr(S, "capture_png", lambda monitor: calls.append(("capture", monitor)) or b"png")
+    out = tmp_path / "a.png"
+    assert helper.main(["screenshot", str(out), "--monitor", "0", "--input-desktop"]) == 0
+    assert calls == ["attach", ("capture", 0)] and out.read_bytes() == b"png"
+    calls.clear()
+    assert helper.main(["screenshot", str(tmp_path / "b.png")]) == 0
+    assert calls == ["probe", ("capture", 1)]
+    # Locked (Winlogon) or unreadable input desktop: exit 4, nothing captured or written.
+    for name in ("Winlogon", None):
+        calls.clear()
+        desktop["name"] = name
+        assert helper.main(["screenshot", str(tmp_path / "c.png")]) == helper.SECURE_DESKTOP
+        assert calls == ["probe"] and not (tmp_path / "c.png").exists()

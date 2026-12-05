@@ -30,6 +30,7 @@ from ..config import data_dir
 from ..dispatcher import JobContext
 from ..protocol import ActionError
 from ..runtime import Runtime
+from ..session_helper import SECURE_DESKTOP
 
 if TYPE_CHECKING:
     from ..rdp_tunnel import TunnelManager
@@ -706,14 +707,51 @@ async def startup_set(ctx: JobContext, params: dict[str, Any]) -> dict[str, Any]
 # --- Screenshot ------------------------------------------------------------------------------------------------
 
 
+class _SecureDesktop(Exception):
+    """The user's helper found the session on a secure desktop (a UAC prompt, the Ctrl+Alt+Del screen)."""
+
+
 def screenshot_via_session(monitor: int = 1, timeout_s: float = 45.0) -> bytes:
-    """Service mode: capture in the user's session through the helper and read back its PNG."""
-    out = Path(win_session.temp_dir_for_session_files()) / f"lpve-shot-{uuid.uuid4().hex}.png"
-    argv = win_session.helper_command("screenshot", str(out), "--monitor", str(monitor))
+    """Service mode: capture in the user's session through the helper and read back its PNG.
+
+    SYSTEM captures instead, on the session's input desktop (``Winlogon``), when there is no user token (nobody
+    signed in: the sign-in screen) or when the user's helper reports a secure desktop (a UAC prompt), which a
+    user token can't capture. A plain lock on Windows 11 needs neither: the user's capture shows it."""
+    session_id = win_session.active_session_id()  # falls back to the console session
     try:
-        rc = win_session.run_in_session(argv, wait=True, timeout_s=timeout_s, cwd=win_session.helper_cwd())
+        return _screenshot_with(
+            Path(win_session.temp_dir_for_session_files()), monitor, [],
+            lambda argv: win_session.run_in_session(argv, wait=True, timeout_s=timeout_s,
+                                                    cwd=win_session.helper_cwd(), session_id=session_id),
+        )
+    except _SecureDesktop:
+        why = "locked or on a secure desktop"
+    except ActionError as exc:
+        if exc.code != "no_user_session":
+            raise
+        why = "nobody signed in"
+    if session_id is None:
+        raise ActionError("failed", "this machine has no console session to capture")
+    log.info("%s: capturing session %s as SYSTEM", why, session_id)
+    # SYSTEM writes the file, so it goes to the admin-only data dir, not the world-writable hand-off dir.
+    out_dir = data_dir()
+    out_dir.mkdir(parents=True, exist_ok=True)
+    return _screenshot_with(
+        out_dir, monitor, ["--input-desktop"],
+        lambda argv: win_session.run_as_system_in_session(argv, session_id=session_id, wait=True,
+                                                          timeout_s=timeout_s, cwd=win_session.helper_cwd()),
+    )
+
+
+def _screenshot_with(out_dir: Path, monitor: int, extra: list[str], run) -> bytes:
+    out = out_dir / f"lpve-shot-{uuid.uuid4().hex}.png"
+    argv = win_session.helper_command("screenshot", str(out), "--monitor", str(monitor), *extra)
+    try:
+        rc = run(argv)
         if rc == 3:
             raise ActionError("bad_params", f"no monitor {monitor}")
+        if rc == SECURE_DESKTOP and "--input-desktop" not in extra:
+            raise _SecureDesktop()
         if rc != 0 or not out.is_file():
             raise ActionError("failed", f"screenshot helper failed (exit code {rc})")
         return out.read_bytes()

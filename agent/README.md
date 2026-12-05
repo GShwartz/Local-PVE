@@ -105,8 +105,11 @@ python -m lpve_agent tray [--log-file PATH] [--debug]  (Windows; the service sta
   `cancel` kills the job's process tree. Each action also has an agent-side time limit behind the backend's deadline.
   When the connection drops, running jobs are cancelled.
 - Windows service (session 0): `screenshot` and `anydesk.launch` run in the active console session through
-  `WTSQueryUserToken` + `CreateProcessAsUser` (`python -m lpve_agent.session_helper`). No one logged on →
-  `no_user_session`.
+  `WTSQueryUserToken` + `CreateProcessAsUser` (`python -m lpve_agent.session_helper`). No one logged on → `anydesk.launch` fails with
+  `no_user_session`; `screenshot` runs the helper as SYSTEM in the console session instead and captures the sign-in
+  screen (`Winlogon` desktop). The same SYSTEM retry, in the user's session, covers a UAC prompt or any other
+  secure-desktop screen (2.6.2: the user's helper exits 4 when it can't open the input desktop). On Windows 11 a
+  plain lock (Win+L) stays capturable from the user's session and shows the real lock screen.
 - **Tray icon (Windows, 2.5.0; update policy + audit 2.5.1):** the service starts `lpve-agent.exe tray` (or `pythonw -m lpve_agent tray`) in every
   Active user session, console or RDP, with that user's token, and restarts it if it dies. The icon's dot shows the
   state (green connected, amber not connected, grey service not running); the menu has **About** (version, agent

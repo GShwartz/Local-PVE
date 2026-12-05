@@ -4,6 +4,8 @@ The service runs as LocalSystem in session 0, which has no desktop. To capture t
 starts a process in the active console session with the logged-on user's token:
 ``WTSGetActiveConsoleSessionId`` -> ``WTSQueryUserToken`` -> ``CreateProcessAsUser``.
 ``WTSQueryUserToken`` needs SeTcbPrivilege, i.e. LocalSystem.
+With nobody signed in there is no user token. A screenshot then runs as SYSTEM in the console session, on the
+sign-in screen's ``Winlogon`` desktop (``run_as_system_in_session``).
 """
 
 from __future__ import annotations
@@ -143,9 +145,6 @@ def run_in_session(
 ) -> int | None:
     """Start ``argv`` in a user session (default: the active one) as its user. Returns the exit code if ``wait``."""
     import pywintypes
-    import win32con
-    import win32event
-    import win32process
     import win32profile
     import win32ts
 
@@ -160,20 +159,80 @@ def run_in_session(
         if exc.winerror == 1314:
             raise ActionError("failed", "the agent must run as the service (LocalSystem) for this") from None
         raise ActionError("no_user_session", f"no user token for session {session_id}") from None
-    process = thread = None
     try:
         try:
             env = win32profile.CreateEnvironmentBlock(token, False)
         except pywintypes.error:
             env = None
+        return _start_with_token(token, argv, session_id=session_id, desktop="winsta0\\default", env=env,
+                                 wait=wait, timeout_s=timeout_s, cwd=cwd)
+    finally:
+        token.Close()
+
+
+def run_as_system_in_session(
+    argv: list[str], *, session_id: int, wait: bool, timeout_s: float = 60.0, cwd: str | None = None,
+    desktop: str = "winsta0\\Winlogon",
+) -> int | None:
+    """Start ``argv`` as LocalSystem in an interactive session. This is for when nobody is signed in there
+    (the sign-in screen), so there is no user token to borrow.
+
+    It duplicates the service's own token and moves the copy into ``session_id`` (``SetTokenInformation(
+    TokenSessionId)``, which needs SeTcbPrivilege, so LocalSystem). The sign-in screen lives on the
+    ``Winlogon`` desktop, which only SYSTEM can open. Keep it to short helpers that open no windows: a SYSTEM
+    process on an interactive desktop must never take input from the user."""
+    import pywintypes
+    import win32api
+    import win32con
+    import win32security
+
+    try:
+        own = win32security.OpenProcessToken(
+            win32api.GetCurrentProcess(),
+            win32security.TOKEN_DUPLICATE | win32security.TOKEN_QUERY | win32security.TOKEN_ADJUST_PRIVILEGES,
+        )
+    except pywintypes.error as exc:
+        raise ActionError("failed", f"cannot open the agent's own token ({exc.winerror})") from None
+    token = None
+    try:
+        tcb = win32security.LookupPrivilegeValue(None, win32security.SE_TCB_NAME)
+        win32security.AdjustTokenPrivileges(own, False, [(tcb, win32security.SE_PRIVILEGE_ENABLED)])
+        token = win32security.DuplicateTokenEx(
+            own, win32security.SecurityImpersonation, win32con.MAXIMUM_ALLOWED, win32security.TokenPrimary, None
+        )
+        win32security.SetTokenInformation(token, win32security.TokenSessionId, int(session_id))
+    except pywintypes.error as exc:
+        if token is not None:
+            token.Close()
+        own.Close()
+        if exc.winerror == 1314:  # ERROR_PRIVILEGE_NOT_HELD: not LocalSystem
+            raise ActionError("failed", "the agent must run as the service (LocalSystem) for this") from None
+        raise ActionError("failed", f"cannot prepare a token for session {session_id} ({exc.winerror})") from None
+    own.Close()
+    try:
+        return _start_with_token(token, argv, session_id=session_id, desktop=desktop, env=None,
+                                 wait=wait, timeout_s=timeout_s, cwd=cwd)
+    finally:
+        token.Close()
+
+
+def _start_with_token(
+    token, argv: list[str], *, session_id: int, desktop: str, env, wait: bool, timeout_s: float, cwd: str | None
+) -> int | None:
+    import win32con
+    import win32event
+    import win32process
+
+    process = thread = None
+    try:
         startup = win32process.STARTUPINFO()
-        startup.lpDesktop = "winsta0\\default"
+        startup.lpDesktop = desktop
         flags = win32process.CREATE_UNICODE_ENVIRONMENT | win32process.CREATE_NO_WINDOW
         cmdline = subprocess.list2cmdline(argv)
         process, thread, pid, _tid = win32process.CreateProcessAsUser(
             token, None, cmdline, None, None, False, flags, env, cwd, startup
         )
-        log.info("started pid %s in session %s", pid, session_id)
+        log.info("started pid %s in session %s (%s)", pid, session_id, desktop)
         if not wait:
             return None
         rc = win32event.WaitForSingleObject(process, int(timeout_s * 1000))
@@ -185,7 +244,6 @@ def run_in_session(
         for handle in (thread, process):
             if handle is not None:
                 handle.Close()
-        token.Close()
 
 
 def temp_dir_for_session_files() -> str:

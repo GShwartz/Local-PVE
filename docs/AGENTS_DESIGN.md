@@ -79,7 +79,14 @@ The agent runs as **LocalSystem** (Windows service) or **root** (systemd), so `s
 Session 0 can't see the desktop, so `screenshot` and `anydesk.launch` run a short helper (`python -m lpve_agent.session_helper …`)
 in the active console session through `WTSGetActiveConsoleSessionId` → `WTSQueryUserToken` → `CreateProcessAsUser`.
 The screenshot helper writes a PNG to a temp file the service reads and deletes. No logged-on user → error
-`no_user_session`. When the agent is started by hand in a user console (`run --foreground`), the helpers run in-process.
+`no_user_session`, except for `screenshot`: with no user token it duplicates the service's own token into the console
+session (`SetTokenInformation(TokenSessionId)`) and runs the helper as SYSTEM on `winsta0\Winlogon` with `--input-desktop`
+(`OpenInputDesktop` + `SetThreadDesktop`), so it captures the sign-in screen. That PNG goes to the admin-only data dir.
+A UAC prompt (or another secure-desktop screen) in a signed-in session is on that desktop too, which a user token can't open:
+the user's helper checks `OpenInputDesktop` first and exits 4, and the service retries as SYSTEM in the same session (agent
+2.6.2). A plain lock on Windows 11 build 26300 doesn't need it: the user's helper still opens `Default` and its capture is
+byte-identical to a SYSTEM capture of the input desktop (VM test 2026-12-05).
+When the agent is started by hand in a user console (`run --foreground`), the helpers run in-process.
 
 ## 3. Protocol (agent ↔ backend), JSON text frames
 ### 3.1 `hello` (agent → backend, first frame)

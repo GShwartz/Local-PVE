@@ -18,7 +18,7 @@ from test_windows_actions import FakeRegistry, rdp_env
 from websockets.asyncio.server import serve
 
 from lpve_agent import params as P
-from lpve_agent import protocol, rdp_pure
+from lpve_agent import __version__, protocol, rdp_pure
 from lpve_agent import rdp_tunnel as RT
 from lpve_agent.actions import windows as W
 from lpve_agent.config import Config
@@ -415,7 +415,7 @@ def test_tunnel_relays_both_ways_and_backend_close_closes_tcp():
             assert req.path == f"/ws/agent/tunnel/{SID}"
             assert req.headers["Authorization"] == f"Bearer agent-1.{SECRET}"
             assert req.headers["X-LPVE-Tunnel"] == TOKEN
-            assert req.headers["User-Agent"].startswith("lpve-agent/2.6.0")
+            assert req.headers["User-Agent"] == f"lpve-agent/{__version__}"
             ws = await asyncio.wait_for(env.conns.get(), 5)
             reader, writer = await asyncio.wait_for(env.targets.get(), 5)
             assert env.manager.in_use == 1

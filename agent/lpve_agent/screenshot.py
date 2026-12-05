@@ -53,6 +53,44 @@ def encode_fitting(rgb: bytes, width: int, height: int, max_bytes: int = MAX_PNG
     raise ActionError("failed", "screenshot is too large even when scaled down")
 
 
+_input_desktop = None  # kept open: the thread uses it until the helper exits
+
+
+def attach_input_desktop() -> None:
+    """Windows: make this thread capture from the desktop that has the input. At the sign-in screen that is
+    ``Winlogon``, which only SYSTEM can open. Call it before mss is created: ``SetThreadDesktop`` fails once the
+    thread owns a window or hook."""
+    global _input_desktop
+    import win32con
+    import win32service
+
+    try:
+        desk = win32service.OpenInputDesktop(0, False, win32con.MAXIMUM_ALLOWED)
+        desk.SetThreadDesktop()
+    except Exception as exc:
+        raise ActionError("failed", f"cannot open the input desktop: {exc}") from None
+    _input_desktop = desk
+
+
+def input_desktop_name() -> str | None:
+    """Windows: name of the desktop that has the input, or None when this process can't open it. A user token
+    can't open the secure ``Winlogon`` desktop that the sign-in screen or a UAC prompt runs on, so None means "not
+    capturable from here". (A plain lock on Windows 11 stays on ``Default``: VM test 2026-12-05.)"""
+    import win32con
+    import win32service
+
+    try:
+        desk = win32service.OpenInputDesktop(0, False, win32con.DESKTOP_READOBJECTS)
+    except Exception:
+        return None
+    try:
+        return str(win32service.GetUserObjectInformation(desk, win32con.UOI_NAME))
+    except Exception:
+        return None
+    finally:
+        desk.CloseDesktop()
+
+
 def capture_png(monitor: int = 1) -> bytes:
     """Monitor ``monitor`` (1 = primary, 0 = all monitors as one image). Blocking: run it in a thread
     or the session helper."""
