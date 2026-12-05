@@ -1,6 +1,17 @@
 # Settings
 
-**Settings** (sidebar) holds the app's own preferences, the database settings and the defaults for agents. Everyone can open it: **Appearance** is yours to change; the other sections are read only for operators and viewers, and **Database** is shown to admins only. A session without Proxmox hides the Proxmox sections.
+**Settings** (sidebar) holds the app's own preferences, the database settings and the defaults for agents, one tab each:
+
+| Tab | What's in it |
+|---|---|
+| **General** | [Appearance](#appearance), [Dashboard](#dashboard), [About](#about) |
+| **Proxmox** | [Proxmox Connection](#proxmox-connection), [Infrastructure](#infrastructure), [Save and Export](#saving-and-exporting) |
+| **Agents** | [Defaults for the agents' actions](#agents) |
+| **Database** | [The database and its history](#database) (admins only) |
+
+Everyone can open it: **Appearance** is yours to change; the rest is read only for operators and viewers. A session without Proxmox has no **Proxmox** tab and no **Dashboard** section.
+
+Settings opens on the tab you used last (remembered in this browser). Switching tabs keeps unsaved edits in the other tabs. With the keyboard, the arrow keys (and Home/End) move between tabs and Enter or Space opens one. Your browser's **Find in page** also searches the hidden tabs and opens the one with the match.
 
 ![Settings](images/settings.png)
 
@@ -29,6 +40,8 @@
 
 ## Proxmox Connection
 
+![Settings → Proxmox](images/settings-proxmox.png)
+
 **Proxmox Host**, **Proxmox Port** (8006 by default) and **Verify SSL Certificate** (off for a self-signed certificate) show which Proxmox server the app talks to.
 
 These fields are saved in your browser only. The server the backend actually uses is set by your administrator in the backend's configuration; see [Installation](Installation.md).
@@ -47,10 +60,12 @@ The app's version.
 
 ## Saving and exporting
 
-- **Save Changes** stores the sections above in this browser ("Saved" confirms it).
-- **Export Settings** downloads them as a JSON file, for example to keep a copy or set up another browser the same way.
+At the top of the **Proxmox** tab:
 
-The **Database** and **Agents** sections below have their own save buttons and are stored on the server, for everyone.
+- **Save Changes** stores the Proxmox host and port in this browser ("Saved" confirms it).
+- **Export Settings** downloads them, with the node and datastore lists, as a JSON file, for example to keep a copy or set up another browser the same way.
+
+The **Database** and **Agents** tabs have their own save buttons and are stored on the server, for everyone.
 
 ## Database
 

@@ -40,6 +40,7 @@ shared/*
 
 # Local secrets (Proxmox API token)
 docs/info.txt
+docs/prompt.txt
 docs/iso-updates
 docs/handsoffweb-client
 
