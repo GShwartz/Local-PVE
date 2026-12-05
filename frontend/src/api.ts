@@ -5,7 +5,14 @@ interface RefreshResponse {
   csrf_token: string;
 }
 
-export const API_BASE = 'http://localhost:8000';
+// Backend address, set at build time with VITE_API_BASE. `npm run dev` leaves it unset, so it
+// stays http://localhost:8000. The Docker build uses `/api`: the page's own nginx proxies it to
+// the backend, so the browser sees a single origin (no CORS, works from any machine).
+export const API_BASE = (import.meta.env.VITE_API_BASE || 'http://localhost:8000').replace(/\/+$/, '');
+
+/** WebSocket base for API_BASE: absolute ws:// or wss://, also when API_BASE is a relative path. */
+export const wsBase = (): string =>
+  new URL(API_BASE, window.location.href).href.replace(/\/+$/, '').replace(/^http/, 'ws');
 
 const api = axios.create({
   baseURL: API_BASE,

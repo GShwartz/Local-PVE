@@ -3,7 +3,7 @@ import RFB from '@novnc/novnc/lib/rfb';
 import { FiMaximize, FiMonitor, FiPause, FiPower, FiRefreshCw, FiRotateCcw, FiSquare } from 'react-icons/fi';
 import type { IconType } from 'react-icons';
 import { ChevronDown, Pause, Play, Power, PowerOff, RotateCcw, RotateCw, Square } from 'lucide-react';
-import api, { API_BASE } from '../../api';
+import api, { wsBase } from '../../api';
 import { TaskStatus } from '../../types';
 import PopupMenu, { PopupMenuItem } from '../TableComponents/ActionButtons/PopupMenu';
 import ConfirmActionDialog from '../TableComponents/ActionButtons/ConfirmActionDialog';
@@ -131,7 +131,7 @@ const ConsolePage = ({ node, vmid, name }: ConsolePageProps) => {
         // Read the ticket now: the API interceptor may have refreshed it during the POST.
         const ticket = localStorage.getItem('ticket') ?? '';
         const url =
-          `${API_BASE.replace(/^http/, 'ws')}/ws/console/${encodeURIComponent(node)}/${vmid}` +
+          `${wsBase()}/ws/console/${encodeURIComponent(node)}/${vmid}` +
           `?port=${encodeURIComponent(data.port)}&vncticket=${encodeURIComponent(data.ticket)}` +
           `&ticket=${encodeURIComponent(ticket)}`;
         // VNC password auth only uses `password`; the typings want all three fields.

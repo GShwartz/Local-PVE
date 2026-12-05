@@ -1,13 +1,5 @@
 version: "3.9"
 
-# ── Volumes ──────────────────────────────────────────────────────────────────
-volumes:
-  postgres_data:
-  harbor_registry_data:
-  harbor_database_data:
-  harbor_redis_data:
-  minio_data:
-
 # ── Services ─────────────────────────────────────────────────────────────────
 services:
 
@@ -40,8 +32,25 @@ services:
     env_file: ./backend/.env
     environment:
       DATABASE_URL: postgresql+asyncpg://${POSTGRES_USER:-gil}:${POSTGRES_PASSWORD}@postgres:5432/local_pve
+      # Trust X-Forwarded-For/-Proto only from the frontend's nginx (fixed address below), so
+      # the backend sees the real client address and scheme behind the /api proxy.
+      FORWARDED_ALLOW_IPS: ${FRONTEND_IP:-172.28.0.10}
+      # The URL agents dial (shown on the Agents page and the landing page), e.g. http://10.0.0.10:8000.
+      # Empty = worked out from the request (through the frontend: its host name with port 8000).
+      AGENT_SERVER_URL: ${AGENT_SERVER_URL:-}
     ports:
-      - "8000:8000"
+      - "8000:8000"   # API, agents (/ws/agent) and the agent install page
+    volumes:
+      # Agent sources, install scripts and the built Windows exe (agent/dist) for downloads and
+      # self-updates. The backend only reads them.
+      - ./agent:/agent:ro
+    # pve.home.lab and other home.lab names: the dev DNS first, public DNS if it's down...
+    dns:
+      - ${DNS_SERVER:-10.0.0.101}
+      - 1.1.1.1
+    # ...and the Proxmox host even with no DNS at all (an entry here wins over DNS).
+    extra_hosts:
+      - "pve.home.lab:${PVE_IP:-10.0.0.100}"
     depends_on:
       postgres:
         condition: service_healthy
@@ -52,99 +61,48 @@ services:
       context: ./frontend
       dockerfile: Dockerfile
       args:
-        VITE_API_BASE: ${VITE_API_BASE:-http://localhost:8000}
+        # /api = through this container's nginx (same origin, works from any machine).
+        # A full URL (http://host:8000) makes the browser call the backend directly; then the
+        # backend's CORS_ORIGINS (backend/.env) must list this page's origin.
+        VITE_API_BASE: ${VITE_API_BASE:-/api}
     container_name: local-pve-frontend
     restart: unless-stopped
     ports:
       - "80:80"
+    networks:
+      default:
+        ipv4_address: ${FRONTEND_IP:-172.28.0.10}   # the backend trusts proxy headers from here only
     depends_on:
       - backend
 
-  # ── MinIO (S3-compatible storage) ───────────────────────────────────────────
-  minio:
-    image: minio/minio:latest
-    container_name: local-pve-minio
+  # ── Silo (S3-compatible storage; MinIO fork by Pigsty, AGPL-3.0) ────────────
+  # Same S3 API, MINIO_* variables and on-disk format as MinIO, and it keeps the full web
+  # console. Tags are release dates: pin one and read the release notes before upgrading.
+  silo:
+    image: pgsty/silo:${SILO_TAG:-RELEASE.2026-11-12T00-00-00Z}
+    container_name: local-pve-silo
     restart: unless-stopped
     command: server /data --console-address ":9001"
     environment:
-      MINIO_ROOT_USER: ${MINIO_ROOT_USER:-minio}
-      MINIO_ROOT_PASSWORD: ${MINIO_ROOT_PASSWORD:-minio123}
+      MINIO_ROOT_USER: ${SILO_ROOT_USER:?set SILO_ROOT_USER in .env (3+ characters)}
+      MINIO_ROOT_PASSWORD: ${SILO_ROOT_PASSWORD:?set SILO_ROOT_PASSWORD in .env (8+ characters)}
     volumes:
-      - minio_data:/data
+      - silo_data:/data
     ports:
       - "9000:9000"   # S3 API
       - "9001:9001"   # Web console
 
-  # ── Harbor Dependencies ─────────────────────────────────────────────────────
-  harbor-db:
-    image: postgres:14-alpine
-    container_name: harbor-db
-    restart: unless-stopped
-    environment:
-      POSTGRES_DB: registry
-      POSTGRES_USER: harbor
-      POSTGRES_PASSWORD: harbor123
-    volumes:
-      - harbor_database_data:/var/lib/postgresql/data
+# ── Network ──────────────────────────────────────────────────────────────────
+# A fixed subnet, so the frontend can have the fixed address the backend trusts. Change
+# COMPOSE_SUBNET and FRONTEND_IP together if 172.28.0.0/24 is already used on the host.
+networks:
+  default:
+    ipam:
+      config:
+        - subnet: ${COMPOSE_SUBNET:-172.28.0.0/24}
 
-  harbor-redis:
-    image: redis:7-alpine
-    container_name: harbor-redis
-    restart: unless-stopped
-    volumes:
-      - harbor_redis_data:/data
-
-  harbor-registry:
-    image: goharbor/registry-photon:v2.10.0
-    container_name: harbor-registry
-    restart: unless-stopped
-    volumes:
-      - harbor_registry_data:/storage
-    depends_on:
-      - harbor-db
-      - harbor-redis
-
-  harbor-core:
-    image: goharbor/harbor-core:v2.10.0
-    container_name: harbor-core
-    restart: unless-stopped
-    environment:
-      CORE_SECRET: "core-secret"
-      JOBSERVICE_SECRET: "job-secret"
-      DATABASE_TYPE: "postgresql"
-      POSTGRESQL_HOST: harbor-db
-      POSTGRESQL_PORT: 5432
-      POSTGRESQL_DATABASE: registry
-      POSTGRESQL_USERNAME: harbor
-      POSTGRESQL_PASSWORD: harbor123
-      REDIS_HOST: harbor-redis
-      REDIS_PORT: 6379
-    depends_on:
-      - harbor-db
-      - harbor-redis
-
-  harbor-portal:
-    image: goharbor/harbor-portal:v2.10.0
-    container_name: harbor-portal
-    restart: unless-stopped
-
-  harbor-jobservice:
-    image: goharbor/harbor-jobservice:v2.10.0
-    container_name: harbor-jobservice
-    restart: unless-stopped
-    environment:
-      CORE_SECRET: "core-secret"
-      JOBSERVICE_SECRET: "job-secret"
-    depends_on:
-      - harbor-core
-
-  harbor-nginx:
-    image: goharbor/nginx-photon:v2.10.0
-    container_name: harbor-nginx
-    restart: unless-stopped
-    ports:
-      - "8080:8080"
-    depends_on:
-      - harbor-core
-      - harbor-portal
+# ── Volumes ──────────────────────────────────────────────────────────────────
+volumes:
+  postgres_data:
+  silo_data:
       

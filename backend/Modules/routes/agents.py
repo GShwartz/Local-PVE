@@ -279,7 +279,15 @@ def _base_from_headers(headers, default_scheme: str) -> Tuple[str, str]:
 
 async def _server_url_hint(request: Request) -> str:
     """scheme://host[:port] as the browser reached us. A loopback host (the UI on localhost) is
-    useless to another machine, so it becomes this machine's LAN address."""
+    useless to another machine, so it becomes this machine's LAN address.
+
+    AGENT_SERVER_URL overrides it (e.g. in Docker, where this container's own address means
+    nothing to agents). A request that came through the Docker frontend's /api proxy (nginx sets
+    X-Forwarded-Prefix) reached us on the frontend's port, but agents must dial the backend
+    directly, so the port becomes BACKEND_PUBLIC_PORT (default 8000)."""
+    override = (os.getenv("AGENT_SERVER_URL") or "").strip().rstrip("/")
+    if override:
+        return override
     scheme, host = _base_from_headers(request.headers, request.url.scheme)
     parts = urlsplit(f"//{host}") if host else None
     name = parts.hostname if parts else request.url.hostname
@@ -287,6 +295,11 @@ async def _server_url_hint(request: Request) -> str:
         port = parts.port if parts else request.url.port
     except ValueError:
         port = None
+    if request.headers.get("x-forwarded-prefix"):
+        try:
+            port = int(os.getenv("BACKEND_PUBLIC_PORT", "8000"))
+        except ValueError:
+            port = 8000
     if (name or "").lower() in ("localhost", "127.0.0.1", "::1") or not name:
         name = await asyncio.to_thread(_lan_ip) or name or "localhost"
     netloc = f"[{name}]" if ":" in name else name
@@ -709,20 +722,6 @@ async def landing(request: Request):
         '<p class="muted">Runs as root (<code>sudo</code>). Needs python3 3.11 or newer and systemd; the installer adds '
         '<code>python3-venv</code> through apt if it is missing.</p>'
         + block("cmd-linux", "Linux install command", cmds["linux_command"])
-        + '<h2>4. Check that it worked</h2><ul>'
-        '<li>The machine shows as <strong>online</strong> on the app\'s Agents page within a few seconds.</li>'
-        '<li>Windows: <code>sc query LPVEAgent</code> shows <code>RUNNING</code>. Log: '
-        '<code>C:\\ProgramData\\LocalPVE-Agent\\agent.log</code></li>'
-        '<li>Linux: <code>systemctl status lpve-agent</code>. Log: <code>/var/log/lpve-agent.log</code></li>'
-        '<li>"credentials rejected" in the log means the agent was deleted or disabled in the app: '
-        'install again with a new token.</li></ul>'
-        '<h2>Uninstall</h2><ul>'
-        f'<li>Exe: <code>"C:\\Program Files\\LocalPVE-Agent\\{EXE_NAME}" uninstall</code> (administrator prompt)</li>'
-        '<li>Windows with Python: <code>install-windows.ps1 -Uninstall</code> (administrator PowerShell)</li>'
-        '<li>Linux: <code>sudo bash install-linux.sh --uninstall</code></li>'
-        '<li>macOS: <code>sudo bash install-macos.sh --uninstall</code></li></ul>'
-        '<p>Then remove the agent on the app\'s Agents page as well.</p>'
-        '<p id="copy-status" class="sr-only" role="status" aria-live="polite"></p>'
         + '<h3>macOS</h3>'
         '<p class="muted">Run in Terminal; it asks for your password (<code>sudo</code>). Needs Python 3.11 or newer '
         'from <a href="https://www.python.org/downloads/macos/">python.org</a> or Homebrew '
@@ -733,13 +732,27 @@ async def landing(request: Request):
         'Settings → Privacy &amp; Security → Screen &amp; System Audio Recording → +, then add the Python the installer '
         'names at the end. Without it the screenshot shows only the desktop background, or fails. Software updates '
         'of macOS itself on Apple silicon also need an owner\'s password, which the agent does not ask for.</p></div>'
+        + '<h2>4. Check that it worked</h2><ul>'
+        '<li>The machine shows as <strong>online</strong> on the app\'s Agents page within a few seconds.</li>'
+        '<li>Windows: <code>sc query LPVEAgent</code> shows <code>RUNNING</code>. Log: '
+        '<code>C:\\ProgramData\\LocalPVE-Agent\\agent.log</code></li>'
+        '<li>Linux: <code>systemctl status lpve-agent</code>. Log: <code>/var/log/lpve-agent.log</code></li>'
+        '<li>macOS: <code>sudo launchctl print system/com.localpve.agent</code> shows <code>state = running</code>. '
+        'Log: <code>/Library/Logs/LocalPVE-Agent/agent.log</code></li>'
+        '<li>"credentials rejected" in the log means the agent was deleted or disabled in the app: '
+        'install again with a new token.</li></ul>'
+        '<h2>Uninstall</h2><ul>'
+        f'<li>Exe: <code>"C:\\Program Files\\LocalPVE-Agent\\{EXE_NAME}" uninstall</code> (administrator prompt)</li>'
+        '<li>Windows with Python: <code>install-windows.ps1 -Uninstall</code> (administrator PowerShell)</li>'
+        '<li>Linux: <code>sudo bash install-linux.sh --uninstall</code></li>'
+        '<li>macOS: <code>sudo bash install-macos.sh --uninstall</code></li></ul>'
+        '<p>Then remove the agent on the app\'s Agents page as well.</p>'
+        '<p id="copy-status" class="sr-only" role="status" aria-live="polite"></p>'
         f'<script>{_LANDING_JS}</script></body>'
     )
     page = ('<!DOCTYPE html><html lang="en"><head><meta charset="utf-8">'
             '<meta name="viewport" content="width=device-width, initial-scale=1">'
             '<meta name="color-scheme" content="light dark"><title>Install the Local-PVE agent</title>'
-        '<li>macOS: <code>sudo launchctl print system/com.localpve.agent</code> shows <code>state = running</code>. '
-        'Log: <code>/Library/Logs/LocalPVE-Agent/agent.log</code></li>'
             f'<style>{_LANDING_CSS}</style></head>' + body + '</html>')
     return HTMLResponse(page)
 

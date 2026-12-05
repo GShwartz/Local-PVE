@@ -1,4 +1,4 @@
-import { API_BASE } from '../../api';
+import { wsBase } from '../../api';
 
 /*
  * Remote SSH relay protocol (docs/AGENTS_DESIGN.md §4.4).
@@ -49,7 +49,7 @@ export const sshSocketUrl = (node: string, vmid: number): string => {
     ticket: localStorage.getItem('ticket') ?? '',
     csrf_token: localStorage.getItem('csrf_token') ?? '',
   });
-  return `${API_BASE.replace(/^http/, 'ws')}/ws/ssh/${encodeURIComponent(node)}/${vmid}?${params}`;
+  return `${wsBase()}/ws/ssh/${encodeURIComponent(node)}/${vmid}?${params}`;
 };
 
 export const connectFrame = (p: ConnectParams, cols: number, rows: number): string => {

@@ -113,7 +113,15 @@ Copy `.env.example` to `.env` in the repo root and fill it in, then:
 docker compose up -d
 ```
 
-This starts PostgreSQL, the backend (port 8000) and the frontend served by nginx (port 80), plus MinIO and a Harbor registry. The compose file still has default secrets for MinIO and Harbor; change them before using it anywhere shared.
+This starts PostgreSQL, the backend (port 8000) and the frontend served by nginx (port 80), plus [Silo](https://github.com/pgsty/silo), an S3-compatible storage server (a maintained MinIO fork; API on 9000, web console on 9001).
+
+- `.env` must set `POSTGRES_PASSWORD`, `SILO_ROOT_USER` and `SILO_ROOT_PASSWORD` (your own; nothing is filled in for you). Compose refuses to start without the Silo login.
+- The backend also reads `backend/.env` (Proxmox settings). It is passed in at run time and never copied into the image.
+- Open the app at `http://<docker-host>/`. The frontend calls the backend through its own nginx (`/api`), so it works from any machine without CORS settings.
+- Agents connect to the backend directly on port 8000. The Agents page shows the address to use. If that address is wrong (for example on a multi-homed host), set `AGENT_SERVER_URL=http://<docker-host>:8000` in `.env`.
+- The backend container resolves `pve.home.lab` through `DNS_SERVER` (default `10.0.0.101`, then 1.1.1.1), with a fixed entry (`PVE_IP`, default `10.0.0.100`) for when no DNS answers.
+- `./agent` is mounted read-only into the backend, so the agent downloads and self-updates work. Build `agent/dist/lpve-agent.exe` first if you want the Windows exe offered.
+- The compose network uses `172.28.0.0/24` so the frontend has a fixed address; the backend trusts forwarded client addresses only from that address. If the subnet is taken on your host, change `COMPOSE_SUBNET` and `FRONTEND_IP` together.
 
 ## Scripts
 | Command | What it does |

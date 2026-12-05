@@ -185,10 +185,16 @@ class AppSessionGate:
 
 app.add_middleware(AppSessionGate)
 
-# CORS — must be added before any other middleware so error responses also carry CORS headers
+# CORS — must be added before any other middleware so error responses also carry CORS headers.
+# CORS_ORIGINS (comma-separated) replaces the dev defaults, e.g. for a frontend that calls the
+# backend directly (VITE_API_BASE=http://host:8000). The Docker frontend needs none: it proxies
+# /api on its own origin.
+_CORS_ORIGINS = [o.strip().rstrip("/") for o in
+                 (os.getenv("CORS_ORIGINS") or "http://localhost:5173,http://localhost:5174").split(",")
+                 if o.strip()]
 app.add_middleware(
     CORSMiddleware,
-    allow_origins=["http://localhost:5173", "http://localhost:5174"],
+    allow_origins=_CORS_ORIGINS,
     allow_credentials=True,
     allow_methods=["*"],
     allow_headers=["*"],
@@ -216,14 +222,14 @@ app.include_router(app_auth_router) # sign-in without Proxmox, mode-switch audit
 app.include_router(desktop_router)  # Remote Desktop (docs/REMOTE_DESKTOP_DESIGN.md §16)
 from Modules.routes.db_settings import router as db_settings_router
 app.include_router(db_settings_router)  # Settings → Database (sizing, pool, retention)
+from Modules.routes.autoinstall import router as autoinstall_router
+app.include_router(autoinstall_router)  # Create VM unattended install: preseed over HTTP, installer info
 # app.include_router(console_ws_router)
 
 # Dependency providers
 def get_auth_service() -> AuthService:
     return AuthService(log_file=log_file)
 
-from Modules.routes.autoinstall import router as autoinstall_router
-app.include_router(autoinstall_router)  # Create VM unattended install: preseed over HTTP, installer info
 
 def get_vm_service() -> VMService:
     return VMService(log_file=log_file)
