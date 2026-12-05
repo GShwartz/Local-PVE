@@ -114,4 +114,8 @@ async def run_agent(cfg: Config, *, foreground: bool, stop: asyncio.Event | None
         if tray is not None:
             tray.stop()
         await conn.dispatcher.cancel_all("cancelled")
+        # Remote desktop tunnels outlive their jobs: close them too (WS 1001 "agent stopping").
+        from .rdp_tunnel import close_all_tunnels
+
+        await close_all_tunnels()
         log.info("lpve-agent stopped")

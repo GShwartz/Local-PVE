@@ -199,3 +199,91 @@ def temp_dir_for_session_files() -> str:
     except OSError:
         return os.path.join(os.environ.get("SystemRoot", r"C:\Windows"), "Temp")
     return str(d)
+
+
+# --- remote desktop: the session detector (agent 2.6.0, design §6.3 / §16.4.3) ----------------------------------
+
+WTS_SESSION_INFO_EX = 25  # WTS_INFO_CLASS.WTSSessionInfoEx (pywin32 can't decode it: ctypes)
+
+
+def _session_flags(session_id: int) -> int | None:
+    """``WTSINFOEX_LEVEL1.SessionFlags`` (lock state), or None when it can't be read.
+
+    Layout (x64 and x86 alike): DWORD Level @0, the union is 8-byte aligned (it holds LARGE_INTEGERs), so
+    SessionId @8, SessionState @12, SessionFlags @16."""
+    import ctypes
+    from ctypes import wintypes
+
+    try:
+        wtsapi = ctypes.WinDLL("wtsapi32", use_last_error=True)
+        query = wtsapi.WTSQuerySessionInformationW
+        query.argtypes = [
+            wintypes.HANDLE,
+            wintypes.DWORD,
+            ctypes.c_int,
+            ctypes.POINTER(ctypes.c_void_p),
+            ctypes.POINTER(wintypes.DWORD),
+        ]
+        query.restype = wintypes.BOOL
+        wtsapi.WTSFreeMemory.argtypes = [ctypes.c_void_p]
+        wtsapi.WTSFreeMemory.restype = None
+    except (OSError, AttributeError):
+        return None
+    buf = ctypes.c_void_p()
+    size = wintypes.DWORD()
+    if not query(None, session_id, WTS_SESSION_INFO_EX, ctypes.byref(buf), ctypes.byref(size)):
+        return None
+    try:
+        if not buf.value or size.value < 20:
+            return None
+        level = ctypes.c_uint32.from_address(buf.value).value
+        sid = ctypes.c_uint32.from_address(buf.value + 8).value
+        if level != 1 or sid != session_id:
+            return None
+        return int(ctypes.c_int32.from_address(buf.value + 16).value)
+    finally:
+        wtsapi.WTSFreeMemory(buf)
+
+
+def rdp_sessions() -> list[dict]:
+    """Every signed-in session (id > 0 with a user) as the §16.4.3 Session object: state (active /
+    disconnected / other), protocol (console / rdp / other), client name and address, lock state, ``ours``.
+
+    The console session in state Connected with no user is the sign-in screen: nobody is signed in there, so it
+    isn't listed. Enumeration failure raises (the tunnel's recheck then refuses); a field that can't be read is
+    None. Read-only."""
+    import win32ts
+
+    from .rdp_pure import session_from_raw
+
+    handle = win32ts.WTS_CURRENT_SERVER_HANDLE
+
+    def query(sid: int, info: int):
+        try:
+            return win32ts.WTSQuerySessionInformation(handle, sid, info)
+        except Exception:
+            return None
+
+    out: list[dict] = []
+    for s in win32ts.WTSEnumerateSessions(handle):
+        sid = int(s.get("SessionId", -1))
+        if sid <= 0:
+            continue
+        user = query(sid, win32ts.WTSUserName)
+        if not user:
+            continue
+        session = session_from_raw(
+            {
+                "id": sid,
+                "state": s.get("State"),
+                "user": user,
+                "domain": query(sid, win32ts.WTSDomainName),
+                "protocol": query(sid, win32ts.WTSClientProtocolType),
+                "client_name": query(sid, win32ts.WTSClientName),
+                "client_address": query(sid, win32ts.WTSClientAddress),
+                "flags": _session_flags(sid),
+            }
+        )
+        if session is not None:
+            out.append(session)
+    return out

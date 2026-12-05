@@ -277,7 +277,7 @@ class Dispatcher:
                 reply = protocol.result_error(ctx.job_id, reason, "cancelled" if reason == "cancelled" else reason)
             except ActionError as exc:
                 code = job.cancel_reason if (exc.code == "cancelled" and job.cancel_reason) else exc.code
-                reply = protocol.result_error(ctx.job_id, code, exc.message)
+                reply = protocol.result_error(ctx.job_id, code, exc.message, exc.extra)
             except Exception as exc:
                 log.exception("job %s (%s) failed", ctx.job_id, spec.name)
                 reply = protocol.result_error(ctx.job_id, "failed", (str(exc) or type(exc).__name__)[:500])

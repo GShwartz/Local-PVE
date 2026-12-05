@@ -24,8 +24,9 @@ from test_connection import auth_check, make_conn, recv_json
 from test_tray import CFG, Harness, TrayHarness
 
 
-def test_version_is_2_5_1():
-    assert __version__ == "2.5.1"
+def test_version_at_least_2_5_1():
+    # The tray policy arrived in 2.5.1; later versions keep it (2.6.0: remote desktop tunnel).
+    assert tuple(int(p) for p in __version__.split(".")) >= (2, 5, 1)
 
 
 # ── pure ─────────────────────────────────────────────────────────────────────────────────────────────────────────

@@ -21,6 +21,12 @@ ERROR_CODES = frozenset(
         "failed",
         "cancelled",
         "not_installed",
+        # rdp.tunnel (agent 2.6.0, remote desktop design §16.4.2)
+        "disabled",
+        "busy",
+        "session_active",
+        "unreachable",
+        "tunnel_refused",
     }
 )
 
@@ -28,12 +34,14 @@ ERROR_CODES = frozenset(
 class ActionError(Exception):
     """An action failed with one of the protocol error codes."""
 
-    def __init__(self, code: str, message: str) -> None:
+    def __init__(self, code: str, message: str, extra: dict[str, Any] | None = None) -> None:
         if code not in ERROR_CODES:
             code = "failed"
         super().__init__(message)
         self.code = code
         self.message = message
+        # Extra fields for the error object (e.g. ``sessions`` with ``session_active``); never code/message.
+        self.extra = dict(extra) if extra else {}
 
 
 def hello(info: dict[str, Any]) -> dict[str, Any]:
@@ -48,10 +56,13 @@ def result_ok(job_id: str, result: dict[str, Any]) -> dict[str, Any]:
     return {"type": "result", "id": job_id, "ok": True, "result": result}
 
 
-def result_error(job_id: str, code: str, message: str) -> dict[str, Any]:
+def result_error(job_id: str, code: str, message: str, extra: dict[str, Any] | None = None) -> dict[str, Any]:
     if code not in ERROR_CODES:
         code = "failed"
-    return {"type": "result", "id": job_id, "ok": False, "error": {"code": code, "message": message}}
+    error: dict[str, Any] = {"code": code, "message": message}
+    for key, value in (extra or {}).items():
+        error.setdefault(key, value)
+    return {"type": "result", "id": job_id, "ok": False, "error": error}
 
 
 def encode(msg: dict[str, Any]) -> str:

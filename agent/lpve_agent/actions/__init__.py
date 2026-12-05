@@ -27,6 +27,19 @@ def _message_timeout(params: dict[str, Any]) -> float:
     return float(params.get("timeout_s") or 86400) + 60
 
 
+# The job ends once the tunnel is paired; the tunnel itself outlives it (remote desktop design §16.4.1).
+RDP_TUNNEL_TIMEOUT_S = 25
+
+
+def _can_host_rdp(windows_module: Any) -> bool:
+    from ..rdp_pure import can_host
+
+    try:
+        return can_host(windows_module.edition_info().get("edition"))
+    except Exception:
+        return True  # unknown edition: offer it; rdp.tunnel checks again and answers not_supported on Home
+
+
 def build_actions(runtime: Runtime, *, windows: bool = IS_WINDOWS) -> dict[str, ActionSpec]:
     specs = [
         ActionSpec("ping", common.ping, P.no_params, 10),
@@ -62,6 +75,9 @@ def build_actions(runtime: Runtime, *, windows: bool = IS_WINDOWS) -> dict[str, 
             # Phase 1: popup with acknowledgement (user session)
             ActionSpec("message.show", W.make_message_show(runtime), P.message_show, _message_timeout),
         ]
+        # Remote desktop tunnel (agent 2.6.0): only where the edition can host RDP (not Home), read once at start.
+        if _can_host_rdp(W):
+            specs.append(ActionSpec("rdp.tunnel", W.make_rdp_tunnel(runtime), P.rdp_tunnel, RDP_TUNNEL_TIMEOUT_S))
         from . import windows_system as WS
         specs += [
             # Phase 2: system control

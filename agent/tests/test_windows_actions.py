@@ -192,6 +192,9 @@ def rdp_env(monkeypatch, *, deny=1, members=None, user="PC\\gil"):
     monkeypatch.setattr(W, "group_add", add)
     monkeypatch.setattr(W, "console_user", lambda: user)
     monkeypatch.setattr(W.socket, "gethostname", lambda: "PC")
+    # agent 2.6.0 status fields: keep them off the real machine
+    monkeypatch.setattr(W, "rdp_sessions", lambda: [])
+    monkeypatch.setattr(W, "port_listening", lambda port: False)
     return reg, fw, added
 
 
@@ -206,6 +209,13 @@ def test_rdp_status(monkeypatch):
         "rdp_users": [],
         "current_user": "PC\\gil",
         "current_user_allowed": False,
+        # agent 2.6.0 (the fake registry has no CurrentVersion values; the full schema is in test_rdp.py)
+        "edition": None,
+        "installation_type": None,
+        "build": None,
+        "can_host": True,
+        "listening": False,
+        "sessions": [],
     }
 
 

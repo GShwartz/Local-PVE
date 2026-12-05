@@ -1,3 +1,3 @@
 """Local-PVE agent: a small service that connects out to the Local-PVE backend and runs admin actions."""
 
-__version__ = "2.5.1"
+__version__ = "2.6.0"

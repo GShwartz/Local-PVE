@@ -20,9 +20,9 @@ import urllib.request
 import uuid
 from dataclasses import dataclass
 from pathlib import Path
-from typing import Any, Callable, Iterator
+from typing import TYPE_CHECKING, Any, Callable, Iterator
 
-from .. import hostinfo
+from .. import hostinfo, rdp_pure
 from .. import screenshot as shots
 from .. import win_session
 from .. import winmsg
@@ -30,6 +30,9 @@ from ..config import data_dir
 from ..dispatcher import JobContext
 from ..protocol import ActionError
 from ..runtime import Runtime
+
+if TYPE_CHECKING:
+    from ..rdp_tunnel import TunnelManager
 
 log = logging.getLogger(__name__)
 
@@ -372,36 +375,97 @@ def _safe(fn: Callable[[], Any], default: Any = None) -> Any:
         return default
 
 
+CURRENT_VERSION_KEY = r"SOFTWARE\Microsoft\Windows NT\CurrentVersion"
+
+
+def edition_info() -> dict[str, Any]:
+    """``EditionID`` (``Professional``, ``Core`` = Home, ``ServerStandard``…), ``InstallationType`` and the build
+    ``CurrentBuild.UBR``. Read-only; a missing value is None."""
+    edition = registry.get("HKLM", CURRENT_VERSION_KEY, "EditionID")
+    installation = registry.get("HKLM", CURRENT_VERSION_KEY, "InstallationType")
+    build = rdp_pure.build_string(
+        registry.get("HKLM", CURRENT_VERSION_KEY, "CurrentBuild"), registry.get("HKLM", CURRENT_VERSION_KEY, "UBR")
+    )
+    return {
+        "edition": str(edition) if edition else None,
+        "installation_type": str(installation) if installation else None,
+        "build": build,
+    }
+
+
+def rdp_port() -> int:
+    """``RDP-Tcp\\PortNumber``; missing or outside 1–65535 → 3389."""
+    return rdp_pure.valid_port(registry.get("HKLM", RDP_TCP_KEY, "PortNumber"))
+
+
+def rdp_enabled() -> bool:
+    deny = registry.get("HKLM", TS_KEY, "fDenyTSConnections")
+    return deny is not None and int(deny) == 0
+
+
+def port_listening(port: int) -> bool:
+    """A TCP LISTEN socket on ``port`` (psutil); if that can't be read, a 1 s connect to 127.0.0.1:<port>."""
+    try:
+        import psutil
+
+        return any(
+            c.status == psutil.CONN_LISTEN and c.laddr and c.laddr.port == port
+            for c in psutil.net_connections(kind="tcp")
+        )
+    except Exception as exc:
+        log.debug("listening check via psutil failed: %s", exc)
+    try:
+        with socket.create_connection(("127.0.0.1", port), timeout=1):
+            return True
+    except OSError:
+        return False
+
+
+def rdp_sessions() -> list[dict[str, Any]]:
+    return win_session.rdp_sessions()
+
+
 def rdp_status_sync() -> dict[str, Any]:
     with com_apartment():
         deny = registry.get("HKLM", TS_KEY, "fDenyTSConnections")
         nla = registry.get("HKLM", RDP_TCP_KEY, "UserAuthentication")
-        port = registry.get("HKLM", RDP_TCP_KEY, "PortNumber")
+        port = rdp_pure.valid_port(registry.get("HKLM", RDP_TCP_KEY, "PortNumber"))
         firewall = _safe(lambda: bool(com_dispatch("HNetCfg.FwPolicy2").IsRuleGroupCurrentlyEnabled(RDP_FW_GROUP)))
         rdp_group = _safe(lambda: group_name(RDP_USERS_SID))
         admin_group = _safe(lambda: group_name(ADMINS_SID))
         rdp_users = _safe(lambda: group_members(rdp_group), []) if rdp_group else []
         admins = _safe(lambda: group_members(admin_group), []) if admin_group else []
         user = _safe(console_user)
+        edition = _safe(edition_info, {}) or {}
         return {
             "enabled": deny is not None and int(deny) == 0,
             "nla": None if nla is None else int(nla) == 1,
-            "port": None if port is None else int(port),
+            "port": port,
             "firewall_enabled": firewall,
             "rdp_users": rdp_users,
             "current_user": user,
             "current_user_allowed": user_allowed(user, rdp_users, admins, socket.gethostname()),
+            # agent 2.6.0 (remote desktop design §16.4.3)
+            "edition": edition.get("edition"),
+            "installation_type": edition.get("installation_type"),
+            "build": edition.get("build"),
+            "can_host": rdp_pure.can_host(edition.get("edition")),
+            "listening": bool(_safe(lambda: port_listening(port), False)),
+            "sessions": _safe(rdp_sessions, []) or [],
         }
 
 
-def rdp_set_sync(enable: bool, include_current_user: bool) -> dict[str, Any]:
+def rdp_set_sync(enable: bool, include_current_user: bool, firewall: bool = True) -> dict[str, Any]:
+    """``firewall=False`` (``rdp.enable {firewall: false}``, "local only"): the "Remote Desktop" rule group is left
+    as it is; our agent tunnel reaches RDP over loopback, which the firewall doesn't filter."""
     with com_apartment():
         registry.set_dword("HKLM", TS_KEY, "fDenyTSConnections", 0 if enable else 1)
-        log.warning("RDP %s", "enabled" if enable else "disabled")
-        try:
-            com_dispatch("HNetCfg.FwPolicy2").EnableRuleGroup(NET_FW_PROFILE2_ALL, RDP_FW_GROUP, enable)
-        except Exception as exc:
-            raise ActionError("failed", f"firewall rule group change failed: {exc}") from None
+        log.warning("RDP %s%s", "enabled" if enable else "disabled", "" if firewall else " (firewall left as is)")
+        if firewall:
+            try:
+                com_dispatch("HNetCfg.FwPolicy2").EnableRuleGroup(NET_FW_PROFILE2_ALL, RDP_FW_GROUP, enable)
+            except Exception as exc:
+                raise ActionError("failed", f"firewall rule group change failed: {exc}") from None
         if enable and include_current_user:
             user = console_user()
             if user:
@@ -419,11 +483,42 @@ async def rdp_status(ctx: JobContext, params: dict[str, Any]) -> dict[str, Any]:
 
 
 async def rdp_enable(ctx: JobContext, params: dict[str, Any]) -> dict[str, Any]:
-    return await asyncio.to_thread(rdp_set_sync, True, params["include_current_user"])
+    return await asyncio.to_thread(
+        rdp_set_sync, True, params["include_current_user"], params.get("firewall", True)
+    )
 
 
 async def rdp_disable(ctx: JobContext, params: dict[str, Any]) -> dict[str, Any]:
     return await asyncio.to_thread(rdp_set_sync, False, False)
+
+
+def tunnel_precheck() -> None:
+    """Step 2 of §16.4.2: the edition can host and RDP is on (``fDenyTSConnections == 0``)."""
+    if not rdp_pure.can_host(edition_info().get("edition")):
+        raise ActionError("not_supported", "this Windows edition (Home) can't host Remote Desktop")
+    if not rdp_enabled():
+        raise ActionError("disabled", "Remote Desktop is turned off on this machine")
+
+
+def make_rdp_tunnel(runtime: Runtime, manager: "TunnelManager | None" = None):
+    """``rdp.tunnel {session_id, token}`` → ``{connected: true, port}`` once the backend paired the tunnel; the
+    relay then runs in the manager. Recheck, ports and the dial: ``rdp_tunnel.TunnelManager``."""
+    from ..rdp_tunnel import TunnelManager
+
+    tunnels = manager or TunnelManager(runtime.config, sessions=rdp_sessions, port=rdp_port)
+
+    async def rdp_tunnel(ctx: JobContext, params: dict[str, Any]) -> dict[str, Any]:
+        await asyncio.to_thread(tunnel_precheck)
+        port = await tunnels.open(params["session_id"], params["token"])
+        if ctx.cancelled.is_set():  # cancelled while pairing finished: don't leave a tunnel nobody expects
+            tunnel = tunnels.find(params["session_id"])
+            if tunnel is not None:
+                await tunnels.close(tunnel)
+            raise ActionError("cancelled", "cancelled")
+        return {"connected": True, "port": port}
+
+    rdp_tunnel.manager = tunnels  # type: ignore[attr-defined]  # for tests
+    return rdp_tunnel
 
 
 # --- Startup items -------------------------------------------------------------------------------------------

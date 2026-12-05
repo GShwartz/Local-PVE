@@ -66,7 +66,7 @@ def test_winupdate_run():
 
 
 def test_misc():
-    assert P.rdp_enable({}) == {"include_current_user": True}
+    assert P.rdp_enable({}) == {"include_current_user": True, "firewall": True}  # firewall: agent 2.6.0
     bad(P.rdp_enable, {"include_current_user": "yes"})
     assert P.startup_set({"id": "HKLM_Run||X", "enabled": False}) == {"id": "HKLM_Run||X", "enabled": False}
     bad(P.startup_set, {"id": "HKLM_Run||X"})

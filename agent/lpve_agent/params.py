@@ -6,6 +6,7 @@ from __future__ import annotations
 import re
 from typing import Any, Callable
 
+from . import rdp_pure
 from .protocol import ActionError
 
 Validator = Callable[[dict[str, Any]], dict[str, Any]]
@@ -156,7 +157,23 @@ def winupdate_run(params: dict[str, Any]) -> dict[str, Any]:
 
 
 def rdp_enable(params: dict[str, Any]) -> dict[str, Any]:
-    return {"include_current_user": _bool(params, "include_current_user", True)}
+    # firewall=False: "local only" (D2): RDP listens, but the "Remote Desktop" firewall group stays as it is.
+    return {
+        "include_current_user": _bool(params, "include_current_user", True),
+        "firewall": _bool(params, "firewall", True),
+    }
+
+
+def rdp_tunnel(params: dict[str, Any]) -> dict[str, Any]:
+    """``{session_id, token}`` in the formats of the remote desktop design §16.1; nothing else is kept (the
+    agent builds the tunnel URL from its own server URL: there is no host, port or URL parameter)."""
+    session_id = params.get("session_id")
+    token = params.get("token")
+    if not rdp_pure.valid_session_id(session_id):
+        raise _bad("'session_id' must be 16-64 base64url characters")
+    if not rdp_pure.valid_token(token):
+        raise _bad("'token' must be 32-128 base64url characters")
+    return {"session_id": session_id, "token": token}
 
 
 def startup_set(params: dict[str, Any]) -> dict[str, Any]:
