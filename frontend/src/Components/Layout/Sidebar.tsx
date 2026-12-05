@@ -1,4 +1,5 @@
 import { useState } from 'react';
+import { showsAgents, showsPve, type LoginMode } from '../../mode';
 import { LayoutDashboard, Users, ClipboardList, Settings, Plus, Github, Linkedin, Globe, ChevronDown, Monitor, Box, Layers, Plug, Rocket, ShieldCheck, Bot, type LucideIcon } from 'lucide-react';
 
 export type Page = 'dashboard' | 'users' | 'audit' | 'settings' | 'integrations' | 'firewall' | 'agents';
@@ -16,25 +17,30 @@ interface SidebarProps {
   overlay?: boolean;
   pageTitle: string;
   role?: Role;
+  /** Login mode: PVE mode hides agent pages, Agent mode hides PVE pages and VM Management. */
+  mode?: LoginMode;
 }
 
-const allNavItems: { page: Page; label: string; icon: LucideIcon; minRole: Role }[] = [
-  { page: 'users',        label: 'User Management', icon: Users,           minRole: 'admin'    },
-  { page: 'audit',        label: 'Audit Log',        icon: ClipboardList,   minRole: 'admin'    },
-  { page: 'firewall',     label: 'Firewall',         icon: ShieldCheck,     minRole: 'admin'    },
-  { page: 'agents',       label: 'Agents',           icon: Bot,             minRole: 'admin'    },
-  { page: 'integrations', label: 'Integrations',     icon: Plug,            minRole: 'admin'    },
-  { page: 'settings',     label: 'Settings',         icon: Settings,        minRole: 'admin'    },
+// area: which login modes show the item (pve: PVE + Admin, agent: Agent + Admin, any: all).
+const allNavItems: { page: Page; label: string; icon: LucideIcon; minRole: Role; area: 'pve' | 'agent' | 'any' }[] = [
+  { page: 'users',        label: 'User Management', icon: Users,           minRole: 'admin', area: 'any'   },
+  { page: 'audit',        label: 'Audit Log',        icon: ClipboardList,   minRole: 'admin', area: 'any'   },
+  { page: 'firewall',     label: 'Firewall',         icon: ShieldCheck,     minRole: 'admin', area: 'pve'   },
+  { page: 'agents',       label: 'Agents',           icon: Bot,             minRole: 'admin', area: 'agent' },
+  { page: 'integrations', label: 'Integrations',     icon: Plug,            minRole: 'admin', area: 'pve'   },
+  { page: 'settings',     label: 'Settings',         icon: Settings,        minRole: 'admin', area: 'any'   },
 ];
 
 const roleRank: Record<Role, number> = { viewer: 0, operator: 1, admin: 2 };
 const canAccess = (role: Role, minRole: Role) => roleRank[role] >= roleRank[minRole];
 
-const Sidebar = ({ activePage, onNavigate, onCreateClick, onCreateLXCClick, onCreateK8sClick, onDeployAppClick, isOpen, overlay = false, role = 'admin' }: SidebarProps) => {
+const Sidebar = ({ activePage, onNavigate, onCreateClick, onCreateLXCClick, onCreateK8sClick, onDeployAppClick, isOpen, overlay = false, role = 'admin', mode = 'admin' }: SidebarProps) => {
   const [vmMenuOpen, setVmMenuOpen] = useState(true);
 
-  const visibleNavItems = allNavItems.filter(item => canAccess(role, item.minRole));
-  const showVmManagement = role !== 'viewer';
+  const inMode = (area: 'pve' | 'agent' | 'any') =>
+    area === 'any' || (area === 'pve' ? showsPve(mode) : showsAgents(mode));
+  const visibleNavItems = allNavItems.filter(item => canAccess(role, item.minRole) && inMode(item.area));
+  const showVmManagement = role !== 'viewer' && showsPve(mode);
 
   return (
     <aside

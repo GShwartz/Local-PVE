@@ -199,6 +199,9 @@ def get_vnc_service() -> VNCService:
 
 # Endpoints
 
+ADMIN_MODE_REFUSED = "Admin mode needs an administrator account. Choose PVE management or Agent management."
+
+
 @app.post("/login")
 async def login(
     login_data: LoginRequest,
@@ -256,6 +259,19 @@ async def login(
     # The Proxmox account the session really acts as.
     acting_user = os.getenv('PROXMOX_USER', 'app@pve') if legacy_login else proxmox_userid
 
+    # Login mode (what the UI shows): Admin mode ("sees all") needs the admin role. A client that
+    # sends no mode (from before login modes) gets 'admin' for admins and 'pve' for everyone else.
+    mode = login_data.mode or ('admin' if role == 'admin' else 'pve')
+    if mode == 'admin' and role != 'admin':
+        try:
+            await log_action(db, action="login", username=username, status="failure",
+                             error_message="Admin mode needs the admin role",
+                             details={"proxmox_user": acting_user, "role": role, "mode": mode, "legacy": legacy_login})
+            await db.commit()  # get_db rolls back when the route raises
+        except Exception as e:
+            logger.warning(f"Audit log failed for refused login: {e}")
+        raise HTTPException(status_code=403, detail=ADMIN_MODE_REFUSED)
+
     # Create / resolve user helpers directory
     user_dir = _get_or_create_user_dir(username)
 
@@ -268,13 +284,14 @@ async def login(
             proxmox_username=acting_user,
         )
         await log_action(db, action="login", username=username,
-                         details={"proxmox_user": acting_user, "role": role, "user_dir": user_dir, "legacy": legacy_login})
+                         details={"proxmox_user": acting_user, "role": role, "user_dir": user_dir, "legacy": legacy_login,
+                                  "mode": mode})
     except Exception as e:
         logger.warning(f"Audit log failed for login: {e}")
 
     # Create response with Proxmox cookies for console access
     response = JSONResponse(content={**auth_response, "role": role, "user_dir": user_dir, "username": username,
-                                     "legacy": legacy_login})
+                                     "legacy": legacy_login, "mode": mode})
 
     # Set Proxmox authentication cookies for console
     # This allows the console to work without separate Proxmox login

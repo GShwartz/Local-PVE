@@ -1,13 +1,19 @@
-import { useState, useRef, useEffect, type ChangeEvent } from 'react';
+import { useState, useRef, useEffect, useId, type ChangeEvent } from 'react';
 import { FiBell, FiLogOut, FiCheckCircle, FiTrash2, FiUser } from 'react-icons/fi';
 import { Menu, PanelLeftClose, Server, Sun, Moon } from 'lucide-react';
 import { toggleScheme, useColorScheme } from '../../theme';
 import { Alert } from '../Alerts';
 import AlertStatusLine from './AlertStatusLine';
 import styles from '../../CSS/Navbar.module.css';
+import type { LoginMode } from '../../mode';
+import '../../CSS/login-mode.css';
 
 interface NavbarProps {
   username?: string;
+  /** Login mode, switchable here among the modes the user may use (no sign-out needed). */
+  mode?: LoginMode;
+  modes?: { id: LoginMode; label: string; short: string }[];
+  onModeChange?: (mode: LoginMode) => void;
   onLogout: () => void;
   alertHistory: Alert[];
   /** Alerts currently showing (each is removed after a few seconds). */
@@ -20,7 +26,8 @@ interface NavbarProps {
   onNavigateDashboard?: () => void;
 }
 
-const Navbar = ({ username, onLogout, alertHistory, liveAlerts = [], dismissAlert, markAsRead, markAllAsRead, sidebarOpen = true, onToggleSidebar, onNavigateDashboard }: NavbarProps) => {
+const Navbar = ({ username, mode, modes = [], onModeChange, onLogout, alertHistory, liveAlerts = [], dismissAlert, markAsRead, markAllAsRead, sidebarOpen = true, onToggleSidebar, onNavigateDashboard }: NavbarProps) => {
+  const modeSelectId = useId();
   const [showHistory, setShowHistory] = useState(false);
   const [order, setOrder] = useState<'newToOld' | 'oldToNew'>('newToOld');
   const [alerts, setAlerts] = useState(alertHistory);
@@ -168,6 +175,20 @@ const Navbar = ({ username, onLogout, alertHistory, liveAlerts = [], dismissAler
 
         {/* Right: notifications + username + logout */}
         <div className={styles['navbar-right']}>
+          {mode && onModeChange && modes.length > 1 && (
+            <>
+              <label htmlFor={modeSelectId} className="sr-only">Mode</label>
+              <select
+                id={modeSelectId}
+                value={mode}
+                onChange={e => onModeChange(e.target.value as LoginMode)}
+                className="lp-mode-select"
+                title="Mode: what this session shows"
+              >
+                {modes.map(m => <option key={m.id} value={m.id}>{m.short}</option>)}
+              </select>
+            </>
+          )}
           {username && (
             <div className={styles['username-badge']}>
               <FiUser className="text-gray-500 text-sm" />

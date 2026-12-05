@@ -1,9 +1,12 @@
 from pydantic import BaseModel
-from typing import Any, Dict, Optional, List
+from typing import Any, Dict, Optional, List, Literal
 
 class LoginRequest(BaseModel):
     username: str
     password: str
+    # Login mode (UI scope): PVE management, Agent management, or Admin (sees all; admins only).
+    # None (an older client) -> 'admin' for admins, 'pve' for everyone else.
+    mode: Optional[Literal['pve', 'agent', 'admin']] = None
 
 class AuthResponse(BaseModel):
     ticket: str

@@ -21,6 +21,11 @@ import AgentsTable from './src/Components/Agents/AgentsTable';
 import DashboardViewSwitch, { useDashboardView } from './src/Components/Agents/DashboardViewSwitch';
 import './src/CSS/agents.css';
 import { Auth, VM } from './src/types';
+import { LOGIN_MODES, modeFor, setLoginMode, showsAgents, showsPve, useStoredMode } from './src/mode';
+
+// Pages that belong to one side of the app; the login mode hides the other side's pages.
+const PVE_PAGES: Page[] = ['firewall', 'integrations'];
+const AGENT_PAGES: Page[] = ['agents'];
 
 const NODE = 'pve';
 
@@ -132,13 +137,24 @@ function App() {
     : undefined), [isLoggedIn]);
 
   const role = auth?.role ?? 'admin';
+  // Login mode (PVE management / Agent management / Admin). Admin mode needs the admin role.
+  const mode = modeFor(useStoredMode(), auth?.role);
+  const pve = showsPve(mode);
+  const agents = showsAgents(mode);
 
   // Redirect to dashboard if current page is inaccessible
   useEffect(() => {
     // Every page but the dashboard is admin-only.
     const restricted: Page[] = role === 'admin' ? [] : ['users', 'audit', 'settings', 'integrations', 'firewall', 'agents'];
+    if (!pve) restricted.push(...PVE_PAGES);
+    if (!agents) restricted.push(...AGENT_PAGES);
     if (restricted.includes(activePage)) setActivePage('dashboard');
-  }, [role, activePage]);
+  }, [role, activePage, pve, agents]);
+
+  // The modes this user can switch to without signing out (Admin needs the admin role).
+  const availableModes = LOGIN_MODES.filter(m => m.id !== 'admin' || role === 'admin');
+  // PVE mode shows the VMs, Agent mode the agents; Admin mode lets the dashboard switch pick.
+  const effectiveDashboardView = !agents ? 'vms' : !pve ? 'agents' : dashboardView;
 
   const addAlert = (message: string, type: string): void => {
     const id = `${Date.now()}-${Math.random()}`;
@@ -160,7 +176,8 @@ function App() {
   const { data: vms, error: vmsError, isLoading } = useQuery({
     queryKey: ['vms', NODE],
     queryFn: () => fetchVMs(NODE),
-    enabled: !!auth,
+    // Agent mode skips Proxmox: no VM list polling.
+    enabled: !!auth && pve,
     refetchInterval: 2000,
     placeholderData: keepPreviousData,
   });
@@ -195,6 +212,9 @@ function App() {
       <div className={`flex-shrink-0 transition-all duration-500 ${anyModalOpen ? 'opacity-50 pointer-events-none' : 'opacity-100'}`}>
         <Navbar
           username={auth.username}
+          mode={mode}
+          modes={availableModes}
+          onModeChange={m => { setLoginMode(m); addAlert(`Switched to ${LOGIN_MODES.find(x => x.id === m)?.label ?? m}.`, 'info'); }}
           onLogout={() => {
             ['ticket', 'csrf_token', 'username', 'role', 'user_dir'].forEach(k => localStorage.removeItem(k));
             clearActivity();
@@ -221,6 +241,7 @@ function App() {
           onCreateK8sClick={() => { closeAllModals(); closeOverlay(); setIsCreateK8sModalOpen(true); }}
           onDeployAppClick={() => { closeAllModals(); closeOverlay(); setIsDeployAppModalOpen(true); }}
           role={role}
+          mode={mode}
           isOpen={sidebarOpen}
           overlay={isNarrow}
           pageTitle={pageTitles[activePage]}
@@ -236,19 +257,19 @@ function App() {
         {/* Main content with scale-down effect */}
         <main className={`min-w-0 flex-1 overflow-y-auto bg-gray-50 relative transition-all duration-500 ease-out ${anyModalOpen ? 'scale-[0.985]' : 'scale-100'}`}>
           <div className="p-3 sm:p-6 min-h-full">
-            {activePage === 'dashboard' && (
+            {activePage === 'dashboard' && pve && agents && (
               <div className="mb-4">
                 <DashboardViewSwitch value={dashboardView} onChange={setDashboardView} />
               </div>
             )}
 
-            {activePage === 'dashboard' && dashboardView === 'agents' && (
+            {activePage === 'dashboard' && effectiveDashboardView === 'agents' && (
               <div className="animate-fade-in-up">
                 <AgentsTable addAlert={addAlert} onOpenAgentsPage={() => setActivePage('agents')} />
               </div>
             )}
 
-            {activePage === 'dashboard' && dashboardView === 'vms' && (
+            {activePage === 'dashboard' && effectiveDashboardView === 'vms' && (
               <>
                 {vmsError && (
                   <div className="mb-4 p-4 rounded-xl border border-red-200 bg-red-50 text-red-600 text-sm">
@@ -288,15 +309,15 @@ function App() {
               <AuditLogView />
             )}
 
-            {activePage === 'firewall' && role === 'admin' && (
+            {activePage === 'firewall' && role === 'admin' && pve && (
               <FirewallAdminView addAlert={addAlert} />
             )}
 
-            {activePage === 'agents' && role === 'admin' && (
+            {activePage === 'agents' && role === 'admin' && agents && (
               <AgentsPage addAlert={addAlert} />
             )}
 
-            {activePage === 'integrations' && role === 'admin' && (
+            {activePage === 'integrations' && role === 'admin' && pve && (
               <IntegrationsView addAlert={addAlert} />
             )}
 
@@ -307,7 +328,8 @@ function App() {
         </main>
       </div>
 
-      {/* ── Modals ── */}
+      {/* ── Modals ── (PVE only: not even mounted in Agent mode) */}
+      {pve && (<>
       <CreateVMModal
         isOpen={isCreateModalOpen}
         closeModal={() => setIsCreateModalOpen(false)}
@@ -334,6 +356,7 @@ function App() {
         queryClient={queryClient}
         addAlert={addAlert}
       />
+      </>)}
     </div>
   );
 }

@@ -2,7 +2,12 @@ import { useEffect, useRef, useState } from 'react';
 import { AlertCircle, ArrowRight, Eye, EyeOff, Info, Loader2, Server } from 'lucide-react';
 import api from '../api';
 import { markActive } from '../idleLogout';
+import { isLoginMode, LOGIN_MODES, LoginMode, setLoginMode, storedMode } from '../mode';
 import { Auth } from '../types';
+import '../CSS/login-mode.css';
+
+const ADMIN_MODE_REFUSED =
+  'Admin mode needs an administrator account. Choose PVE management or Agent management.';
 
 interface LoginProps {
   onLoginSuccess: (authData: Auth) => void;
@@ -113,6 +118,9 @@ const Login = ({ onLoginSuccess, notice }: LoginProps) => {
   const [error, setError] = useState<string | null>(null);
   const [showPassword, setShowPassword] = useState(false);
   const [capsLock, setCapsLock] = useState(false);
+  // The last mode signed in with (kept after logout), else PVE management.
+  const [mode, setMode] = useState<LoginMode>(() => storedMode() ?? 'pve');
+  const modeGroupRef = useRef<HTMLFieldSetElement>(null);
 
   const describedBy = (field: Field, extra: (string | false)[] = []) =>
     [...extra, invalid[field] && id(field, 'error')].filter(Boolean).join(' ') || undefined;
@@ -127,7 +135,12 @@ const Login = ({ onLoginSuccess, notice }: LoginProps) => {
     setIsLoading(true);
     setError(null);
     try {
-      const { data: auth } = await api.post<Auth>('/login', { username, password });
+      const { data: auth } = await api.post<Auth & { mode?: string }>('/login', { username, password, mode });
+      // A backend from before login modes ignores `mode`: refuse Admin mode here as well.
+      if (mode === 'admin' && auth.role !== 'admin') {
+        throw { response: { status: 403, data: { detail: ADMIN_MODE_REFUSED } } };
+      }
+      setLoginMode(isLoginMode(auth.mode) ? auth.mode : mode);
 
       document.cookie = `PVEAuthCookie=${auth.ticket}; path=/; SameSite=Strict; Secure`;
       document.cookie = `CSRFPreventionToken=${auth.csrf_token}; path=/; SameSite=Strict; Secure`;
@@ -149,6 +162,9 @@ const Login = ({ onLoginSuccess, notice }: LoginProps) => {
       if (err?.response?.status === 401 && passwordRef.current) {
         passwordRef.current.focus();
         passwordRef.current.select();
+      } else if (err?.response?.status === 403 && mode === 'admin') {
+        // Admin mode refused: put the user on the mode choice so they can pick another.
+        modeGroupRef.current?.querySelector<HTMLInputElement>('input:checked')?.focus();
       }
     }
   };
@@ -276,6 +292,28 @@ const Login = ({ onLoginSuccess, notice }: LoginProps) => {
                 {FIELDS.password.error}
               </p>
             </div>
+
+            <fieldset ref={modeGroupRef} className="lp-mode-group">
+              <legend className="block text-sm font-medium text-gray-800 mb-1.5">Sign in for</legend>
+              <div className="lp-mode-options">
+                {LOGIN_MODES.map(m => (
+                  <label key={m.id} className="lp-mode-option">
+                    <input
+                      type="radio"
+                      name="mode"
+                      value={m.id}
+                      checked={mode === m.id}
+                      onChange={() => { setMode(m.id); if (error === ADMIN_MODE_REFUSED) setError(null); }}
+                      aria-describedby={`login-mode-${m.id}-desc`}
+                    />
+                    <span>
+                      <span className="lp-mode-title">{m.label}</span>
+                      <span id={`login-mode-${m.id}-desc`} className="lp-mode-desc">{m.description}</span>
+                    </span>
+                  </label>
+                ))}
+              </div>
+            </fieldset>
 
             <button
               type="submit"
