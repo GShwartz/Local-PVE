@@ -1,0 +1,245 @@
+"""WebSocket client: connect, hello, serve requests, reconnect with backoff (contract §2.3, §3)."""
+
+from __future__ import annotations
+
+import asyncio
+import logging
+import random
+import ssl
+import time
+from dataclasses import dataclass, field
+from typing import Any, Awaitable, Callable
+
+from websockets.asyncio.client import ClientConnection, connect
+from websockets.exceptions import ConnectionClosed, InvalidHandshake, InvalidStatus
+
+from . import __version__, protocol
+from .config import Config, ws_url
+from .dispatcher import Dispatcher
+
+log = logging.getLogger(__name__)
+
+PING_INTERVAL_S = 20
+REJECTED_BACKOFF_S = 300  # 4401 / 401: the agent was revoked or its secret is wrong
+HELLO_MIN_INTERVAL_S = 60
+HELLO_CHECK_INTERVAL_S = 15
+CLOSE_UNAUTHORIZED = 4401
+CLOSE_REPLACED = 4409
+
+
+@dataclass
+class Backoff:
+    """1 s -> 60 s, doubling, +-20 % jitter."""
+
+    base: float = 1.0
+    cap: float = 60.0
+    jitter: float = 0.2
+    attempt: int = 0
+    rng: Callable[[], float] = field(default=random.random)
+
+    def next(self) -> float:
+        delay = min(self.cap, self.base * (2 ** self.attempt))
+        self.attempt += 1
+        spread = delay * self.jitter
+        return max(0.1, delay - spread + 2 * spread * self.rng())
+
+    def reset(self) -> None:
+        self.attempt = 0
+
+
+@dataclass
+class HelloThrottle:
+    """Re-send ``hello`` when the console user or IPs change, at most once per ``min_interval``."""
+
+    min_interval: float = HELLO_MIN_INTERVAL_S
+    last_state: Any = None
+    last_sent: float = float("-inf")
+
+    def sent(self, state: Any, now: float) -> None:
+        self.last_state = state
+        self.last_sent = now
+
+    def due(self, state: Any, now: float) -> bool:
+        return state != self.last_state and now - self.last_sent >= self.min_interval
+
+
+def ssl_context(cfg: Config) -> ssl.SSLContext | None:
+    if not cfg.server_url.startswith("https://"):
+        return None
+    ctx = ssl.create_default_context()
+    if not cfg.verify_tls:
+        ctx.check_hostname = False
+        ctx.verify_mode = ssl.CERT_NONE
+    return ctx
+
+
+def rejected(exc: BaseException) -> bool:
+    """True when the server refused our credentials (handshake 401/403 or close 4401)."""
+    if isinstance(exc, InvalidStatus):
+        return exc.response.status_code in (401, 403)
+    if isinstance(exc, ConnectionClosed):
+        return exc.rcvd is not None and exc.rcvd.code == CLOSE_UNAUTHORIZED
+    return False
+
+
+class AgentConnection:
+    def __init__(
+        self,
+        cfg: Config,
+        dispatcher_factory: Callable[[Callable[[dict[str, Any]], Awaitable[None]]], Dispatcher],
+        hello_info: Callable[[list[str]], dict[str, Any]],
+        dynamic_state: Callable[[], Any],
+        *,
+        backoff: Backoff | None = None,
+        sleep: Callable[[float], Awaitable[None]] | None = None,
+        url: str | None = None,
+        on_config: Callable[[dict[str, Any]], None] | None = None,
+    ) -> None:
+        self.cfg = cfg
+        self.url = url or ws_url(cfg.server_url)
+        self.dispatcher = dispatcher_factory(self.send)
+        self._hello_info = hello_info
+        self._dynamic_state = dynamic_state
+        self._on_config = on_config
+        self.backoff = backoff or Backoff()
+        self._sleep = sleep
+        self._ws: ClientConnection | None = None
+        self._stop = asyncio.Event()
+        self.throttle = HelloThrottle()
+        self.connected = asyncio.Event()
+        self.restart_requested = False
+
+    # --- sending -----------------------------------------------------------------------------------------
+    async def send(self, msg: dict[str, Any]) -> None:
+        ws = self._ws
+        if ws is None:
+            raise ConnectionError("not connected")
+        await ws.send(protocol.encode(msg))
+
+    async def send_hello(self) -> None:
+        info = await asyncio.to_thread(self._hello_info, self.dispatcher.capabilities)
+        await self.send(protocol.hello(info))
+        state = (info.get("current_user"), tuple(info.get("ips") or ()))
+        self.throttle.sent(state, time.monotonic())
+
+    # --- lifecycle ---------------------------------------------------------------------------------------
+    def stop(self) -> None:
+        self._stop.set()
+
+    async def _wait_or_stop(self, delay: float) -> None:
+        if self._sleep is not None:
+            await self._sleep(delay)
+            return
+        try:
+            await asyncio.wait_for(self._stop.wait(), timeout=delay)
+        except TimeoutError:
+            pass
+
+    async def run_forever(self) -> None:
+        while not self._stop.is_set():
+            delay = await self.connect_once()
+            if self._stop.is_set():
+                break
+            log.info("reconnecting in %.1f s", delay)
+            await self._wait_or_stop(delay)
+
+    async def connect_once(self) -> float:
+        """One connection; returns how long to wait before the next attempt."""
+        headers = {"Authorization": self.cfg.bearer()}
+        opened: float | None = None
+        try:
+            async with connect(
+                self.url,
+                additional_headers=headers,
+                user_agent_header=f"lpve-agent/{__version__}",
+                ssl=ssl_context(self.cfg),
+                ping_interval=PING_INTERVAL_S,
+                ping_timeout=PING_INTERVAL_S,
+                open_timeout=15,
+                close_timeout=5,
+                max_size=protocol.MAX_FRAME_BYTES,
+                proxy=None,
+            ) as ws:
+                self._ws = ws
+                opened = time.monotonic()
+                log.info("connected to %s", self.url)
+                await self.send_hello()
+                self.connected.set()
+                await self._serve(ws)
+                code = ws.close_code
+                if code == CLOSE_UNAUTHORIZED:
+                    log.error("credentials rejected (close 4401): agent revoked or disabled")
+                    return REJECTED_BACKOFF_S
+                if code == CLOSE_REPLACED:
+                    log.warning("connection replaced by another one for this agent id (4409)")
+                log.info("connection closed (code %s)", code)
+        except (InvalidStatus, ConnectionClosed) as exc:
+            if rejected(exc):
+                log.error("credentials rejected by the server: agent revoked or secret wrong")
+                return REJECTED_BACKOFF_S
+            log.warning("connection failed: %s", exc)
+        except (OSError, InvalidHandshake, TimeoutError) as exc:
+            log.warning("cannot connect to %s: %s", self.url, exc or type(exc).__name__)
+        finally:
+            self._ws = None
+            self.connected.clear()
+            await self.dispatcher.cancel_all("cancelled")
+        if opened is not None and time.monotonic() - opened > 60:
+            self.backoff.reset()  # it was a healthy connection: start the backoff from 1 s again
+        return self.backoff.next()
+
+    async def _serve(self, ws: ClientConnection) -> None:
+        hello_task = asyncio.create_task(self._hello_watch())
+        recv_task = asyncio.create_task(self._receive(ws))
+        stop_task = asyncio.create_task(self._stop.wait())
+        try:
+            done, _ = await asyncio.wait({recv_task, stop_task}, return_when=asyncio.FIRST_COMPLETED)
+            if stop_task in done:
+                await self.dispatcher.cancel_all("cancelled")
+                await ws.close(1001, "agent stopping")
+            elif recv_task.exception() is not None:
+                raise recv_task.exception()  # type: ignore[misc]
+        finally:
+            for task in (hello_task, recv_task, stop_task):
+                task.cancel()
+            await asyncio.gather(hello_task, recv_task, stop_task, return_exceptions=True)
+
+    async def _receive(self, ws: ClientConnection) -> None:
+        async for raw in ws:
+            msg = protocol.decode(raw)
+            if msg is None:
+                log.debug("ignored a frame that is not a JSON message")
+                continue
+            kind = msg["type"]
+            if kind == "request":
+                await self.dispatcher.handle_request(msg)
+            elif kind == "cancel":
+                job_id = msg.get("id")
+                if isinstance(job_id, str):
+                    self.dispatcher.cancel(job_id)
+            elif kind == "welcome":
+                self.backoff.reset()
+                log.info("welcome: agent %s (%s)", msg.get("agent_id"), msg.get("name"))
+            elif kind == "config":
+                if self._on_config is not None:
+                    cfg = msg.get("config")
+                    try:
+                        self._on_config(cfg if isinstance(cfg, dict) else {})
+                    except Exception:
+                        log.exception("applying pushed config failed")
+            # Unknown types are ignored (§3.2).
+
+    async def _hello_watch(self) -> None:
+        while True:
+            await asyncio.sleep(HELLO_CHECK_INTERVAL_S)
+            try:
+                user, ips = await asyncio.to_thread(self._dynamic_state)
+            except Exception as exc:
+                log.debug("state check failed: %s", exc)
+                continue
+            if self.throttle.due((user, tuple(ips)), time.monotonic()):
+                log.info("console user or IPs changed: sending hello")
+                try:
+                    await self.send_hello()
+                except Exception as exc:
+                    log.debug("hello not sent: %s", exc)

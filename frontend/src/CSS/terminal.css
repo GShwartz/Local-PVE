@@ -1,0 +1,520 @@
+/*
+ * Remote SSH windows (src/Components/Terminal). Loaded with the terminal host, so it costs nothing
+ * until a terminal opens. The window chrome follows the app palette (--lp-* light-dark pairs);
+ * the terminal screen has its own fixed dark theme (set in SshSession) in both modes.
+ */
+
+#lpve-terminal-root {
+  /* Above the page and its sticky bars, below the app's z-50 modals; confirm dialogs use the top layer. */
+  position: fixed;
+  inset: 0;
+  z-index: 45;
+  pointer-events: none;
+}
+
+.lp-term-win {
+  position: fixed;
+  inset: auto;
+  margin: 0;
+  padding: 0;
+  max-width: none;
+  max-height: none;
+  display: flex;
+  flex-direction: column;
+  overflow: hidden;
+  pointer-events: auto;
+  color: var(--lp-gray-800);
+  background: var(--lp-surface-raised);
+  border: 1px solid var(--lp-gray-300);
+  border-radius: 10px;
+  box-shadow: 0 18px 50px -12px rgb(0 0 0 / 0.45), 0 4px 12px -4px rgb(0 0 0 / 0.25);
+}
+.lp-term-win:not([open]) {
+  display: none;
+}
+.lp-term-win[data-minimized] {
+  display: none;
+}
+.lp-term-win[data-maximised] {
+  border-radius: 0;
+}
+.lp-term-win:not([data-top]) {
+  box-shadow: 0 8px 24px -10px rgb(0 0 0 / 0.35);
+}
+
+@media (prefers-reduced-motion: no-preference) {
+  .lp-term-win[open] {
+    animation: lp-term-in 140ms ease-out;
+  }
+  @keyframes lp-term-in {
+    from { opacity: 0; transform: scale(0.97); }
+  }
+}
+
+/* ── Title bar (drag handle) ── */
+.lp-term-titlebar {
+  display: flex;
+  align-items: center;
+  gap: 0.375rem;
+  min-height: 2.25rem;
+  padding: 0 0.25rem 0 0.375rem;
+  border-bottom: 1px solid var(--lp-gray-200);
+  background: var(--lp-gray-50);
+  cursor: grab;
+  touch-action: none;
+  -webkit-user-select: none;
+  user-select: none;
+}
+.lp-term-win[data-maximised] .lp-term-titlebar {
+  cursor: default;
+}
+.lp-term-titlebar.is-dragging {
+  cursor: grabbing;
+}
+.lp-term-win:not([data-top]) .lp-term-titlebar {
+  color: var(--lp-gray-500);
+}
+
+.lp-term-grip,
+.lp-term-winbtn {
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  min-inline-size: 1.75rem;
+  min-block-size: 1.75rem;
+  border-radius: 6px;
+  color: var(--lp-gray-600);
+  background: transparent;
+  border: 1px solid transparent;
+}
+.lp-term-grip {
+  cursor: grab;
+  touch-action: none;
+}
+@media (hover: hover) {
+  .lp-term-grip:hover,
+  .lp-term-winbtn:hover {
+    background: var(--lp-gray-100);
+    color: var(--lp-gray-900);
+  }
+  .lp-term-winbtn-close:hover {
+    background: #c42b1c;
+    color: #fff;
+  }
+}
+.lp-term-grip:focus-visible,
+.lp-term-winbtn:focus-visible,
+.lp-term-tool:focus-visible,
+.lp-term-primary:focus-visible,
+.lp-term-dock-btn:focus-visible,
+.lp-term-file:focus-within {
+  outline: 2px solid #3b82f6;
+  outline-offset: 1px;
+}
+
+.lp-term-title-icon {
+  flex: none;
+  color: var(--lp-gray-500);
+}
+.lp-term-title {
+  flex: 1;
+  min-width: 0;
+  margin: 0;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+  font-size: 0.8125rem;
+  font-weight: 600;
+}
+.lp-term-title-host {
+  font-weight: 400;
+  color: var(--lp-gray-500);
+}
+.lp-term-winbtns {
+  display: flex;
+  gap: 0.125rem;
+  flex: none;
+}
+
+/* ── Body ── */
+.lp-term-body {
+  flex: 1;
+  min-height: 0;
+  display: flex;
+  flex-direction: column;
+}
+
+/* Connect form */
+.lp-term-form {
+  flex: 1;
+  overflow: auto;
+  overscroll-behavior: contain;
+  display: flex;
+  flex-direction: column;
+  gap: 0.75rem;
+  padding: 1rem 1.125rem;
+  font-size: 0.8125rem;
+}
+.lp-term-form-intro {
+  margin: 0;
+  color: var(--lp-gray-600);
+}
+.lp-term-form-row {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 0.75rem;
+}
+.lp-term-field {
+  display: flex;
+  flex-direction: column;
+  gap: 0.25rem;
+  min-width: 0;
+  margin: 0;
+  padding: 0;
+  border: 0;
+}
+.lp-term-field-grow {
+  flex: 1 1 12rem;
+}
+.lp-term-field-port {
+  flex: 0 0 6.5rem;
+}
+.lp-term-field > label,
+.lp-term-field > legend,
+.lp-term-label-row > label:first-child,
+.lp-term-label {
+  display: block;
+  padding: 0;
+  font-weight: 600;
+  color: var(--lp-gray-700);
+}
+.lp-term-field > legend {
+  margin-bottom: 0.25rem;
+}
+.lp-term-optional {
+  font-weight: 400;
+  color: var(--lp-gray-500);
+}
+.lp-term-field :is(input[type="text"], input[type="number"], input[type="password"], select, textarea) {
+  width: 100%;
+  min-height: 2.125rem;
+  padding: 0.375rem 0.5rem;
+  border: 1px solid var(--lp-gray-300);
+  border-radius: 6px;
+  background: var(--lp-surface);
+  color: var(--lp-gray-900);
+  font: inherit;
+}
+.lp-term-field textarea {
+  min-height: 6rem;
+  resize: vertical;
+  font-family: "Cascadia Mono", Consolas, Menlo, monospace;
+  font-size: 0.75rem;
+}
+.lp-term-field :is(input, select, textarea):focus-visible {
+  outline: 2px solid #3b82f6;
+  outline-offset: 0;
+  border-color: #3b82f6;
+}
+.lp-term-field :is(input, textarea):user-invalid {
+  border-color: #dc2626;
+}
+.lp-term-field-note {
+  margin: 0;
+  color: var(--lp-gray-500);
+  font-size: 0.75rem;
+}
+.lp-term-field-note:empty {
+  display: none;
+}
+
+.lp-term-label-row {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 0.5rem;
+  flex-wrap: wrap;
+}
+.lp-term-file {
+  position: relative;
+  display: inline-flex;
+  align-items: center;
+  gap: 0.25rem;
+  padding: 0.125rem 0.5rem;
+  border: 1px solid var(--lp-gray-300);
+  border-radius: 6px;
+  font-size: 0.75rem;
+  color: var(--lp-gray-700);
+  cursor: pointer;
+}
+.lp-term-file input {
+  position: absolute;
+  inset: 0;
+  opacity: 0;
+  cursor: pointer;
+}
+
+/* Password | Private key */
+.lp-term-seg {
+  display: inline-flex;
+  align-self: flex-start;
+  padding: 2px;
+  border: 1px solid var(--lp-gray-300);
+  border-radius: 8px;
+  background: var(--lp-gray-50);
+}
+.lp-term-seg label {
+  position: relative;
+  display: inline-flex;
+}
+.lp-term-seg input {
+  position: absolute;
+  opacity: 0;
+  inset: 0;
+  margin: 0;
+  cursor: pointer;
+}
+.lp-term-seg span {
+  padding: 0.25rem 0.75rem;
+  border-radius: 6px;
+  color: var(--lp-gray-600);
+  font-weight: 500;
+}
+.lp-term-seg input:checked + span {
+  background: var(--lp-surface);
+  color: var(--lp-gray-900);
+  box-shadow: 0 0 0 1px var(--lp-gray-300);
+}
+.lp-term-seg input:focus-visible + span {
+  outline: 2px solid #3b82f6;
+  outline-offset: 1px;
+}
+
+.lp-term-form-actions {
+  display: flex;
+  justify-content: flex-end;
+  margin-top: auto;
+}
+.lp-term-primary {
+  display: inline-flex;
+  align-items: center;
+  gap: 0.375rem;
+  min-block-size: 2rem;
+  padding: 0 0.875rem;
+  border-radius: 6px;
+  border: 1px solid transparent;
+  background: #2563eb;
+  color: #fff;
+  font-size: 0.8125rem;
+  font-weight: 600;
+  white-space: nowrap;
+}
+@media (hover: hover) {
+  .lp-term-primary:hover {
+    background: #1d4ed8;
+  }
+}
+
+/* ── Session ── */
+.lp-term-session {
+  flex: 1;
+  min-height: 0;
+  display: flex;
+  flex-direction: column;
+}
+.lp-term-bar {
+  display: flex;
+  align-items: center;
+  flex-wrap: wrap;
+  gap: 0.25rem 0.5rem;
+  padding: 0.25rem 0.5rem;
+  border-bottom: 1px solid var(--lp-gray-200);
+  font-size: 0.75rem;
+}
+.lp-term-toolbar {
+  display: flex;
+  gap: 0.25rem;
+}
+.lp-term-tool {
+  display: inline-flex;
+  align-items: center;
+  gap: 0.25rem;
+  min-block-size: 1.625rem;
+  min-inline-size: 1.5rem;
+  padding: 0 0.5rem;
+  border: 1px solid var(--lp-gray-300);
+  border-radius: 6px;
+  background: var(--lp-surface);
+  color: var(--lp-gray-700);
+  font-weight: 500;
+}
+.lp-term-tool[data-copied] {
+  border-color: #16a34a;
+  color: #15803d;
+}
+.lp-term-tool[aria-disabled="true"] {
+  opacity: 0.5;
+  cursor: not-allowed;
+}
+@media (hover: hover) {
+  .lp-term-tool:not([aria-disabled="true"]):hover {
+    background: var(--lp-gray-100);
+  }
+}
+.lp-term-feedback {
+  color: var(--lp-gray-600);
+  font-weight: 500;
+}
+.lp-term-state {
+  display: flex;
+  align-items: center;
+  gap: 0.5rem;
+  min-width: 0;
+  margin: 0 0 0 auto;
+  color: var(--lp-gray-600);
+}
+.lp-term-fp {
+  display: inline-flex;
+  align-items: center;
+  gap: 0.25rem;
+  min-width: 0;
+  max-width: 22rem;
+}
+.lp-term-fp code {
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+  font-size: 0.6875rem;
+}
+
+.lp-term-banner {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  flex-wrap: wrap;
+  gap: 0.5rem;
+  padding: 0.5rem 0.75rem;
+  border-bottom: 1px solid var(--lp-gray-200);
+  background: var(--lp-gray-50);
+  font-size: 0.8125rem;
+}
+.lp-term-banner.is-error {
+  background: light-dark(#fdecea, #3b211d);
+  color: light-dark(#9f1d14, #f5b5ac);
+}
+
+.lp-term-screen {
+  flex: 1;
+  min-height: 0;
+  padding: 4px 0 0 6px;
+  background: #171615;
+}
+.lp-term-screen .xterm {
+  height: 100%;
+}
+.lp-term-screen .xterm-viewport {
+  scrollbar-color: #5b5650 #171615;
+}
+
+/* ── Resize handles (pointer only; the grip button resizes from the keyboard) ── */
+.lp-term-handle {
+  position: absolute;
+  z-index: 2;
+  touch-action: none;
+}
+.lp-term-handle-n, .lp-term-handle-s { left: 10px; right: 10px; height: 6px; cursor: ns-resize; }
+.lp-term-handle-e, .lp-term-handle-w { top: 10px; bottom: 10px; width: 6px; cursor: ew-resize; }
+.lp-term-handle-n { top: -2px; }
+.lp-term-handle-s { bottom: -2px; }
+.lp-term-handle-e { right: -2px; }
+.lp-term-handle-w { left: -2px; }
+.lp-term-handle-ne, .lp-term-handle-nw, .lp-term-handle-se, .lp-term-handle-sw { width: 14px; height: 14px; }
+.lp-term-handle-ne { top: -2px; right: -2px; cursor: nesw-resize; }
+.lp-term-handle-sw { bottom: -2px; left: -2px; cursor: nesw-resize; }
+.lp-term-handle-nw { top: -2px; left: -2px; cursor: nwse-resize; }
+.lp-term-handle-se {
+  bottom: 0;
+  right: 0;
+  width: 16px;
+  height: 16px;
+  cursor: nwse-resize;
+  /* Visible corner grip */
+  background:
+    linear-gradient(135deg, transparent 0 55%, #8a8173 55% 62%, transparent 62% 72%, #8a8173 72% 79%, transparent 79%);
+}
+@media (pointer: coarse) {
+  .lp-term-handle-n, .lp-term-handle-s { height: 12px; }
+  .lp-term-handle-e, .lp-term-handle-w { width: 12px; }
+  .lp-term-handle-se { width: 24px; height: 24px; }
+}
+
+/* ── Dock of minimised windows ── */
+.lp-term-dock {
+  position: fixed;
+  z-index: 10000; /* above every window (their z-index is their stacking order) */
+  left: 0.75rem;
+  bottom: 0.75rem;
+  display: flex;
+  flex-wrap: wrap-reverse;
+  gap: 0.375rem;
+  max-width: calc(100vw - 1.5rem);
+  pointer-events: auto;
+}
+.lp-term-dock-btn {
+  display: inline-flex;
+  align-items: center;
+  gap: 0.375rem;
+  max-width: 14rem;
+  min-block-size: 2rem;
+  padding: 0 0.75rem;
+  border: 1px solid var(--lp-gray-300);
+  border-radius: 999px;
+  background: var(--lp-surface-raised);
+  color: var(--lp-gray-800);
+  font-size: 0.75rem;
+  font-weight: 600;
+  box-shadow: 0 6px 18px -8px rgb(0 0 0 / 0.4);
+}
+.lp-term-dock-label {
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+@media (hover: hover) {
+  .lp-term-dock-btn:hover {
+    background: var(--lp-gray-100);
+  }
+}
+
+.lp-term-sr {
+  position: absolute;
+  width: 1px;
+  height: 1px;
+  overflow: hidden;
+  clip-path: inset(50%);
+  white-space: nowrap;
+}
+
+/* Narrow windows: hide the fingerprint text (it stays in the title tooltip) and the button labels. */
+@container lpterm (width < 520px) {
+  .lp-term-fp code {
+    display: none;
+  }
+  /* Icon-only, but the label stays readable by screen readers. */
+  .lp-term-tool span {
+    position: absolute;
+    width: 1px;
+    height: 1px;
+    overflow: hidden;
+    clip-path: inset(50%);
+    white-space: nowrap;
+  }
+}
+.lp-term-body {
+  container: lpterm / inline-size;
+}
+
+@media (forced-colors: active) {
+  .lp-term-win { border-color: CanvasText; }
+  .lp-term-seg input:checked + span { outline: 1px solid Highlight; }
+}

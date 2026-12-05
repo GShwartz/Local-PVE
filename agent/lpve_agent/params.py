@@ -1,0 +1,240 @@
+"""Parameter validation per action (contract §3.3). Pure functions: they return the cleaned params
+or raise ``ActionError("bad_params", …)``. Unknown fields are ignored (§3.2)."""
+
+from __future__ import annotations
+
+import re
+from typing import Any, Callable
+
+from .protocol import ActionError
+
+Validator = Callable[[dict[str, Any]], dict[str, Any]]
+
+SHELL_TIMEOUT_DEFAULT = 300
+SHELL_TIMEOUT_MAX = 3600
+# PowerShell gets the command as -EncodedCommand (UTF-16LE, base64 = x2.67);
+# Windows command lines are capped at 32767 chars.
+SHELL_COMMAND_MAX = 8000
+REBOOT_DELAY_DEFAULT = 5
+REBOOT_DELAY_MAX = 3600
+
+WINDOWS_SHELLS = ("powershell", "cmd")
+LINUX_SHELLS = ("bash", "sh")
+
+_SHA256 = re.compile(r"^[0-9a-fA-F]{64}$")
+_VERSION = re.compile(r"^\d+(\.\d+){0,3}$")
+_KB = re.compile(r"^(KB)?(\d{4,8})$", re.IGNORECASE)
+_GUID = re.compile(r"^[0-9a-fA-F]{8}-[0-9a-fA-F]{4}-[0-9a-fA-F]{4}-[0-9a-fA-F]{4}-[0-9a-fA-F]{12}$")
+
+
+def _bad(message: str) -> ActionError:
+    return ActionError("bad_params", message)
+
+
+def _int(params: dict[str, Any], key: str, default: int, lo: int, hi: int) -> int:
+    value = params.get(key, default)
+    if value is None:
+        value = default
+    if isinstance(value, bool) or not isinstance(value, (int, float)):
+        raise _bad(f"'{key}' must be an integer")
+    if isinstance(value, float):
+        if not value.is_integer():
+            raise _bad(f"'{key}' must be an integer")
+        value = int(value)
+    if not lo <= value <= hi:
+        raise _bad(f"'{key}' must be between {lo} and {hi}")
+    return value
+
+
+def _bool(params: dict[str, Any], key: str, default: bool) -> bool:
+    value = params.get(key, default)
+    if value is None:
+        return default
+    if not isinstance(value, bool):
+        raise _bad(f"'{key}' must be true or false")
+    return value
+
+
+def _str(params: dict[str, Any], key: str, max_len: int, *, required: bool = True) -> str | None:
+    value = params.get(key)
+    if value is None and not required:
+        return None
+    if not isinstance(value, str) or not value.strip():
+        raise _bad(f"'{key}' must be a non-empty string")
+    if len(value) > max_len:
+        raise _bad(f"'{key}' is too long (max {max_len} chars)")
+    return value
+
+
+def no_params(params: dict[str, Any]) -> dict[str, Any]:
+    return {}
+
+
+def processes_kill(params: dict[str, Any]) -> dict[str, Any]:
+    has_pid = params.get("pid") is not None
+    has_name = params.get("name") is not None
+    if has_pid == has_name:
+        raise _bad("give exactly one of 'pid' or 'name'")
+    if has_pid:
+        return {"pid": _int(params, "pid", 0, 0, 2**32 - 1)}
+    name = _str(params, "name", 260)
+    assert name is not None
+    if "/" in name or "\\" in name:
+        raise _bad("'name' is a process name, not a path")
+    return {"name": name.strip()}
+
+
+def power_reboot(params: dict[str, Any]) -> dict[str, Any]:
+    return {"delay_s": _int(params, "delay_s", REBOOT_DELAY_DEFAULT, 0, REBOOT_DELAY_MAX)}
+
+
+def make_shell_run(windows: bool) -> Validator:
+    shells = WINDOWS_SHELLS if windows else LINUX_SHELLS
+
+    def shell_run(params: dict[str, Any]) -> dict[str, Any]:
+        shell = params.get("shell") or shells[0]
+        if shell not in shells:
+            raise _bad(f"'shell' must be one of: {', '.join(shells)}")
+        command = _str(params, "command", SHELL_COMMAND_MAX)
+        if command is not None and "\x00" in command:
+            raise _bad("'command' contains a NUL character")
+        timeout = _int(params, "timeout_s", SHELL_TIMEOUT_DEFAULT, 1, SHELL_TIMEOUT_MAX)
+        return {"shell": shell, "command": command, "timeout_s": timeout}
+
+    return shell_run
+
+
+def screenshot(params: dict[str, Any]) -> dict[str, Any]:
+    fmt = params.get("format") or "png"
+    if fmt != "png":
+        raise _bad("'format' must be 'png'")
+    # Extension: which monitor (1 = primary, the default; 0 = all monitors as one image).
+    return {"format": "png", "monitor": _int(params, "monitor", 1, 0, 16)}
+
+
+def parse_version(version: str) -> tuple[int, ...]:
+    if not isinstance(version, str) or not _VERSION.match(version.strip()):
+        raise _bad(f"bad version '{version}'")
+    parts = tuple(int(p) for p in version.strip().split("."))
+    return parts + (0,) * (4 - len(parts))
+
+
+def agent_update(params: dict[str, Any]) -> dict[str, Any]:
+    url = _str(params, "url", 2048)
+    sha = params.get("sha256")
+    if not isinstance(sha, str) or not _SHA256.match(sha):
+        raise _bad("'sha256' must be 64 hex characters")
+    version = _str(params, "version", 32)
+    assert version is not None
+    parse_version(version)
+    return {"url": url, "sha256": sha.lower(), "version": version.strip()}
+
+
+def normalize_kb(value: str) -> str:
+    """``"5030219"``/``"kb5030219"`` -> ``"KB5030219"``; update GUIDs stay as they are (lower-case)."""
+    value = value.strip()
+    match = _KB.match(value)
+    if match:
+        return "KB" + match.group(2)
+    if _GUID.match(value):
+        return value.lower()
+    raise _bad(f"'{value}' is not a KB number or update id")
+
+
+def winupdate_run(params: dict[str, Any]) -> dict[str, Any]:
+    ids = params.get("kb_ids") or []
+    if not isinstance(ids, list) or len(ids) > 200:
+        raise _bad("'kb_ids' must be a list (max 200)")
+    cleaned: list[str] = []
+    for item in ids:
+        if not isinstance(item, str):
+            raise _bad("'kb_ids' must contain strings")
+        kb = normalize_kb(item)
+        if kb not in cleaned:
+            cleaned.append(kb)
+    return {"kb_ids": cleaned}
+
+
+def rdp_enable(params: dict[str, Any]) -> dict[str, Any]:
+    return {"include_current_user": _bool(params, "include_current_user", True)}
+
+
+def startup_set(params: dict[str, Any]) -> dict[str, Any]:
+    item_id = _str(params, "id", 2048)
+    if "enabled" not in params:
+        raise _bad("'enabled' is required")
+    return {"id": item_id, "enabled": _bool(params, "enabled", True)}
+
+
+def anydesk_launch(params: dict[str, Any]) -> dict[str, Any]:
+    return {"install": _bool(params, "install", False)}
+
+
+# ── Phase 1: file transfer, script run, popup message (cross-platform except message.show) ──
+
+INTERPRETERS = ("powershell", "cmd", "bash", "sh", "python")
+PATH_MAX = 4096
+MESSAGE_TITLE_MAX = 200
+MESSAGE_BODY_MAX = 4000
+MESSAGE_TIMEOUT_MAX = 86400
+_URL = re.compile(r"^(/|https?://)")
+
+
+def _path(params: dict[str, Any], key: str = "path") -> str:
+    value = _str(params, key, PATH_MAX)
+    assert value is not None
+    if "\x00" in value:
+        raise _bad(f"'{key}' contains a NUL character")
+    return value
+
+
+def _transfer_src(params: dict[str, Any]) -> tuple[str, str]:
+    url = _str(params, "url", 2048)
+    assert url is not None
+    if not _URL.match(url):
+        raise _bad("'url' must be http(s):// or a path on the server")
+    sha = _str(params, "sha256", 64)
+    assert sha is not None
+    if not _SHA256.match(sha):
+        raise _bad("'sha256' must be 64 hex characters")
+    return url, sha.lower()
+
+
+def fs_list(params: dict[str, Any]) -> dict[str, Any]:
+    return {"path": _path(params)}
+
+
+def fs_read(params: dict[str, Any]) -> dict[str, Any]:
+    cap = 200 * 1024 * 1024
+    return {"path": _path(params), "max_bytes": _int(params, "max_bytes", cap, 1, cap)}
+
+
+def fs_write(params: dict[str, Any]) -> dict[str, Any]:
+    url, sha = _transfer_src(params)
+    return {"path": _path(params), "url": url, "sha256": sha, "overwrite": _bool(params, "overwrite", False)}
+
+
+def script_run(params: dict[str, Any]) -> dict[str, Any]:
+    interp = params.get("interpreter")
+    if interp not in INTERPRETERS:
+        raise _bad(f"'interpreter' must be one of: {', '.join(INTERPRETERS)}")
+    url, sha = _transfer_src(params)
+    args = params.get("args") or []
+    if not isinstance(args, list) or len(args) > 64:
+        raise _bad("'args' must be a list of up to 64 strings")
+    if not all(isinstance(a, str) and len(a) <= 2048 for a in args):
+        raise _bad("each argument must be a string (max 2048 chars)")
+    if any("\x00" in a for a in args):
+        raise _bad("an argument contains a NUL character")
+    timeout = _int(params, "timeout_s", SHELL_TIMEOUT_DEFAULT, 1, SHELL_TIMEOUT_MAX)
+    return {"interpreter": interp, "url": url, "sha256": sha, "args": args, "timeout_s": timeout}
+
+
+def message_show(params: dict[str, Any]) -> dict[str, Any]:
+    title = _str(params, "title", MESSAGE_TITLE_MAX)
+    body = _str(params, "body", MESSAGE_BODY_MAX)
+    buttons = params.get("buttons") or ["ok"]
+    if buttons not in (["ok"], ["yes", "no"]):
+        raise _bad("'buttons' must be [\"ok\"] or [\"yes\",\"no\"]")
+    return {"title": title, "body": body, "buttons": buttons,
+            "timeout_s": _int(params, "timeout_s", 0, 0, MESSAGE_TIMEOUT_MAX)}

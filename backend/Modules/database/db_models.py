@@ -1,3 +1,4 @@
+import uuid
 from datetime import datetime
 from typing import Optional
 from sqlalchemy import (
@@ -6,6 +7,7 @@ from sqlalchemy import (
 )
 from sqlalchemy.orm import Mapped, mapped_column, relationship
 from sqlalchemy.dialects.postgresql import JSONB
+from sqlalchemy import Uuid
 from Modules.database.connection import Base
 
 
@@ -200,6 +202,56 @@ class UserPreference(Base):
     __table_args__ = (
         UniqueConstraint("username", "key", name="uq_user_preferences_username_key"),
     )
+
+
+# ── 7. agents ────────────────────────────────────────────────────────────────
+class LpveAgent(Base):
+    """
+    A Local-PVE agent (agent/lpve_agent) enrolled on a machine; docs/AGENTS_DESIGN.md §4.1.
+    Not the QEMU guest agent. Live state (online, jobs) is in memory (services/agent_hub.py);
+    this row keeps identity, the hashed secret and the last `hello`.
+    """
+    __tablename__ = "agents"
+
+    id: Mapped[uuid.UUID] = mapped_column(Uuid, primary_key=True, default=uuid.uuid4)
+    name: Mapped[str] = mapped_column(String(128), nullable=False, comment="defaults to the hostname")
+    hostname: Mapped[Optional[str]] = mapped_column(String(255), nullable=True)
+    os: Mapped[Optional[str]] = mapped_column(String(16), nullable=True, comment="windows | linux")
+    os_name: Mapped[Optional[str]] = mapped_column(String(128), nullable=True)
+    os_version: Mapped[Optional[str]] = mapped_column(String(64), nullable=True)
+    agent_version: Mapped[Optional[str]] = mapped_column(String(32), nullable=True)
+    secret_hash: Mapped[str] = mapped_column(String(64), nullable=False, comment="sha256 hex of the agent secret")
+    macs: Mapped[Optional[list]] = mapped_column(JSONB, nullable=True)
+    ips: Mapped[Optional[list]] = mapped_column(JSONB, nullable=True)
+    current_user: Mapped[Optional[str]] = mapped_column(String(128), nullable=True)
+    boot_time: Mapped[Optional[datetime]] = mapped_column(DateTime(timezone=True), nullable=True)
+    capabilities: Mapped[Optional[list]] = mapped_column(JSONB, nullable=True)
+    info: Mapped[Optional[dict]] = mapped_column(JSONB, nullable=True, comment="last hello")
+    config: Mapped[Optional[dict]] = mapped_column(JSONB, nullable=True, comment="per-agent action config, pushed to the agent")
+    enabled: Mapped[bool] = mapped_column(Boolean, nullable=False, default=True)
+    created_at: Mapped[datetime] = mapped_column(
+        DateTime(timezone=True), nullable=False, server_default=func.now()
+    )
+    last_seen: Mapped[Optional[datetime]] = mapped_column(DateTime(timezone=True), nullable=True)
+    enrolled_by: Mapped[Optional[str]] = mapped_column(String(128), nullable=True)
+
+
+# ── 8. agent_enrollment_tokens ───────────────────────────────────────────────
+class AgentEnrollmentToken(Base):
+    """One-time (or N-use) tokens an installer trades for agent credentials. Stored hashed."""
+    __tablename__ = "agent_enrollment_tokens"
+
+    id: Mapped[uuid.UUID] = mapped_column(Uuid, primary_key=True, default=uuid.uuid4)
+    token_hash: Mapped[str] = mapped_column(String(64), unique=True, nullable=False)
+    note: Mapped[Optional[str]] = mapped_column(String(200), nullable=True)
+    created_by: Mapped[Optional[str]] = mapped_column(String(128), nullable=True)
+    created_at: Mapped[datetime] = mapped_column(
+        DateTime(timezone=True), nullable=False, server_default=func.now()
+    )
+    expires_at: Mapped[datetime] = mapped_column(DateTime(timezone=True), nullable=False)
+    max_uses: Mapped[int] = mapped_column(Integer, nullable=False, default=1)
+    uses: Mapped[int] = mapped_column(Integer, nullable=False, default=0)
+    revoked: Mapped[bool] = mapped_column(Boolean, nullable=False, default=False)
 
 
 # ── Future owned-entity template ──────────────────────────────────────────────

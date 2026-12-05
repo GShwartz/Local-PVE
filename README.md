@@ -2,7 +2,9 @@
 
 A web app for managing virtual machines on a Proxmox VE server. A FastAPI backend talks to the Proxmox API; a React frontend shows the VMs and their controls. PostgreSQL stores app users, an audit log and VM metadata.
 
-> **Security:** the backend has no authentication of its own yet. Users are real Proxmox users, so Proxmox enforces their roles; older app accounts act through the shared app user, and for them roles are enforced only in the browser. Run it on a trusted network only and don't expose port 8000. Details and the fix plan are in [docs/SECURITY_AUDIT.md](docs/SECURITY_AUDIT.md).
+> **Security:** the agent is remote code execution by design (elevated commands on every enrolled machine). Treat admin accounts and the backend host accordingly.
+>
+> The backend has no authentication of its own yet. Users are real Proxmox users, so Proxmox enforces their roles; older app accounts act through the shared app user, and for them roles are enforced only in the browser. Run it on a trusted network only and don't expose port 8000. Details and the fix plan are in [docs/SECURITY_AUDIT.md](docs/SECURITY_AUDIT.md).
 
 ## Features
 - **VM table:** start, stop, shut down, reboot, suspend and resume, clone, remove. Stop, Shutdown and Suspend ask for confirmation; Remove asks you to type the VM name (with a copy button). Inline CPU and RAM edits, search by name, OS or IP.
@@ -10,12 +12,15 @@ A web app for managing virtual machines on a Proxmox VE server. A FastAPI backen
 - **Create VM:** from an ISO (pick one on the node, or upload one) or from a cloud image staged on the node, with Cloud-Init user, password, SSH keys and custom scripts.
 - **Snapshots, disks and network cards** in each VM's expanded row.
 - **Users and roles** (admin, operator, viewer): users are real Proxmox users who sign in with a plain name (`gil`, not `gil@pve`). Admins create them, change roles, reset passwords and disable or delete them in User Management. Also an audit log, and settings.
+- **Agents:** a small Python agent (`agent/`, Windows and Linux) that runs as a service on a machine and connects back to the app. The dashboard switches between **Virtual machines** and **Agents**; each agent's expanded row has system info, processes (kill), a command shell (cmd, PowerShell or bash, elevated), screenshot, reboot and agent update, plus on Windows: Windows Update (status and install), Remote Desktop (status, enable for the logged-on user), startup apps (enable/disable) and AnyDesk. Agent actions are admin-only and audited. Admins create enrollment tokens and copy the install command on the **Agents** page.
+- **Remote SSH:** for a running Linux VM, the ⋮ menu opens a terminal window (draggable, resizable, several at once, copy and paste). The backend relays SSH to the VM's own IP; you type the credentials each time and nothing is stored. **Remote Desktop** for Windows VMs is planned (the menu item shows "coming soon").
 - **Light and dark themes**, and a layout that fits any window size.
 - **Sessions:** the Proxmox ticket renews in the background; you're logged out after 30 minutes without activity.
 
 ## Tech stack
-- **Frontend:** React 18, TypeScript, Vite 4, Tailwind CSS 3, TanStack React Query 5, Axios, noVNC 1.3.0
-- **Backend:** Python, FastAPI, SQLAlchemy 2 (async, asyncpg), httpx and requests, websockets 13
+- **Frontend:** React 18, TypeScript, Vite 4, Tailwind CSS 3, TanStack React Query 5, Axios, noVNC 1.3.0, xterm.js 6
+- **Backend:** Python, FastAPI, SQLAlchemy 2 (async, asyncpg), httpx and requests, websockets 13, asyncssh
+- **Agent:** Python 3.11+, websockets, psutil, mss, pywin32 (Windows)
 - **Database:** PostgreSQL 16
 
 ## Prerequisites
@@ -69,6 +74,18 @@ Sign in with a Proxmox administrator (for example `root@pam`), open **User Manag
 
 Accounts made with older versions of the app are listed under **Older app accounts** until you move them to Proxmox (pick a password; a name with spaces becomes `worker-1`).
 
+### 4. Agents
+The agent must be able to reach the backend, so run the backend on an address the machines can see (`python main.py` listens on `0.0.0.0:8000`; the README's `uvicorn` line above listens on `127.0.0.1` only) and allow port 8000 through the host's firewall. Keep it on a trusted network: in development the agent's secret travels over plain HTTP.
+
+1. Sign in as an admin, open **Agents** and create an enrollment token (single use and 24 hours by default). The token is shown once.
+2. Install it on the machine:
+   - **Windows, `lpve-agent.exe` (recommended, no Python needed):** download it from the Agents page (the backend serves `agent/dist/lpve-agent.exe`; build it once with `agent\build_exe.ps1`). Double-click it and enter the server and the token, or run `lpve-agent.exe install --server http://<backend>:8000 --token <token>` as administrator. It installs to `C:\Program Files\LocalPVE-Agent` and registers the `LPVEAgent` service (LocalSystem). It isn't code-signed, so SmartScreen may warn.
+   - **Windows with Python:** the PowerShell command from the Agents page, in an elevated PowerShell. It needs Python 3.11+ (it installs Python 3.12 through `winget` if none is found), installs to `C:\Program Files\LocalPVE-Agent` and registers the same service.
+   - **Linux:** as root (`sudo`). It needs `python3` 3.11+ and installs `python3-venv` through apt if it's missing, then installs to `/opt/lpve-agent` with a systemd unit.
+3. The agent shows up in the Agents table within a few seconds. Its row matches a Proxmox VM when a MAC address matches.
+
+To remove an agent, delete it on the Agents page and uninstall it on the machine (`lpve-agent.exe uninstall`, `install-windows.ps1 -Uninstall` or `install-linux.sh --uninstall`). Details: [agent/README.md](agent/README.md); the protocol and API: [docs/AGENTS_DESIGN.md](docs/AGENTS_DESIGN.md).
+
 ## Docker
 Copy `.env.example` to `.env` in the repo root and fill it in, then:
 
@@ -104,4 +121,8 @@ For cloud-image VMs, copy the images to the node's import storage first (for exa
 - **noVNC "top-level await" errors:** `@novnc/novnc` must stay at exactly `1.3.0`; newer versions break the import the console uses. Reinstall it with `npm install @novnc/novnc@1.3.0`.
 - **The console tab says "Not Found":** the backend is running old code. Restart it.
 - **`TypeError` about `extra_headers` in the console relay:** install the pinned `websockets==13.1` from `requirements.txt`.
+- **Remote SSH says the backend lacks asyncssh:** run `pip install -r requirements.txt` in the Python that runs the backend, then restart it.
+- **Remote SSH: "Authentication failed" for `root`:** most Linux servers refuse password logins for root (OpenSSH's default `PermitRootLogin prohibit-password`). Use a regular user, or a key for root.
+- **Remote SSH: "The VM reports no IP address":** the relay only connects to the IPs the VM's QEMU guest agent reports. Install and start `qemu-guest-agent` in the VM and enable the agent option on the VM in Proxmox.
+- **An agent stays offline:** check that the machine can open `http://<backend>:8000` (firewall), then read its log (`C:\ProgramData\LocalPVE-Agent\agent.log` or `/var/log/lpve-agent.log`). "credentials rejected" means the agent was deleted or disabled in the app: enroll it again with a new token.
 - **Dependency problems:** delete `frontend/node_modules` and `package-lock.json`, run `npm cache clean --force`, then `npm install`.

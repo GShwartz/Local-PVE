@@ -1,10 +1,18 @@
-import { MoreVertical, Trash2 } from 'lucide-react';
-import PopupMenu from './PopupMenu';
+import { MonitorSmartphone, MoreVertical, SquareTerminal, Trash2 } from 'lucide-react';
+import PopupMenu, { type PopupMenuItem } from './PopupMenu';
 import RemoveConfirmModal from './RemoveConfirmModal';
+import type { VM } from '../../../types';
+import { openSshTerminal } from '../../Terminal/terminalStore';
+import { vmIpv4s } from '../../Terminal/sshProtocol';
 
-/** "⋮" overflow menu at the end of a VM's action row. Holds Remove (moved out of the row). */
+/**
+ * "⋮" overflow menu at the end of a VM's action row: Remote SSH (Linux) or Remote Desktop
+ * (Windows, not built yet: docs/AGENTS_DESIGN.md §6), then Remove.
+ */
 
 interface MoreActionsMenuProps {
+  vm: Pick<VM, 'vmid' | 'name' | 'os' | 'status' | 'qmpstatus' | 'ip_address'>;
+  node: string;
   vmName: string;
   canRemove: boolean;
   /** Why Remove is unavailable, shown under the item when it is disabled. */
@@ -15,38 +23,66 @@ interface MoreActionsMenuProps {
 }
 
 const MoreActionsMenu = ({
-  vmName, canRemove, removeHint, onRemoveConfirm, showRemoveConfirm, setShowRemoveConfirm,
-}: MoreActionsMenuProps) => (
-  <PopupMenu
-    // `width: auto` overrides the button group's `width: 100%`, which would otherwise
-    // become this fixed-size slot's flex basis.
-    wrapperStyle={{ flex: '0 0 auto', width: 'auto' }}
-    triggerLabel={`More actions for ${vmName}`}
-    triggerTitle="More actions"
-    triggerStyle={{ height: '30px', width: '30px' }}
-    triggerClassName="inline-flex items-center justify-center rounded-md border border-gray-300 bg-gray-100 text-gray-700
-                      shadow-sm transition-colors hover:bg-gray-200 hover:text-gray-900
-                      aria-expanded:bg-gray-200 aria-expanded:text-gray-900 aria-expanded:border-gray-400
-                      focus:outline-none focus-visible:ring-2 focus-visible:ring-blue-500"
-    items={[{
-      key: 'remove',
-      label: 'Remove VM',
-      icon: Trash2,
-      tone: 'danger',
-      disabled: !canRemove,
-      hint: removeHint,
-      onSelect: () => setShowRemoveConfirm(true),
-    }]}
-    after={showRemoveConfirm && (
-      <RemoveConfirmModal
-        vmName={vmName}
-        onConfirm={() => { setShowRemoveConfirm(false); onRemoveConfirm(); }}
-        onCancel={() => setShowRemoveConfirm(false)}
-      />
-    )}
-  >
-    <MoreVertical size={16} aria-hidden="true" />
-  </PopupMenu>
-);
+  vm, node, vmName, canRemove, removeHint, onRemoveConfirm, showRemoveConfirm, setShowRemoveConfirm,
+}: MoreActionsMenuProps) => {
+  // A paused VM still reports status "running"; the pause is in qmpstatus.
+  const running = vm.status === 'running' && (vm.qmpstatus ?? 'running') === 'running';
+  const paused = vm.status === 'running' && !running;
+
+  const remote: PopupMenuItem[] = [];
+  if (vm.os === 'Linux') {
+    remote.push({
+      key: 'ssh',
+      label: 'Remote SSH',
+      icon: SquareTerminal,
+      disabled: !running,
+      hint: paused ? 'Resume the VM first' : 'Start the VM first',
+      onSelect: () => openSshTerminal({ node, vmid: vm.vmid, name: vm.name, ips: vmIpv4s(vm.ip_address) }),
+    });
+  } else if (vm.os === 'Windows') {
+    remote.push({
+      key: 'rdp',
+      label: 'Remote Desktop',
+      icon: MonitorSmartphone,
+      softDisabled: true,
+      hint: 'Coming soon',
+      title: 'Remote Desktop is coming soon',
+      onSelect: () => {},
+    });
+  }
+
+  return (
+    <PopupMenu
+      // `width: auto` overrides the button group's `width: 100%`, which would otherwise
+      // become this fixed-size slot's flex basis.
+      wrapperStyle={{ flex: '0 0 auto', width: 'auto' }}
+      triggerLabel={`More actions for ${vmName}`}
+      triggerTitle="More actions"
+      triggerStyle={{ height: '30px', width: '30px' }}
+      triggerClassName="inline-flex items-center justify-center rounded-md border border-gray-300 bg-gray-100 text-gray-700
+                        shadow-sm transition-colors hover:bg-gray-200 hover:text-gray-900
+                        aria-expanded:bg-gray-200 aria-expanded:text-gray-900 aria-expanded:border-gray-400
+                        focus:outline-none focus-visible:ring-2 focus-visible:ring-blue-500"
+      items={[...remote, {
+        key: 'remove',
+        label: 'Remove VM',
+        icon: Trash2,
+        tone: 'danger',
+        disabled: !canRemove,
+        hint: removeHint,
+        onSelect: () => setShowRemoveConfirm(true),
+      }]}
+      after={showRemoveConfirm && (
+        <RemoveConfirmModal
+          vmName={vmName}
+          onConfirm={() => { setShowRemoveConfirm(false); onRemoveConfirm(); }}
+          onCancel={() => setShowRemoveConfirm(false)}
+        />
+      )}
+    >
+      <MoreVertical size={16} aria-hidden="true" />
+    </PopupMenu>
+  );
+};
 
 export default MoreActionsMenu;

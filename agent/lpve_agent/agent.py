@@ -1,0 +1,88 @@
+"""Wire config, actions and connection together; run until stopped."""
+
+from __future__ import annotations
+
+import asyncio
+import logging
+import signal
+import sys
+from typing import Any
+
+from . import __version__, hostinfo
+from .actions import build_actions
+from .config import Config, check_transport
+from .connection import AgentConnection
+from .dispatcher import ActionSpec, Dispatcher
+from .logsetup import register_secret
+from .runtime import PACKAGING, InstallLayout, Runtime, running_exe
+
+log = logging.getLogger(__name__)
+
+
+def make_connection(
+    cfg: Config,
+    *,
+    foreground: bool,
+    actions: dict[str, ActionSpec] | None = None,
+    url: str | None = None,
+) -> AgentConnection:
+    runtime = Runtime(config=cfg, foreground=foreground, layout=None if foreground else InstallLayout.detect())
+    table = actions if actions is not None else build_actions(runtime)
+
+    from .watcher_manager import WatcherManager
+
+    manager = WatcherManager(runtime)
+
+    def hello_info(capabilities: list[str]) -> dict[str, Any]:
+        # `packaging` tells the backend which update to offer (the exe or the source package).
+        return hostinfo.hello_info(capabilities, __version__) | {"packaging": PACKAGING}
+
+    conn = AgentConnection(
+        cfg,
+        lambda send: Dispatcher(table, send),
+        hello_info,
+        hostinfo.dynamic_state,
+        url=url,
+        on_config=manager.apply,
+    )
+    conn.watcher_manager = manager
+    return conn
+
+
+async def run_agent(cfg: Config, *, foreground: bool, stop: asyncio.Event | None = None) -> None:
+    register_secret(cfg.agent_secret)
+    check_transport(cfg.server_url, cfg.insecure)
+    exe = running_exe()
+    if exe is not None:
+        from .update import cleanup_old_exe
+
+        cleanup_old_exe(exe)  # the exe an update replaced (it was running during the swap)
+    conn = make_connection(cfg, foreground=foreground)
+    log.info(
+        "lpve-agent %s starting (%s mode), %d actions",
+        __version__,
+        "foreground" if foreground else "service",
+        len(conn.dispatcher.actions),
+    )
+    manager = getattr(conn, "watcher_manager", None)
+    if manager is not None:
+        manager.start()  # supervise the screenshot watcher (resumes from persisted state)
+    loop = asyncio.get_running_loop()
+    if sys.platform != "win32":
+        for sig in (signal.SIGTERM, signal.SIGINT):
+            loop.add_signal_handler(sig, conn.stop)
+
+    async def watch_stop() -> None:
+        if stop is not None:
+            await stop.wait()
+            conn.stop()
+
+    watcher = asyncio.create_task(watch_stop())
+    try:
+        await conn.run_forever()
+    finally:
+        watcher.cancel()
+        if manager is not None:
+            manager.stop()
+        await conn.dispatcher.cancel_all("cancelled")
+        log.info("lpve-agent stopped")

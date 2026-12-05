@@ -1,0 +1,69 @@
+"""The action table for this machine (contract §3.3)."""
+
+from __future__ import annotations
+
+import sys
+from typing import Any
+
+from .. import params as P
+from ..dispatcher import ActionSpec
+from ..runtime import Runtime
+from . import common
+
+IS_WINDOWS = sys.platform == "win32"
+
+
+def _shell_timeout(params: dict[str, Any]) -> float:
+    # shell.run kills on its own timeout; this is only the safety net behind it.
+    return float(params.get("timeout_s", P.SHELL_TIMEOUT_DEFAULT)) + 30
+
+
+def _script_timeout(params: dict[str, Any]) -> float:
+    return float(params.get("timeout_s", P.SHELL_TIMEOUT_DEFAULT)) + 60
+
+
+def _message_timeout(params: dict[str, Any]) -> float:
+    # A popup with no timeout (0) waits for the user; cap the agent-side net at a day.
+    return float(params.get("timeout_s") or 86400) + 60
+
+
+def build_actions(runtime: Runtime, *, windows: bool = IS_WINDOWS) -> dict[str, ActionSpec]:
+    specs = [
+        ActionSpec("ping", common.ping, P.no_params, 10),
+        ActionSpec("processes.list", common.processes_list, P.no_params, 60),
+        ActionSpec("processes.kill", common.processes_kill, P.processes_kill, 30),
+        ActionSpec("power.reboot", common.power_reboot, P.power_reboot, 30),
+        ActionSpec("shell.run", common.shell_run, P.make_shell_run(windows), _shell_timeout),
+        # Phase 1: files and scripts (every OS; transfers go through the backend).
+        ActionSpec("fs.list", common.fs_list, P.fs_list, 60),
+        ActionSpec("fs.read", common.make_fs_read(runtime), P.fs_read, 300),
+        ActionSpec("fs.write", common.make_fs_write(runtime), P.fs_write, 300),
+        ActionSpec("script.run", common.make_script_run(runtime), P.script_run, _script_timeout),
+    ]
+    if runtime.can_self_update:
+        specs.append(ActionSpec("agent.update", common.make_agent_update(runtime), P.agent_update, 900))
+
+    if windows:
+        from . import windows as W
+
+        specs += [
+            ActionSpec("sysinfo", common.make_sysinfo(W.sysinfo_extra), P.no_params, 150),
+            ActionSpec("screenshot", W.make_screenshot(runtime), P.screenshot, 60),
+            ActionSpec("winupdate.status", W.winupdate_status, P.no_params, 600),
+            ActionSpec("winupdate.run", W.winupdate_run, P.winupdate_run, 2 * 3600 + 300),
+            ActionSpec("rdp.status", W.rdp_status, P.no_params, 60),
+            ActionSpec("rdp.enable", W.rdp_enable, P.rdp_enable, 60),
+            ActionSpec("rdp.disable", W.rdp_disable, P.no_params, 60),
+            ActionSpec("startup.list", W.startup_list, P.no_params, 60),
+            ActionSpec("startup.set", W.startup_set, P.startup_set, 60),
+            ActionSpec("anydesk.launch", W.make_anydesk(runtime), P.anydesk_launch, 600),
+            # Phase 1: popup with acknowledgement (user session)
+            ActionSpec("message.show", W.make_message_show(runtime), P.message_show, _message_timeout),
+        ]
+    else:
+        from . import linux as L
+
+        specs.append(ActionSpec("sysinfo", common.make_sysinfo(L.sysinfo_extra), P.no_params, 60))
+        if L.has_display():
+            specs.append(ActionSpec("screenshot", L.screenshot, P.screenshot, 60))
+    return {spec.name: spec for spec in specs}

@@ -58,9 +58,14 @@ interface Drag {
   cleanup: () => void;
 }
 
-const ExpandedCards = ({ cards, label }: { cards: ExpandedCard[]; label: string }) => {
+const ExpandedCards = ({ cards, label, orderKey }: {
+  cards: ExpandedCard[];
+  label: string;
+  /** Names this table's saved card order (useCardOrder); the VM table's when omitted. */
+  orderKey?: string;
+}) => {
   const byId = new Map(cards.map((c) => [c.id, c]));
-  const { order, setOrder, resetOrder, isDefault } = useCardOrder(cards.map((c) => c.id));
+  const { order, setOrder, resetOrder, isDefault } = useCardOrder(cards.map((c) => c.id), orderKey);
   const visible = order.filter((id) => byId.get(id) && byId.get(id)!.visible !== false);
   const visibleKey = visible.join('|');
 

@@ -12,6 +12,10 @@ requests==2.34.2
 httpx==0.28.1
 # websockets 14+ removed the legacy `extra_headers` kwarg used in main.py (VNC proxy).
 websockets==13.1
+# Remote SSH relay (Modules/routes/ssh.py). bcrypt lets asyncssh read passphrase-protected
+# OpenSSH private keys (the default format of ssh-keygen).
+asyncssh==2.24.2
+bcrypt==5.1.0
 
 # ── Database ─────────────────────────────────────────────────────────────────
 sqlalchemy[asyncio]==2.0.58

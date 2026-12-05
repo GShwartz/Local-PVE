@@ -1,0 +1,475 @@
+"""
+Pure helpers for the Local-PVE agents (docs/AGENTS_DESIGN.md §3-§4). No I/O, no DB, no
+Proxmox: secret/token generation and hashing, MAC normalising, VM NIC MAC parsing, agent<->VM
+matching, per-action parameter validation (§3.3), job deadlines (§3.4) and the job output
+buffer (2 MB cap per job, oldest dropped).
+
+Naming: "agent" here is the Local-PVE agent program (agent/lpve_agent), not the QEMU guest
+agent (that one is Modules/services/agent_service.py).
+"""
+from __future__ import annotations
+
+import hashlib
+import hmac
+import re
+import secrets
+import uuid
+from collections import deque
+from datetime import datetime, timezone
+from typing import Any, Deque, Dict, Iterable, List, Optional, Tuple
+
+# ── Secrets and tokens ───────────────────────────────────────────────────────
+
+TOKEN_PREFIX = "lpve_"
+
+
+def new_agent_secret() -> str:
+    """32 random bytes, URL-safe base64 (no '.', so `agent_id.secret` splits cleanly)."""
+    return secrets.token_urlsafe(32)
+
+
+def new_enrollment_token() -> str:
+    return TOKEN_PREFIX + secrets.token_urlsafe(32)
+
+
+def sha256_hex(value: str) -> str:
+    return hashlib.sha256((value or "").encode("utf-8")).hexdigest()
+
+
+def verify_secret(secret: str, expected_hash: Optional[str]) -> bool:
+    """Constant-time compare of sha256(secret) with the stored hex hash."""
+    if not secret or not expected_hash:
+        return False
+    return hmac.compare_digest(sha256_hex(secret), expected_hash.lower())
+
+
+def parse_bearer(header: Optional[str]) -> Optional[Tuple[str, str]]:
+    """'Bearer <agent_id>.<secret>' -> (agent_id, secret) with a valid UUID, else None."""
+    if not header:
+        return None
+    scheme, _, value = header.strip().partition(" ")
+    if scheme.lower() != "bearer":
+        return None
+    agent_id, dot, secret = value.strip().partition(".")
+    if not dot or not secret:
+        return None
+    try:
+        return str(uuid.UUID(agent_id)), secret
+    except ValueError:
+        return None
+
+
+# ── MACs and VM matching ─────────────────────────────────────────────────────
+
+_MAC_RE = re.compile(r"^[0-9a-f]{2}([:-]?)[0-9a-f]{2}(\1[0-9a-f]{2}){4}$")
+_NET_KEY_RE = re.compile(r"^net\d+$")
+
+
+def normalize_mac(value: Any) -> Optional[str]:
+    """'BC-24-11-AA-BB-CC' / 'bc2411aabbcc' / 'BC:24:…' -> 'bc:24:11:aa:bb:cc'; None if not a MAC
+    (or all-zero)."""
+    if not isinstance(value, str):
+        return None
+    v = value.strip().lower()
+    if not _MAC_RE.match(v):
+        return None
+    hexes = re.sub(r"[:-]", "", v)
+    if hexes == "0" * 12:
+        return None
+    return ":".join(hexes[i:i + 2] for i in range(0, 12, 2))
+
+
+def normalize_macs(values: Any) -> List[str]:
+    """Unique normalised MACs, order kept; non-MACs dropped."""
+    out: List[str] = []
+    if not isinstance(values, (list, tuple)):
+        return out
+    for v in values:
+        m = normalize_mac(v)
+        if m and m not in out:
+            out.append(m)
+    return out
+
+
+def vm_config_macs(config: Dict[str, Any]) -> List[str]:
+    """MACs from a VM config's netN entries ('virtio=BC:24:11:..,bridge=vmbr0', 'e1000=..',
+    or 'macaddr=..')."""
+    out: List[str] = []
+    for key in sorted((k for k in (config or {}) if _NET_KEY_RE.match(k)), key=lambda k: int(k[3:])):
+        value = config.get(key)
+        if not isinstance(value, str):
+            continue
+        for part in value.split(","):
+            _, eq, v = part.partition("=")
+            m = normalize_mac(v) if eq else None
+            if m and m not in out:
+                out.append(m)
+    return out
+
+
+def match_vm(agent_macs: Iterable[str], vms: Iterable[Dict[str, Any]]) -> Optional[Dict[str, Any]]:
+    """The VM ({node, vmid, name, macs}) sharing the most MACs with the agent; ties go to the
+    lowest (node, vmid) so the answer is stable. None when nothing matches."""
+    mine = set(normalize_macs(list(agent_macs or [])))
+    if not mine:
+        return None
+    best = None
+    best_key = None
+    for vm in vms or []:
+        overlap = len(mine & set(vm.get("macs") or []))
+        if not overlap:
+            continue
+        key = (-overlap, str(vm.get("node")), int(vm.get("vmid") or 0))
+        if best_key is None or key < best_key:
+            best, best_key = vm, key
+    if best is None:
+        return None
+    return {"node": best.get("node"), "vmid": best.get("vmid"), "name": best.get("name")}
+
+
+# ── hello ────────────────────────────────────────────────────────────────────
+
+INFO_MAX_BYTES = 64 * 1024
+
+
+def _short(value: Any, limit: int) -> Optional[str]:
+    if value is None:
+        return None
+    s = str(value).strip()
+    return s[:limit] if s else None
+
+
+def parse_iso_datetime(value: Any) -> Optional[datetime]:
+    if not isinstance(value, str) or not value.strip():
+        return None
+    v = value.strip()
+    if v.endswith("Z"):
+        v = v[:-1] + "+00:00"
+    try:
+        dt = datetime.fromisoformat(v)
+    except ValueError:
+        return None
+    return dt if dt.tzinfo else dt.replace(tzinfo=timezone.utc)
+
+
+def _str_list(values: Any, limit: int, item_limit: int) -> List[str]:
+    if not isinstance(values, (list, tuple)):
+        return []
+    out: List[str] = []
+    for v in values:
+        if isinstance(v, str) and v.strip() and v.strip()[:item_limit] not in out:
+            out.append(v.strip()[:item_limit])
+        if len(out) >= limit:
+            break
+    return out
+
+
+def hello_fields(hello: Dict[str, Any]) -> Dict[str, Any]:
+    """The `agents` columns a hello frame updates (§3.1), cleaned and size-capped."""
+    os_ = str(hello.get("os") or "").lower()
+    return {
+        "hostname": _short(hello.get("hostname"), 255),
+        "os": os_ if os_ in ("windows", "linux") else (_short(os_, 16) or None),
+        "os_name": _short(hello.get("os_name"), 128),
+        "os_version": _short(hello.get("os_version"), 64),
+        "agent_version": _short(hello.get("agent_version"), 32),
+        "current_user": _short(hello.get("current_user"), 128),
+        "boot_time": parse_iso_datetime(hello.get("boot_time")),
+        "macs": normalize_macs(hello.get("macs")),
+        "ips": _str_list(hello.get("ips"), 64, 64),
+        "capabilities": _str_list(hello.get("capabilities"), 128, 64),
+    }
+
+
+def hello_info(hello: Dict[str, Any], encoded_len: int) -> Dict[str, Any]:
+    """The hello kept as `info`; dropped to its basic fields if it is oversized."""
+    if encoded_len <= INFO_MAX_BYTES:
+        return hello
+    keep = ("type", "agent_version", "os", "os_name", "os_version", "hostname", "fqdn",
+            "current_user", "users", "boot_time", "macs", "ips", "capabilities", "packaging")
+    return {k: hello.get(k) for k in keep if k in hello} | {"truncated": True}
+
+
+# ── Actions (§3.3) ───────────────────────────────────────────────────────────
+
+class ParamError(ValueError):
+    """Bad action or params: the route answers 400."""
+
+
+WINDOWS_ONLY = {
+    "winupdate.status", "winupdate.run", "rdp.status", "rdp.enable", "rdp.disable",
+    "startup.list", "startup.set", "anydesk.launch",
+    "message.show",  # Phase 1: a popup in the user's session (Windows)
+}
+ACTIONS = {
+    "ping", "sysinfo", "processes.list", "processes.kill", "power.reboot", "shell.run",
+    "screenshot", "agent.update",
+    "fs.list", "fs.read", "fs.write", "script.run",  # Phase 1: files and scripts (every OS)
+} | WINDOWS_ONLY
+INTERPRETERS = ("powershell", "cmd", "bash", "sh", "python")
+SHELLS = {"windows": ("powershell", "cmd"), "linux": ("bash", "sh")}
+PROTECTED_PIDS = {0, 1, 4}
+COMMAND_MAX_CHARS = 8000  # the agent's own cap (PowerShell -EncodedCommand within the Windows command-line limit)
+_SHA256_RE = re.compile(r"^[0-9a-fA-F]{64}$")
+_VERSION_RE = re.compile(r"^[0-9A-Za-z][0-9A-Za-z.+_-]{0,31}$")
+_KB_ID_RE = re.compile(r"^[A-Za-z0-9._-]{1,64}$")
+
+
+def _int(params: Dict[str, Any], key: str, default: Optional[int], lo: int, hi: int) -> Optional[int]:
+    v = params.get(key, default)
+    if v is None:
+        return None
+    if isinstance(v, bool) or not isinstance(v, int):
+        if isinstance(v, float) and v.is_integer():
+            v = int(v)
+        else:
+            raise ParamError(f"{key} must be a whole number")
+    if not lo <= v <= hi:
+        raise ParamError(f"{key} must be between {lo} and {hi}")
+    return v
+
+
+def _bool(params: Dict[str, Any], key: str, default: Optional[bool]) -> Optional[bool]:
+    v = params.get(key, default)
+    if v is None:
+        return None
+    if not isinstance(v, bool):
+        raise ParamError(f"{key} must be true or false")
+    return v
+
+
+def _text(params: Dict[str, Any], key: str, max_len: int, required: bool = True) -> Optional[str]:
+    v = params.get(key)
+    if v is None and not required:
+        return None
+    if not isinstance(v, str) or not v.strip():
+        raise ParamError(f"{key} is required")
+    if len(v) > max_len:
+        raise ParamError(f"{key} is longer than {max_len} characters")
+    return v
+
+
+def _path(params: Dict[str, Any], key: str = "path") -> str:
+    value = _text(params, key, 4096)
+    assert value is not None
+    if chr(0) in value:
+        raise ParamError(f"{key} contains a NUL character")
+    return value
+
+
+def _transfer_src(params: Dict[str, Any]) -> tuple:
+    url = _text(params, "url", 2048)
+    if not (re.match(r"^https?://", url) or url.startswith("/")):
+        raise ParamError("url must be http(s) or a path on this server")
+    sha = _text(params, "sha256", 64)
+    if not _SHA256_RE.match(sha):
+        raise ParamError("sha256 must be 64 hex characters")
+    return url, sha.lower()
+
+
+DEFAULT_WATCHER_DIR = r"C:\lpve-agent\screenshots"
+WATCHER_THRESHOLD_MAX = 3600
+
+
+def validate_agent_config(config: Any) -> Dict[str, Any]:
+    """Validate the per-agent config pushed to the agent (Phase 1: the screenshot watcher). Raises ParamError."""
+    if config is None:
+        return {}
+    if not isinstance(config, dict):
+        raise ParamError("config must be an object")
+    out: Dict[str, Any] = {}
+    w = config.get("screenshot_watcher")
+    if w is not None:
+        if not isinstance(w, dict):
+            raise ParamError("screenshot_watcher must be an object")
+        thresholds = w.get("thresholds_s", [30, 60, 120])
+        if (not isinstance(thresholds, list) or not 1 <= len(thresholds) <= 8
+                or not all(isinstance(t, int) and not isinstance(t, bool) and 5 <= t <= WATCHER_THRESHOLD_MAX
+                           for t in thresholds)):
+            raise ParamError("thresholds_s must be 1-8 integers between 5 and 3600")
+        active = w.get("active_delay_s", 1)
+        if not isinstance(active, int) or isinstance(active, bool) or not 1 <= active <= 60:
+            raise ParamError("active_delay_s must be between 1 and 60")
+        min_interval = w.get("min_interval_s", 5)
+        if not isinstance(min_interval, int) or isinstance(min_interval, bool) or not 1 <= min_interval <= 3600:
+            raise ParamError("min_interval_s must be between 1 and 3600")
+        directory = w.get("dir") or DEFAULT_WATCHER_DIR
+        if not isinstance(directory, str) or not directory.strip() or len(directory) > 4096 or chr(0) in directory:
+            raise ParamError("screenshot_watcher.dir is invalid")
+        out["screenshot_watcher"] = {
+            "enabled": bool(w.get("enabled", False)),
+            "thresholds_s": sorted({int(t) for t in thresholds}),
+            "active_delay_s": active,
+            "min_interval_s": min_interval,
+            "dir": directory,
+        }
+    return out
+
+
+def validate_action(action: Any, params: Any, agent_os: Optional[str],
+                    capabilities: Iterable[str]) -> Dict[str, Any]:
+    """Check the action exists, the agent supports it and the params fit §3.3; return the
+    cleaned params (unknown fields dropped). Raises ParamError."""
+    if not isinstance(action, str) or action not in ACTIONS:
+        raise ParamError(f"Unknown action: {action!r}")
+    if action not in set(capabilities or []):
+        raise ParamError(f"This agent does not support {action}")
+    if action in WINDOWS_ONLY and (agent_os or "") != "windows":
+        raise ParamError(f"{action} is Windows only")
+    if params is None:
+        params = {}
+    if not isinstance(params, dict):
+        raise ParamError("params must be an object")
+    p = params
+
+    if action in ("ping", "sysinfo", "processes.list", "winupdate.status", "rdp.status",
+                  "rdp.disable", "startup.list"):
+        return {}
+    if action == "processes.kill":
+        has_pid, has_name = p.get("pid") is not None, p.get("name") is not None
+        if has_pid == has_name:
+            raise ParamError("Give either pid or name")
+        if has_pid:
+            pid = _int(p, "pid", None, 0, 2 ** 31 - 1)
+            if pid in PROTECTED_PIDS:
+                raise ParamError(f"pid {pid} is a system process")
+            return {"pid": pid}
+        return {"name": _text(p, "name", 260)}
+    if action == "power.reboot":
+        return {"delay_s": _int(p, "delay_s", 5, 0, 3600)}
+    if action == "shell.run":
+        allowed = SHELLS.get(agent_os or "", ())
+        shell = p.get("shell") or (allowed[0] if allowed else None)
+        if shell not in allowed:
+            raise ParamError(f"shell must be one of: {', '.join(allowed) or '(unknown OS)'}")
+        return {"shell": shell, "command": _text(p, "command", COMMAND_MAX_CHARS),
+                "timeout_s": _int(p, "timeout_s", 300, 1, 3600)}
+    if action == "screenshot":
+        fmt = p.get("format", "png")
+        if fmt != "png":
+            raise ParamError("format must be png")
+        return {"format": "png"}
+    if action == "agent.update":
+        url = _text(p, "url", 2048)
+        if not (re.match(r"^https?://", url) or url.startswith("/")):
+            raise ParamError("url must be http(s) or a path on this server")
+        sha = _text(p, "sha256", 64)
+        if not _SHA256_RE.match(sha):
+            raise ParamError("sha256 must be 64 hex characters")
+        version = _text(p, "version", 32)
+        if not _VERSION_RE.match(version):
+            raise ParamError("Invalid version")
+        return {"url": url, "sha256": sha.lower(), "version": version}
+    if action == "fs.list":
+        return {"path": _path(p)}
+    if action == "fs.read":
+        cap = 200 * 1024 * 1024
+        return {"path": _path(p), "max_bytes": _int(p, "max_bytes", cap, 1, cap)}
+    if action == "fs.write":
+        url, sha = _transfer_src(p)
+        return {"path": _path(p), "url": url, "sha256": sha, "overwrite": bool(_bool(p, "overwrite", False))}
+    if action == "script.run":
+        interp = p.get("interpreter")
+        if interp not in INTERPRETERS:
+            raise ParamError(f"interpreter must be one of: {', '.join(INTERPRETERS)}")
+        url, sha = _transfer_src(p)
+        args = p.get("args") or []
+        if not isinstance(args, list) or len(args) > 64 or not all(isinstance(a, str) and len(a) <= 2048 for a in args):
+            raise ParamError("args must be a list of up to 64 strings")
+        if any(chr(0) in a for a in args):
+            raise ParamError("an argument contains a NUL character")
+        return {"interpreter": interp, "url": url, "sha256": sha, "args": args,
+                "timeout_s": _int(p, "timeout_s", 300, 1, 3600)}
+    if action == "message.show":
+        buttons = p.get("buttons") or ["ok"]
+        if buttons not in (["ok"], ["yes", "no"]):
+            raise ParamError('buttons must be ["ok"] or ["yes","no"]')
+        return {"title": _text(p, "title", 200), "body": _text(p, "body", 4000),
+                "buttons": buttons, "timeout_s": _int(p, "timeout_s", 0, 0, 86400)}
+    if action == "winupdate.run":
+        ids = p.get("kb_ids", [])
+        if ids is None:
+            ids = []
+        if not isinstance(ids, list) or len(ids) > 200 or not all(isinstance(i, str) and _KB_ID_RE.match(i) for i in ids):
+            raise ParamError("kb_ids must be a list of update ids")
+        return {"kb_ids": ids}
+    if action == "rdp.enable":
+        return {"include_current_user": _bool(p, "include_current_user", True)}
+    if action == "startup.set":
+        enabled = _bool(p, "enabled", None)
+        if enabled is None:
+            raise ParamError("enabled is required")
+        return {"id": _text(p, "id", 1024), "enabled": enabled}
+    if action == "anydesk.launch":
+        return {"install": _bool(p, "install", False)}
+    raise ParamError(f"Unknown action: {action!r}")  # pragma: no cover
+
+
+DEFAULT_DEADLINE_S = 30.0
+
+
+def action_deadline_s(action: str, params: Dict[str, Any]) -> float:
+    """§3.4: default 30 s, shell.run its timeout_s + 30, winupdate.run 2 h, winupdate.status 5 min."""
+    if action == "shell.run":
+        return float(params.get("timeout_s") or 300) + 30.0
+    if action == "winupdate.run":
+        return 7200.0
+    if action == "winupdate.status":
+        return 300.0
+    return DEFAULT_DEADLINE_S
+
+
+def audit_details(agent_id: str, action: str, params: Dict[str, Any]) -> Dict[str, Any]:
+    """What the audit log keeps for an action request: name + agent id; for shell.run the
+    command text (and shell). Never output, never other params' secrets."""
+    d: Dict[str, Any] = {"agent_id": agent_id, "action": action}
+    if action == "shell.run":
+        d["shell"] = params.get("shell")
+        d["command"] = params.get("command")
+    elif action == "processes.kill":
+        d.update({k: params[k] for k in ("pid", "name") if k in params})
+    elif action in ("agent.update",):
+        d["version"] = params.get("version")
+    elif action in ("startup.set", "winupdate.run", "power.reboot", "rdp.enable", "anydesk.launch"):
+        d["params"] = params
+    return d
+
+
+# ── Job output buffer ────────────────────────────────────────────────────────
+
+OUTPUT_CAP_BYTES = 2 * 1024 * 1024
+STREAMS = ("stdout", "stderr", "progress")
+
+
+class OutputBuffer:
+    """Output chunks with increasing seq numbers. Past `cap` bytes (UTF-8) the oldest chunks
+    are dropped and `truncated` is set; seq numbers keep counting so `since` still works."""
+
+    def __init__(self, cap: int = OUTPUT_CAP_BYTES):
+        self.cap = cap
+        self.size = 0
+        self.seq = 0
+        self.truncated = False
+        self._chunks: Deque[Tuple[int, str, str, int]] = deque()
+
+    def append(self, stream: str, data: str) -> int:
+        if stream not in STREAMS:
+            stream = "stdout"
+        data = data if isinstance(data, str) else str(data)
+        n = len(data.encode("utf-8", "replace"))
+        if n > self.cap:  # one huge chunk: keep its tail
+            raw = data.encode("utf-8", "replace")[-self.cap:]
+            data = raw.decode("utf-8", "ignore")
+            n = len(data.encode("utf-8"))
+            self.truncated = True
+        self.seq += 1
+        self._chunks.append((self.seq, stream, data, n))
+        self.size += n
+        while self.size > self.cap and self._chunks:
+            _, _, _, dropped = self._chunks.popleft()
+            self.size -= dropped
+            self.truncated = True
+        return self.seq
+
+    def since(self, seq: int = 0) -> List[Dict[str, Any]]:
+        return [{"seq": s, "stream": st, "data": d} for s, st, d, _ in self._chunks if s > seq]

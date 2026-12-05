@@ -161,12 +161,16 @@ from Modules.routes.console import router as console_router
 from Modules.routes.firewall import router as firewall_router
 from Modules.routes.preferences import router as preferences_router
 from Modules.routes.pve_users import router as pve_users_router, get_user_admin_service
+from Modules.routes.agents import router as agents_router
+from Modules.routes.ssh import router as ssh_router
 from Modules.services.pve_users import UserPayloadError, display_name, to_userid
 # from Modules.routes.console_ws import router as console_ws_router  # Conflicts with main.py WebSocket
 app.include_router(console_router)
 app.include_router(firewall_router)
 app.include_router(preferences_router)
 app.include_router(pve_users_router)
+app.include_router(agents_router)   # Local-PVE agents (docs/AGENTS_DESIGN.md §4)
+app.include_router(ssh_router)      # Remote SSH relay (§4.4)
 # app.include_router(console_ws_router)
 
 # Dependency providers

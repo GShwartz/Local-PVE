@@ -1,0 +1,182 @@
+"""
+Async Proxmox lookups for the agents and SSH routes, all with the caller's own ticket:
+- `resolve_caller(ticket)`: live-ticket check + app role (UserAdminService.role_for_ticket),
+  cached 60 s per ticket. A bad ticket -> HTTP 401.
+- `vm_mac_index(ticket)`: every QEMU VM the caller can see, with its NIC MACs, cached 60 s per
+  Proxmox user (for agent <-> VM matching).
+- `guest_ipv4s(node, vmid, ticket, csrf_token)`: the VM's IPv4s from the QEMU guest agent.
+
+httpx async (no blocking calls on the event loop); the sync role lookup runs in a thread.
+"""
+from __future__ import annotations
+
+import asyncio
+import hashlib
+import ipaddress
+import os
+import time
+from typing import Any, Dict, List, Optional, Tuple
+from urllib.parse import quote
+
+import httpx
+from fastapi import HTTPException
+
+from Modules.services.agents_pure import vm_config_macs
+from Modules.services.pve_users import display_name, userid_from_ticket
+
+PROXMOX_BASE_URL = (
+    f"https://{os.getenv('PROXMOX_HOST', 'pve.home.lab')}:{os.getenv('PROXMOX_PORT', '8006')}/api2/json"
+)
+CACHE_TTL_S = 60.0
+_CACHE_MAX = 1000
+
+
+def _verify() -> bool:
+    return os.getenv("VERIFY_SSL", "false").lower().startswith("t")
+
+
+def _client(timeout: float = 10.0) -> httpx.AsyncClient:
+    return httpx.AsyncClient(verify=_verify(), timeout=timeout)
+
+
+def _key(ticket: str) -> str:
+    return hashlib.sha256((ticket or "").encode()).hexdigest()
+
+
+def _prune(cache: Dict[str, Tuple[float, Any]]) -> None:
+    if len(cache) > _CACHE_MAX:
+        now = time.monotonic()
+        for k in [k for k, (exp, _) in cache.items() if exp <= now]:
+            del cache[k]
+        while len(cache) > _CACHE_MAX:
+            cache.pop(next(iter(cache)))
+
+
+# ── caller ───────────────────────────────────────────────────────────────────
+
+_callers: Dict[str, Tuple[float, Dict[str, Any]]] = {}
+
+
+async def check_ticket(ticket: str) -> None:
+    """401 unless the ticket is live (GET /version)."""
+    if not ticket:
+        raise HTTPException(status_code=401, detail="Missing ticket")
+    try:
+        async with _client() as c:
+            resp = await c.get(f"{PROXMOX_BASE_URL}/version", cookies={"PVEAuthCookie": ticket})
+    except httpx.HTTPError as e:
+        raise HTTPException(status_code=502, detail=f"Proxmox unreachable: {e}")
+    if resp.status_code == 401:
+        raise HTTPException(status_code=401, detail="Invalid or expired ticket")
+    if resp.status_code != 200:
+        raise HTTPException(status_code=502, detail=f"Proxmox returned {resp.status_code}")
+
+
+def _role_for_ticket(ticket: str) -> str:
+    from Modules.services.user_admin_service import UserAdminService
+    from main import log_file
+    return UserAdminService(log_file=log_file).role_for_ticket(ticket)
+
+
+async def resolve_caller(ticket: str) -> Dict[str, Any]:
+    """{userid, username, role} for a live ticket, cached 60 s. Raises 401 / 502."""
+    key = _key(ticket)
+    hit = _callers.get(key)
+    if hit and hit[0] > time.monotonic():
+        return hit[1]
+    await check_ticket(ticket)
+    role = await asyncio.to_thread(_role_for_ticket, ticket)
+    userid = userid_from_ticket(ticket)
+    caller = {"userid": userid, "username": display_name(userid) if userid else None, "role": role}
+    _callers[key] = (time.monotonic() + CACHE_TTL_S, caller)
+    _prune(_callers)
+    return caller
+
+
+# ── VMs and their MACs ───────────────────────────────────────────────────────
+
+_vm_index: Dict[str, Tuple[float, List[Dict[str, Any]]]] = {}
+
+
+async def _fetch_vm_macs(ticket: str) -> List[Dict[str, Any]]:
+    cookies = {"PVEAuthCookie": ticket}
+    async with _client() as c:
+        resp = await c.get(f"{PROXMOX_BASE_URL}/cluster/resources", params={"type": "vm"}, cookies=cookies)
+        resp.raise_for_status()
+        vms = [v for v in (resp.json().get("data") or []) if v.get("type") == "qemu" and not v.get("template")]
+        sem = asyncio.Semaphore(8)
+
+        async def one(vm: Dict[str, Any]) -> Optional[Dict[str, Any]]:
+            node, vmid = vm.get("node"), vm.get("vmid")
+            async with sem:
+                try:
+                    r = await c.get(f"{PROXMOX_BASE_URL}/nodes/{quote(str(node), safe='')}/qemu/{int(vmid)}/config",
+                                    cookies=cookies)
+                    r.raise_for_status()
+                    cfg = r.json().get("data") or {}
+                except (httpx.HTTPError, ValueError, TypeError):
+                    return None
+            return {"node": node, "vmid": vmid, "name": vm.get("name"), "macs": vm_config_macs(cfg)}
+
+        found = await asyncio.gather(*(one(v) for v in vms))
+    return [f for f in found if f and f["macs"]]
+
+
+async def vm_mac_index(ticket: str) -> List[Dict[str, Any]]:
+    """[{node, vmid, name, macs}] for the caller's visible VMs; [] when Proxmox can't be read."""
+    key = userid_from_ticket(ticket) or _key(ticket)
+    hit = _vm_index.get(key)
+    if hit and hit[0] > time.monotonic():
+        return hit[1]
+    try:
+        vms = await _fetch_vm_macs(ticket)
+    except (httpx.HTTPError, ValueError):
+        vms = []
+    _vm_index[key] = (time.monotonic() + CACHE_TTL_S, vms)
+    _prune(_vm_index)
+    return vms
+
+
+# ── guest-agent IPs ──────────────────────────────────────────────────────────
+
+def usable_ipv4s(interfaces: Any) -> List[str]:
+    """IPv4s from a guest agent's network-get-interfaces result, minus loopback and link-local."""
+    out: List[str] = []
+    if isinstance(interfaces, dict):
+        interfaces = interfaces.get("result")
+    for iface in interfaces if isinstance(interfaces, list) else []:
+        for ip in (iface or {}).get("ip-addresses") or []:
+            if ip.get("ip-address-type") != "ipv4":
+                continue
+            try:
+                addr = ipaddress.IPv4Address(str(ip.get("ip-address")))
+            except ValueError:
+                continue
+            if addr.is_loopback or addr.is_link_local or addr.is_unspecified:
+                continue
+            if str(addr) not in out:
+                out.append(str(addr))
+    return out
+
+
+async def guest_ipv4s(node: str, vmid: int, ticket: str, csrf_token: Optional[str]) -> List[str]:
+    """The VM's guest-agent IPv4s ([] if the agent isn't running). 401 on a bad ticket."""
+    base = f"{PROXMOX_BASE_URL}/nodes/{quote(str(node), safe='')}/qemu/{int(vmid)}/agent"
+    cookies = {"PVEAuthCookie": ticket}
+    try:
+        async with _client(15.0) as c:
+            resp = await c.get(f"{base}/network-get-interfaces", cookies=cookies)
+            if resp.status_code not in (200, 401) and csrf_token:
+                # Older path, as used by AgentService.
+                resp = await c.post(base, data={"command": "network-get-interfaces"}, cookies=cookies,
+                                    headers={"CSRFPreventionToken": csrf_token})
+    except httpx.HTTPError:
+        return []
+    if resp.status_code == 401:
+        raise HTTPException(status_code=401, detail="Invalid or expired ticket")
+    if resp.status_code != 200:
+        return []
+    try:
+        return usable_ipv4s(resp.json().get("data"))
+    except ValueError:
+        return []

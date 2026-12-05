@@ -429,6 +429,8 @@ const ActionButtons = ({
           />
 
           <MoreActionsMenu
+            vm={vm}
+            node={PROXMOX_NODE}
             vmName={vm.name}
             canRemove={buttonStates.canRemove}
             removeHint={vm.status !== 'stopped' ? 'Stop the VM first' : 'Wait for the current task to finish'}

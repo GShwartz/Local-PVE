@@ -16,6 +16,10 @@ import AuditLogView from './src/Components/AuditLog/AuditLogView';
 import SettingsView from './src/Components/Settings/SettingsView';
 import IntegrationsView from './src/Components/Integrations/IntegrationsView';
 import FirewallAdminView from './src/Components/Firewall/FirewallAdminView';
+import AgentsPage from './src/Components/Agents/AgentsPage';
+import AgentsTable from './src/Components/Agents/AgentsTable';
+import DashboardViewSwitch, { useDashboardView } from './src/Components/Agents/DashboardViewSwitch';
+import './src/CSS/agents.css';
 import { Auth, VM } from './src/types';
 
 const NODE = 'pve';
@@ -32,6 +36,7 @@ const pageTitles: Record<Page, string> = {
   integrations: 'Integrations',
   settings:     'Settings',
   firewall:     'Firewall',
+  agents:       'Agents',
 };
 
 const fetchVMs = async (node: string): Promise<VM[]> => {
@@ -59,6 +64,7 @@ function App() {
   const [alertHistory, setAlertHistory] = useState<Alert[]>([]);
   const [_selectedVMId, setSelectedVMId] = useState<number | null>(null);
   const [activePage, setActivePage] = useState<Page>('dashboard');
+  const [dashboardView, setDashboardView] = useDashboardView();
   const [isNarrow, setIsNarrow] = useState(isNarrowNow);
   const [sidebarOpen, setSidebarOpen] = useState(() => !isNarrowNow());
 
@@ -130,7 +136,7 @@ function App() {
   // Redirect to dashboard if current page is inaccessible
   useEffect(() => {
     // Every page but the dashboard is admin-only.
-    const restricted: Page[] = role === 'admin' ? [] : ['users', 'audit', 'settings', 'integrations', 'firewall'];
+    const restricted: Page[] = role === 'admin' ? [] : ['users', 'audit', 'settings', 'integrations', 'firewall', 'agents'];
     if (restricted.includes(activePage)) setActivePage('dashboard');
   }, [role, activePage]);
 
@@ -231,6 +237,18 @@ function App() {
         <main className={`min-w-0 flex-1 overflow-y-auto bg-gray-50 relative transition-all duration-500 ease-out ${anyModalOpen ? 'scale-[0.985]' : 'scale-100'}`}>
           <div className="p-3 sm:p-6 min-h-full">
             {activePage === 'dashboard' && (
+              <div className="mb-4">
+                <DashboardViewSwitch value={dashboardView} onChange={setDashboardView} />
+              </div>
+            )}
+
+            {activePage === 'dashboard' && dashboardView === 'agents' && (
+              <div className="animate-fade-in-up">
+                <AgentsTable addAlert={addAlert} onOpenAgentsPage={() => setActivePage('agents')} />
+              </div>
+            )}
+
+            {activePage === 'dashboard' && dashboardView === 'vms' && (
               <>
                 {vmsError && (
                   <div className="mb-4 p-4 rounded-xl border border-red-200 bg-red-50 text-red-600 text-sm">
@@ -272,6 +290,10 @@ function App() {
 
             {activePage === 'firewall' && role === 'admin' && (
               <FirewallAdminView addAlert={addAlert} />
+            )}
+
+            {activePage === 'agents' && role === 'admin' && (
+              <AgentsPage addAlert={addAlert} />
             )}
 
             {activePage === 'integrations' && role === 'admin' && (

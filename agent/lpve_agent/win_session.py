@@ -1,0 +1,162 @@
+"""Windows: the active console session and running processes in it (contract §2.4).
+
+The service runs as LocalSystem in session 0, which has no desktop. To capture the screen or start AnyDesk it
+starts a process in the active console session with the logged-on user's token:
+``WTSGetActiveConsoleSessionId`` -> ``WTSQueryUserToken`` -> ``CreateProcessAsUser``.
+``WTSQueryUserToken`` needs SeTcbPrivilege, i.e. LocalSystem.
+"""
+
+from __future__ import annotations
+
+import logging
+import os
+import subprocess
+import sys
+from pathlib import Path
+
+from .protocol import ActionError
+
+log = logging.getLogger(__name__)
+
+NO_SESSION = 0xFFFFFFFF
+
+
+def active_session_id() -> int | None:
+    """The interactive session with a logged-on user: the physical console if someone is on it, otherwise the
+    first Active session with a user (so RDP sessions count, which is how most VMs are used)."""
+    import win32ts
+
+    console = win32ts.WTSGetActiveConsoleSessionId()
+    console = None if console in (NO_SESSION, -1) else int(console)
+    with_user: list[int] = []
+    try:
+        sessions = win32ts.WTSEnumerateSessions(win32ts.WTS_CURRENT_SERVER_HANDLE)
+    except Exception:
+        sessions = []
+    for s in sessions:
+        sid = int(s.get("SessionId", -1))
+        if s.get("State") == win32ts.WTSActive and session_user(sid):
+            with_user.append(sid)
+    if console is not None and console in with_user:
+        return console
+    if with_user:
+        return with_user[0]
+    # Fall back to the console session even without a confirmed user (matches the old behaviour).
+    return console
+
+
+def session_user(session_id: int) -> str | None:
+    import win32ts
+
+    try:
+        user = win32ts.WTSQuerySessionInformation(win32ts.WTS_CURRENT_SERVER_HANDLE, session_id, win32ts.WTSUserName)
+        domain = win32ts.WTSQuerySessionInformation(
+            win32ts.WTS_CURRENT_SERVER_HANDLE, session_id, win32ts.WTSDomainName
+        )
+    except Exception:
+        return None
+    if not user:
+        return None
+    return f"{domain}\\{user}" if domain else str(user)
+
+
+def console_user() -> str | None:
+    """``DOMAIN\\user`` of the active console session, or None if nobody is logged on there."""
+    sid = active_session_id()
+    if sid is None:
+        return None
+    return session_user(sid)
+
+
+def helper_python() -> str:
+    """A python.exe (pythonw.exe: no console window) for helpers; the service host is pythonservice.exe."""
+    exe = Path(sys.executable)
+    candidates = []
+    if exe.name.lower().startswith("pythonservice"):
+        root = Path(sys.exec_prefix)
+        candidates += [root / "Scripts" / "pythonw.exe", root / "Scripts" / "python.exe", root / "pythonw.exe"]
+    candidates += [exe.with_name("pythonw.exe"), exe]
+    for cand in candidates:
+        if cand.is_file():
+            return str(cand)
+    return str(exe)
+
+
+def package_parent() -> str:
+    """Directory that contains the ``lpve_agent`` package (helpers run ``-m lpve_agent.session_helper`` from it)."""
+    return str(Path(__file__).resolve().parent.parent)
+
+
+def helper_command(*args: str) -> list[str]:
+    """argv for the session helper: ``lpve-agent.exe session-helper …`` in the exe build (no Python on the
+    machine), else ``pythonw -m lpve_agent.session_helper …``."""
+    if getattr(sys, "frozen", False):
+        return [sys.executable, "session-helper", *args]
+    return [helper_python(), "-m", "lpve_agent.session_helper", *args]
+
+
+def helper_cwd() -> str:
+    """Working directory for the helper: the exe's folder, or the one that holds the package."""
+    if getattr(sys, "frozen", False):
+        return str(Path(sys.executable).resolve().parent)
+    return package_parent()
+
+
+def run_in_session(argv: list[str], *, wait: bool, timeout_s: float = 60.0, cwd: str | None = None) -> int | None:
+    """Start ``argv`` in the active console session as its user. Returns the exit code if ``wait``."""
+    import pywintypes
+    import win32con
+    import win32event
+    import win32process
+    import win32profile
+    import win32ts
+
+    session_id = active_session_id()
+    if session_id is None:
+        raise ActionError("no_user_session", "no user is logged on at the console")
+    try:
+        token = win32ts.WTSQueryUserToken(session_id)
+    except pywintypes.error as exc:
+        # 1008 (no token): nobody logged on; 1314: we're not LocalSystem.
+        if exc.winerror == 1314:
+            raise ActionError("failed", "the agent must run as the service (LocalSystem) for this") from None
+        raise ActionError("no_user_session", f"no user token for session {session_id}") from None
+    process = thread = None
+    try:
+        try:
+            env = win32profile.CreateEnvironmentBlock(token, False)
+        except pywintypes.error:
+            env = None
+        startup = win32process.STARTUPINFO()
+        startup.lpDesktop = "winsta0\\default"
+        flags = win32process.CREATE_UNICODE_ENVIRONMENT | win32process.CREATE_NO_WINDOW
+        cmdline = subprocess.list2cmdline(argv)
+        process, thread, pid, _tid = win32process.CreateProcessAsUser(
+            token, None, cmdline, None, None, False, flags, env, cwd, startup
+        )
+        log.info("started pid %s in session %s", pid, session_id)
+        if not wait:
+            return None
+        rc = win32event.WaitForSingleObject(process, int(timeout_s * 1000))
+        if rc == win32con.WAIT_TIMEOUT:
+            win32process.TerminateProcess(process, 1)
+            raise ActionError("timeout", "session helper did not finish in time")
+        return int(win32process.GetExitCodeProcess(process))
+    finally:
+        for handle in (thread, process):
+            if handle is not None:
+                handle.Close()
+        token.Close()
+
+
+def temp_dir_for_session_files() -> str:
+    """A world-accessible hand-off dir: the non-elevated session helper writes here, SYSTEM reads and deletes.
+    (``C:\\Windows\\Temp`` is not writable by a standard-user token, which is what an RDP session often has.)"""
+    from .config import shared_dir
+
+    d = shared_dir()
+    try:
+        d.mkdir(parents=True, exist_ok=True)
+    except OSError:
+        return os.path.join(os.environ.get("SystemRoot", r"C:\Windows"), "Temp")
+    return str(d)

@@ -1,0 +1,350 @@
+# Local-PVE agents, Remote SSH and RDP: design and contract
+
+Status: **built on branch `Agents`** (2026-12-04). The parts are `agent/` (the program that runs on a machine),
+`backend/` (hub, REST, SSH relay) and `frontend/` (tables, pages, terminal windows). §8 lists where the build differs from
+or adds to the contract below; when they disagree, §8 wins.
+
+The old client (`docs/HandsOffWeb-Client/`, read-only reference, gitignored) was a Windows-only reverse TCP client with
+no auth. Its commands map to the new actions as follows:
+
+| Old command | New action | Notes |
+|---|---|---|
+| `alive` | `ping` | plus WebSocket ping/pong |
+| `si` | `sysinfo` | structured JSON; Windows also returns the raw `systeminfo` text |
+| `lr` | part of `hello` and `sysinfo` (`boot_time`) | |
+| `tasks` (+ kill) | `processes.list`, `processes.kill` | |
+| `screen` | `screenshot` | Windows: captured in the active user session (see §2.4) |
+| `restart` | `power.reboot` | |
+| `anydesk` | `anydesk.launch` (Windows) | launches in the active user session; installs only when `install: true` |
+| `update` (`updater.exe`) | `agent.update` | self-update from the backend's package (§3.6) |
+| `maintenance` | not ported | its module and `maintenance.ps1` are missing from the clone |
+| `exit` | connection close | |
+
+## 1. Decisions (made by the user, 2026-12-04)
+- Agent code lives in `agent/` at the repo root. The clone stays a read-only reference.
+- **Agent actions are admin-only.** The backend checks the caller's ticket and role on every action. Operators and viewers
+  may read the agents list and the agent detail (`sysinfo` results cached from `hello`), nothing else.
+- **Remote SSH** asks for credentials each time (username + password, or a pasted private key with optional passphrase).
+  Nothing is stored. The backend relays SSH over a WebSocket (asyncssh ↔ xterm.js).
+- **RDP button: plan only.** The ⋮ menu shows a disabled "Remote Desktop" item for Windows VMs with a "coming soon"
+  tooltip. The design for the build-out is §6.
+
+## 2. The agent (`agent/`)
+### 2.1 Layout
+```
+agent/
+  README.md                    install, config, uninstall, security notes
+  requirements.txt             pinned; pywin32 only on Windows (environment marker)
+  lpve_agent/
+    __init__.py                __version__ = "2.0.0"
+    __main__.py                python -m lpve_agent [run|enroll|install-service|uninstall-service|status]
+    config.py                  load/save config (see 2.2)
+    connection.py              WebSocket client, reconnect with backoff (1 s → 60 s, jitter)
+    protocol.py                message types (§3.3)
+    dispatcher.py              action name → handler, capability list, job/streaming plumbing
+    actions/common.py          ping, sysinfo, processes.*, power.reboot, shell.run, agent.update
+    actions/windows.py         winupdate.*, rdp.*, startup.*, screenshot, anydesk.launch
+    actions/linux.py           Linux variants (sysinfo extras, screenshot only if a display exists)
+    win_session.py             run a helper process in the active console session (WTSQueryUserToken + CreateProcessAsUser)
+    service_windows.py         pywin32 Windows service wrapper (runs as LocalSystem → elevated)
+  install/
+    install-windows.ps1        needs admin; Python 3.11+ (installs via winget if missing), venv in C:\Program Files\LocalPVE-Agent,
+                               enrolls, registers + starts the service
+    install-linux.sh           needs root; venv in /opt/lpve-agent, systemd unit, enrolls, enables + starts
+    lpve-agent.service         systemd unit (runs as root)
+  tests/                       offline tests (fake server), no real system changes
+```
+Python 3.11+ on the target. Drop PySimpleGUI (commercial now), `wget`, `pystray`. Use `websockets` (current major),
+`psutil` (current), `mss` (screenshots), `pywin32` (Windows only). No GUI.
+
+### 2.2 Config
+`C:\ProgramData\LocalPVE-Agent\config.json` (ACL: SYSTEM + Administrators only) or `/etc/lpve-agent/config.json` (0600 root).
+```json
+{ "server_url": "http://10.0.0.5:8000", "agent_id": "…uuid…", "agent_secret": "…", "verify_tls": true }
+```
+Logs: `C:\ProgramData\LocalPVE-Agent\agent.log` / `/var/log/lpve-agent.log`, rotating (5 × 1 MB). Never log the secret,
+SSH data or command output beyond the first 200 chars.
+
+### 2.3 Enrollment and connection
+1. `python -m lpve_agent enroll --server URL --token ENROLL_TOKEN` → `POST {server}/agents/enroll` (§4.1).
+   The reply's `agent_id` + `agent_secret` are written to the config. The token is not stored.
+2. `run`: connect `ws(s)://{server}/ws/agent` with header `Authorization: Bearer {agent_id}.{agent_secret}`.
+   `http` → `ws`, `https` → `wss`. A 4401 close or a 401 at handshake → back off 5 min and log "credentials rejected"
+   (the agent was revoked). Send `hello` first, then serve requests.
+3. Ping every 20 s (WebSocket ping); the backend marks the agent offline after 60 s of silence.
+
+### 2.4 Elevation and the user session
+The agent runs as **LocalSystem** (Windows service) or **root** (systemd), so `shell.run` is elevated already.
+Session 0 can't see the desktop, so `screenshot` and `anydesk.launch` run a short helper (`python -m lpve_agent.session_helper …`)
+in the active console session through `WTSGetActiveConsoleSessionId` → `WTSQueryUserToken` → `CreateProcessAsUser`.
+The screenshot helper writes a PNG to a temp file the service reads and deletes. No logged-on user → error
+`no_user_session`. When the agent is started by hand in a user console (`run --foreground`), the helpers run in-process.
+
+## 3. Protocol (agent ↔ backend), JSON text frames
+### 3.1 `hello` (agent → backend, first frame)
+```json
+{ "type": "hello", "agent_version": "2.0.0", "os": "windows|linux", "os_name": "Windows 11 Pro", "os_version": "10.0.26100",
+  "hostname": "WIN-01", "fqdn": "…", "current_user": "gil" , "users": ["gil"], "boot_time": "2026-12-04T08:00:00Z",
+  "macs": ["bc:24:11:aa:bb:cc"], "ips": ["10.0.0.51"], "capabilities": ["ping","sysinfo", "…"] }
+```
+MACs lower-case colon form; loopback and link-local excluded from `ips`. `current_user` may be `null`.
+Backend replies `{ "type": "welcome", "agent_id": "…", "name": "…" }`.
+The agent re-sends `hello` (same shape) when `current_user` or the IPs change, at most once a minute.
+
+### 3.2 Requests and replies
+- backend → agent: `{ "type": "request", "id": "<job_id>", "action": "processes.list", "params": {…} }`
+- agent → backend, zero or more: `{ "type": "output", "id": "…", "stream": "stdout|stderr|progress", "data": "text" }`
+- agent → backend, exactly one: `{ "type": "result", "id": "…", "ok": true, "result": {…} }`
+  or `{ "type": "result", "id": "…", "ok": false, "error": { "code": "unknown_action|bad_params|not_supported|no_user_session|timeout|failed", "message": "…" } }`
+- backend → agent: `{ "type": "cancel", "id": "…" }` (the agent kills the job's process if it can; then sends a `result` with `ok:false, code:"cancelled"`).
+- Handlers run concurrently (one asyncio task each; blocking work in threads). Output frames are batched (≤ 10/s, ≤ 64 KB each).
+- Unknown fields are ignored on both sides.
+
+### 3.3 Actions
+`params` → `result`. "W" = Windows only, "L" = Linux only.
+
+| Action | Params | Result |
+|---|---|---|
+| `ping` | – | `{ "pong": true, "time": iso }` |
+| `sysinfo` | – | `{ hostname, os_name, os_version, kernel, arch, cpu: {model, cores, threads, percent}, memory: {total, used, percent}, disks: [{mount, fs, total, used, percent}], boot_time, uptime_s, users: [{name, terminal, host, started}], ips, macs, raw?: "systeminfo text" (W) }` |
+| `processes.list` | – | `{ processes: [{pid, name, user, cpu_percent, memory_rss, status, cmdline}] }` (cmdline ≤ 300 chars) |
+| `processes.kill` | `{pid}` or `{name}` | `{ killed: [pid…] }` (refuse pid 0/1/4, the agent's own pid and its parent: `bad_params`) |
+| `power.reboot` | `{ delay_s?: 5 }` | `{ scheduled: true, delay_s }` |
+| `shell.run` | `{ shell: "powershell|cmd" (W) / "bash|sh" (L), command, timeout_s?: 300 (max 3600) }` | streams `output`; result `{ exit_code, timed_out, duration_s }` |
+| `screenshot` | `{ format?: "png" }` | `{ mime: "image/png", data_b64, width, height }` (L: only if `$DISPLAY`/Wayland is present, else `not_supported`) |
+| `agent.update` | `{ url, sha256, version }` | `{ restarting: true }` (§3.6) |
+| `winupdate.status` (W) | – | `{ pending: [{id, title, kb, severity, size, is_downloaded, reboot_required}], reboot_pending, last_search, last_install }` (COM `Microsoft.Update.Session`; search `IsInstalled=0 and Type='Software' and IsHidden=0`) |
+| `winupdate.run` (W) | `{ kb_ids?: [] (all if empty) }` | streams `progress`; result `{ installed: [...], failed: [...], reboot_required }` |
+| `rdp.status` (W) | – | `{ enabled, nla, port, firewall_enabled, rdp_users: [..], current_user, current_user_allowed }` |
+| `rdp.enable` (W) | `{ include_current_user?: true }` | same shape as `rdp.status` after the change. Sets `fDenyTSConnections=0`, enables the "Remote Desktop" firewall group, adds the logged-on user to "Remote Desktop Users" (Administrators are allowed already). |
+| `rdp.disable` (W) | – | same shape |
+| `startup.list` (W) | – | `{ items: [{id, name, command, location: "HKLM_Run|HKCU_Run|HKLM_Run32|Startup_User|Startup_Common", user?, enabled}] }` (enabled from the `StartupApproved` keys, like Task Manager; HKCU = the logged-on user's hive under HKU\<SID>) |
+| `startup.set` (W) | `{ id, enabled }` | the updated item |
+| `anydesk.launch` (W) | `{ install?: false }` | `{ launched: true }` or error `not_installed` (installs from `https://download.anydesk.com/AnyDesk.exe` only when `install: true`) |
+
+`capabilities` in `hello` lists the actions this agent supports on this machine.
+
+### 3.4 Timeouts
+The backend gives each request a deadline (default 30 s, `shell.run` its `timeout_s` + 30, `winupdate.run` 2 h,
+`winupdate.status` 5 min). Past it the job ends with `timeout` and the backend sends `cancel`.
+
+### 3.5 Connection limits
+Backend: one live socket per agent id (a new one closes the old with 4409). Frames over 1 MB are rejected
+(the screenshot is the only big one; the agent scales it down to ≤ 1920 px wide if needed).
+
+### 3.6 Self-update
+`GET /agents/package` (backend) serves a zip of `agent/lpve_agent/` + `requirements.txt`, its `sha256` and version from
+`GET /agents/package/info`. `agent.update` downloads it with its own credentials (Bearer header), verifies the hash,
+unpacks next to the current install, swaps directories and restarts the service. Same-or-older version → `bad_params`.
+
+## 4. Backend
+New files: `Modules/routes/agents.py` (REST + agent WS), `Modules/services/agent_hub.py` (in-memory connections and jobs),
+`Modules/services/agents_pure.py` (pure helpers: token/secret hashing, MAC normalising, VM matching, param validation),
+`Modules/routes/ssh.py` (SSH relay), DB models in `db_models.py`. Mounted in `main.py` like the firewall router.
+**Single process assumed** (uvicorn, one worker): the hub is in memory.
+
+### 4.1 DB tables (created by `create_all`)
+- `agents`: `id` uuid pk, `name` (defaults to hostname), `hostname`, `os`, `os_name`, `os_version`, `agent_version`,
+  `secret_hash` (sha256 hex of the 32-byte random secret), `macs` JSONB, `ips` JSONB, `current_user`, `boot_time`,
+  `capabilities` JSONB, `info` JSONB (last `hello`), `enabled` bool, `created_at`, `last_seen`, `enrolled_by`.
+- `agent_enrollment_tokens`: `id` uuid pk, `token_hash` unique, `note`, `created_by`, `created_at`, `expires_at`,
+  `max_uses`, `uses`, `revoked` bool.
+- Audit log entries (existing `audit_log`) for: token create/revoke, enroll, agent rename/disable/delete, **every action
+  request** (action name + agent id; for `shell.run` the command text; never output), SSH session open/close (host, ssh user).
+
+### 4.2 Auth for UI routes
+Every UI route takes the usual `ticket` and `csrf_token` query params. The backend resolves the caller with
+`UserAdminService.role_for_ticket` (cached per ticket for 60 s; a bad ticket → 401). Viewer+ may read; **admin** for
+everything that writes or runs an action. The acting user for audit = the ticket's Proxmox user
+(legacy `app_users` accounts sign in as `app@pve`, which comes out as operator, so they can't run actions: accepted).
+
+### 4.3 Routes
+Agent-facing (no ticket):
+- `POST /agents/enroll` `{ token, hostname, os, macs }` → `{ agent_id, agent_secret }`. 401 bad/expired/used-up token.
+- `WS /ws/agent` (Bearer `agent_id.secret`; 4401 if wrong or the agent is disabled).
+- `GET /agents/package`, `GET /agents/package/info` (Bearer agent creds).
+
+UI-facing (ticket):
+- `GET /agents` → `{ agents: [Agent] }` where
+  `Agent = { id, name, hostname, os, os_name, os_version, agent_version, online, last_seen, connected_since, current_user,
+  boot_time, ips, macs, capabilities, enabled, vm: {node, vmid, name} | null }`.
+  `vm` comes from matching the agent's MACs with the Proxmox VM NIC MACs (`netN` `virtio=…`/`e1000=…`), read with the
+  caller's ticket, cached 60 s.
+- `GET /agents/{id}` → `Agent` plus `info` (last hello).
+- `PATCH /agents/{id}` `{ name?, enabled? }` (admin). Disabling closes its socket.
+- `DELETE /agents/{id}` (admin): closes the socket, deletes the row (the agent then gets 4401 and backs off).
+- `POST /agents/{id}/actions` `{ action, params, wait_s?: 0..25 }` (admin) → `{ job_id, status, result?, error? }`.
+  Validates the action is in the agent's capabilities (400) and the agent is online (409). Waits up to `wait_s` for the
+  result so short actions return in one call.
+- `GET /agents/{id}/jobs/{job_id}?since=<int>` → `{ job_id, action, status: "running|ok|error|cancelled|timeout",
+  output: [{seq, stream, data}] (seq > since), result?, error?, started_at, ended_at? }`. Jobs live in memory 15 min
+  after the end; output buffer capped at 2 MB per job (oldest dropped, `truncated: true`).
+- `POST /agents/{id}/jobs/{job_id}/cancel` (admin).
+- `GET /agents/enrollment-tokens` (admin) → list without the secret. `POST /agents/enrollment-tokens`
+  `{ note?, expires_hours?: 24 (max 720), max_uses?: 1 (max 100) }` → includes `token` **once**. `DELETE …/{id}` revokes.
+- `GET /agents/install-info` (admin) → `{ server_url_hint, windows_command, linux_command }`: copy-paste one-liners that
+  download the installer from `GET /agents/install/{windows|linux}` (served without auth, contains no secrets) and run it
+  with `-Server … -Token …`.
+
+### 4.4 Remote SSH relay
+- `WS /ws/ssh/{node}/{vmid}?ticket=&csrf_token=`; any role with a live ticket (the VM's own credentials are the gate).
+- First client frame: `{ "type": "connect", "username", "password"? , "private_key"?, "passphrase"?, "host"?, "port"?: 22, "cols", "rows" }`.
+  `host` must be one of the VM's guest-agent IPv4s (else 4403); default = the first non-loopback one. Without a guest agent IP
+  → `{ "type": "error", "code": "no_ip" }` and close.
+- Then: client → `{ "type": "data", "data": "…" }`, `{ "type": "resize", "cols", "rows" }`; server → binary frames (terminal
+  bytes, UTF-8) and text control frames `{ "type": "status", "state": "connecting|connected|closed", "host", "fingerprint"? }`,
+  `{ "type": "error", "code": "auth_failed|unreachable|host_key|timeout|failed", "message" }`.
+- asyncssh, `known_hosts=None` (no host-key store yet; the SHA256 fingerprint is sent in `status` and shown in the
+  modal). Keepalive 30 s; idle close after 30 min without input. Credentials are never logged.
+
+## 5. Frontend
+- **Dashboard switch** above the table: a two-option segmented control "Virtual machines | Agents"
+  (radio-group semantics, persisted in localStorage `lpve-dashboard-view`).
+- **Agents table** (`src/Components/Agents/`): online dot, name (+ hostname), OS, IPs, linked VM, logged-on user,
+  agent version, last seen / uptime, and the row actions. Same responsive rules as `.lp-vmtable` (no sideways scroll,
+  stacked cards when narrow). The expanded row reuses `ExpandedCards` with its own card list and its own saved order key:
+  System info, Processes (list + kill), Command shell (cmd / PowerShell / bash, streamed output, cancel), Windows Update
+  (W: status + install with progress), Remote Desktop (W: status + enable/disable), Startup apps (W: list + toggle),
+  Screenshot, Power (reboot with confirm), Agent (version, update, rename, disable, remove). Actions disabled while offline;
+  admin-only controls follow `role`.
+- **Agents page** (sidebar, admin-only): enrollment tokens (create with note/expiry/uses; the token shown once with a
+  copy button; list; revoke), install commands for Windows and Linux (copy buttons), and the agents list with rename,
+  enable/disable, remove.
+- **⋮ menu on VM rows** (`MoreActionsMenu`, above Remove):
+  - "Remote SSH": only when `os === 'Linux'`, enabled only while running. Opens the SSH terminal window.
+  - "Remote Desktop": only when `os === 'Windows'`; disabled with "coming soon" (plan only, §6).
+- **SSH terminal window**: `@xterm/xterm` + `@xterm/addon-fit`. A non-modal floating window (several may be open),
+  draggable by its title bar (pointer events, kept inside the viewport), resizable (corner handle; fit + `resize` frame),
+  minimise/close. A connect form first (host picker from the VM's IPs, username, password or key). Copy button (selection,
+  or the whole buffer when nothing is selected) with feedback; paste with Ctrl+Shift+V, Ctrl+V and right-click/menu
+  (uses the Clipboard API, falls back to the browser paste event). Closing asks only if the session is live.
+
+## 6. RDP (planned, not built)
+1. `GET /vm/{node}/qemu/{vmid}/rdp-status` → `{ running, ips, port_open }`: guest-agent IPs + a 1 s TCP connect to 3389,
+   cached 15 s. The menu item becomes enabled when `running && port_open`.
+2. Click → `GET /vm/{node}/qemu/{vmid}/rdp-file?host=` returns a `.rdp` file (`full address:s:<ip>:3389`, `prompt for credentials:i:1`)
+   that Windows' own client opens. No credentials pass through the app.
+3. If an agent is linked to the VM and RDP is off, the item offers "Enable RDP via agent" (`rdp.enable`).
+4. Later option: in-browser RDP through Apache Guacamole (`guacd` container + guacamole-common-js), only if wanted.
+
+## 7. Security notes
+- The agent is remote code execution by design. It authenticates with a per-agent secret, actions are admin-only and
+  audited, and the enrollment token is single-use by default and stored hashed.
+- In dev the backend is plain HTTP, so the agent secret and SSH keystrokes cross the LAN unencrypted. Use `https`/`wss`
+  (nginx in front) for anything beyond the lab. The agent refuses `http://` to a non-private address unless `--insecure`.
+- SSH host keys are not pinned yet (fingerprint is shown).
+
+## 8. As built (2026-12-04)
+### 8.1 Differences from the contract above
+- **Liveness:** uvicorn answers the agent's WebSocket pings itself, so the app never sees them. The hub sends an internal
+  `ping` request (id `probe-…`, not a job, not audited) after 45 s of silence; the agent is offline after 60 s and
+  dropped with 1011 after 75 s.
+- **Close codes:** 4400 when the first agent frame isn't `hello` (besides 4401 and 4409).
+- **Installers enroll themselves:** `/agents/package` needs agent credentials, which don't exist before enrollment, so
+  `install-windows.ps1` / `install-linux.sh` call `POST /agents/enroll`, download the package with the new credentials,
+  check it against `/agents/package/info` and write `config.json`. Flags: `-Server -Token` (ps1), `--server --token`
+  (sh); extras `-Source/--source`, `-NoVerifyTls/--no-verify-tls`, `-Insecure/--insecure`, `-Uninstall/--uninstall`.
+- **Install commands** (`GET /agents/install-info`) also return `token_placeholder` (`<TOKEN>`); the Agents page fills
+  in a freshly created token. `server_url_hint` replaces a loopback Host header with the host's LAN address.
+- **`agent.update`:** the UI sends empty params; the backend fills `url` (the relative `/agents/package`), `sha256`
+  and `version` from its own package. The agent resolves the URL against its configured server and refuses any other
+  origin (the download carries its credentials). Offered only by a service install with the standard layout, not in
+  `run --foreground`. Package info is `{version, sha256, size, filename}`.
+- **`screenshot`** takes an optional `monitor` (1 = primary, default; 0 = all).
+- **`processes.kill`** also refuses critical processes by name (csrss, lsass, wininit, smss, services, winlogon /
+  systemd, init); the backend already refuses PID 0, 1 and 4 with a 400 before the agent sees the request.
+- **`winupdate.run` `kb_ids`** accept KB numbers (`KB5030219`, `5030219`) or update GUIDs; the UI sends the KB, or the
+  GUID when an update has none.
+- **`anydesk.launch` with `install: true`** checks the installer's Authenticode signature, installs silently and
+  launches AnyDesk in the user session.
+- **Progress output** (`winupdate.run`, `agent.update`, `anydesk.launch`) is plain text lines.
+- **On disconnect** the agent cancels its running jobs; a UI cancel marks the job `cancelled` at once and ignores the
+  agent's later result.
+- **Jobs:** job output and cancel are admin-only; job dicts also carry `agent_id` and `truncated`; `shell.run`
+  commands are capped at 8000 characters. Token rows carry `active`.
+- **Config:** optional `insecure` field; `config.json` may carry a UTF-8 BOM (Windows PowerShell 5.1 writes one).
+- **SSH relay:** link-local addresses are excluded too. After a failed login it sends `error`, then
+  `status: closed`, then closes with 1000; the UI keeps the error on screen. `asyncssh` is an optional import: without
+  it the relay answers with an error frame and closes with 1011.
+- **SSH window:** a pick list of the VM's IPv4s (no free-text host, since the relay would refuse it); keys typed before
+  `connected` are dropped; right-click always pastes.
+- **Frontend:** the dashboard switch lives in `App.tsx` (so it shows with no VMs); the agent expanded row saves its card
+  order under `agent-card-order`; cards that run actions are hidden from non-admins.
+
+### 8.1a The Windows exe (added 2026-12-04, the user's choice: "a real exe file")
+- `agent/build_exe.ps1` builds `agent/dist/lpve-agent.exe` (PyInstaller 6.22, one file, console, Python 3.13 inside,
+  ~10 MB, version resource, the old client's icon) and the sidecar `lpve-agent.exe.json` (`{version, sha256, size,
+  built_at}`). Both are gitignored build output. Agent version 2.1.0.
+- CLI in the exe: `install` (copy to `%ProgramFiles%\LocalPVE-Agent`, enroll unless a config exists and no token is
+  given, register `LPVEAgent` as `"…\lpve-agent.exe" service`, start), `uninstall [--keep-config]`, `run`, `enroll`,
+  `status`; internal `service` and `session-helper`; no arguments = interactive install (prompts, then UAC).
+- `hello` carries `packaging: "exe" | "source"`; `Agent` has `packaging`.
+- Backend: `GET /agents/download/lpve-agent.exe` (no auth, like the installers; 503 unless the sidecar matches the
+  exe), `/agents/package/info` adds `exe`, `/agents/install-info` adds `windows_exe` (null if not built),
+  `windows_exe_url`, `windows_exe_args`, `windows_exe_command`. `agent.update` for an exe agent fills
+  `url=/agents/download/lpve-agent.exe` with the exe's sha256 and version (503 without a build).
+- Exe self-update: download → sha256 → `new --version` must match → rename the running exe to `.exe.old` → move the
+  new one in → `Restart-Service`; the next start deletes `.old`.
+- **Open risk:** a one-file exe runs as launcher + child; whether the service starts reliably that way is unverified
+  (reports of error 1053). Fallback if the VM test fails: an installer exe that unpacks a one-folder build.
+
+### 8.2 Verified
+- Offline: agent `pytest` (99), `.claude/scripts/check_agents.py` (175), `check_ssh_relay.py` (28), Playwright with a
+  mocked backend (agents views 71, SSH window 51), `tsc` 0.
+- The real agent ↔ the real router over a socket on this workstation (read-only actions, in-memory store).
+- Live 2026-12-04 (17/17, cleaned up): the Linux agent in foreground on Debian 12 (the DB VM, user without root)
+  against the real Postgres store, and the SSH relay against a real sshd. The user then used Remote SSH to `pve-vm-01`
+  through the running app.
+- **Not yet verified:** the Windows service and both installers end to end, a Windows agent on a VM, root-only Linux
+  actions, the agents UI against the real backend, `agent.update`.
+
+## 9. Phase 1 — files, scripts, popup, screenshot watcher (2026-12-05, built and VM-tested)
+Decisions: file transfer through the backend (chunked/HTTP); per-agent action config stored server-side and pushed
+to the agent (survives restarts). All admin-only and audited.
+
+### 9.1 Actions (added to §3.3)
+- `fs.list {path}` → `{path, entries:[{name,is_dir,size,mtime}], truncated}` (every OS).
+- `fs.read {path, max_bytes?}` → the agent uploads the file to the backend, returns `{transfer_id,name,size,sha256}`.
+- `fs.write {path, url, sha256, overwrite?}` → the agent downloads the staged file (same-origin, hash-checked) and writes it.
+- `script.run {interpreter: powershell|cmd|bash|sh|python, url, sha256, args[], timeout_s}` → download, run, stream, delete.
+- `message.show {title, body, buttons:["ok"]|["yes","no"], timeout_s}` (Windows) → a MessageBox in the user session →
+  `{response: ok|yes|no|timeout|cancelled|closed|no_user_session, shown_at, answered_at}`. Audited as the acknowledgement.
+
+### 9.2 File transfer (backend-mediated, reuses the agent.update download path)
+- UI→agent: `POST /agents/{id}/files` (multipart, admin) → `{transfer_id, url, sha256, size, name}`; the agent
+  downloads `GET /agents/files/{transfer_id}` with its Bearer creds (`fs.write`/`script.run`).
+- agent→UI: the agent streams to `POST /agents/files` (Bearer) → `{transfer_id,...}`; the UI downloads
+  `GET /agents/{id}/files/{transfer_id}` (admin). Store: a temp dir, 200 MB cap, TTL sweep, scoped per agent id
+  (`Modules/services/agent_transfers.py`).
+
+### 9.3 Per-agent config store
+- Column `agents.config` (JSONB). `GET/PUT /agents/{id}/config` (admin). On connect the hub sends
+  `{type:"config", config}` after `welcome`; a PUT pushes it to the live agent and persists it. The agent applies it
+  and writes a state file the session helper reads. Validated by `agents_pure.validate_agent_config`
+  (`screenshot_watcher`: enabled, thresholds_s 1–8 of 5–3600, active_delay_s 1–60, min_interval_s, dir).
+
+### 9.4 Screenshot idle-watcher
+- `agent/lpve_agent/watcher.py` (`ShotPlanner` + idle via `GetLastInputInfo` + capture). In service mode a persistent
+  `session_helper watch` runs in the console/RDP session (supervised by `watcher_manager.py` via a heartbeat); in
+  `--foreground` it runs in a thread. Shots → `C:\lpve-agent\screenshots` (broad ACL), named
+  `pointer-static-<T>sec-<datetime>.png` and `pointer-active-<d>sec-<datetime>.png`.
+- **Session detail:** `win_session.active_session_id()` now picks the active *user* session (so RDP sessions work,
+  not just the physical console — most VMs are RDP'd). The watcher state/heartbeat and the screenshot hand-off live
+  under `C:\Users\Public\LocalPVE-Agent` so the **non-elevated** session helper can read/write them (the machine-wide
+  `C:\ProgramData\LocalPVE-Agent` is admin-only).
+
+### 9.5 Exe self-update restart (fixed)
+A one-file exe service can't restart itself via a child process (it's in the service's job object). The frozen exe
+now exits abnormally (`os._exit(1)`) after swapping, so the SCM's failure action restarts it on the new exe.
+
+### 9.6 Frontend
+Cards in `frontend/src/Components/Agents/cards/`: `FilesCard` (browse/download/upload), `ScriptCard` (interpreter +
+args, streamed), `MessageCard` (popup + acknowledgement), `ScreenshotWatcherCard` (enable/thresholds/dir, list+download
+shots). API + types in `agentsApi.ts` (`uploadAgentFile`, `downloadAgentFile`, `get/putAgentConfig`). Registered in
+`AgentExpandedRow.tsx` (ids `files`, `scripts`, `message`, `watcher`), admin-only, capability-gated.
+
+### 9.7 Verified
+Offline: agent pytest (122), `check_agents.py` (207), `tsc` 0, `vite build`, Playwright cards 8/8.
+Live on the Windows 11 VM (service, exe) 2026-12-05 — **10/10**: fs.write/read/list, script.run as SYSTEM, screenshot
+via WTS, message.show in the RDP session, winupdate COM, watcher (correct thresholds, no relaunch storm); plus the exe
+installs as a service (no error 1053) and self-updates (2.2.4→2.2.5). Cleaned up after.
