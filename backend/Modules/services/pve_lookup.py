@@ -11,6 +11,12 @@ is down; services/app_auth_pure.py): an `LPVE:` token in the ticket slot resolve
 (`session: local|offline`), never reaches Proxmox, and the VM lookups below return nothing for it.
 Proxmox-ticket callers carry `session: proxmox`.
 
+Legacy `app_users` sign-ins act through the shared PROXMOX_USER account, so their ticket's own privileges
+(operator for app@pve) say nothing about the account. /login records such tickets in `legacy_sessions`
+(sha256 only; /auth/renew carries the row over); a recorded ticket resolves to the app account and its
+current `app_users` role (`legacy: True`), a deactivated account to 401. Unrecorded shared-account tickets
+keep the role of their own privileges.
+
 httpx async (no blocking calls on the event loop); the sync role lookup runs in a thread.
 """
 from __future__ import annotations
@@ -104,13 +110,48 @@ async def resolve_caller(ticket: str) -> Dict[str, Any]:
     if hit and hit[0] > time.monotonic():
         return hit[1]
     await check_ticket(ticket)
-    role = await asyncio.to_thread(_role_for_ticket, ticket)
     userid = userid_from_ticket(ticket)
+    legacy = await legacy_caller(ticket, userid)
+    if legacy is not None:
+        _callers[key] = (time.monotonic() + CACHE_TTL_S, legacy)
+        _prune(_callers)
+        return legacy
+    role = await asyncio.to_thread(_role_for_ticket, ticket)
     caller = {"userid": userid, "username": display_name(userid) if userid else None, "role": role,
               "session": "proxmox"}
     _callers[key] = (time.monotonic() + CACHE_TTL_S, caller)
     _prune(_callers)
     return caller
+
+
+def forget_caller(ticket: str) -> None:
+    _callers.pop(_key(ticket), None)
+
+
+def service_userid() -> str:
+    return os.getenv("PROXMOX_USER", "app@pve")
+
+
+def legacy_ticket_hash(ticket: str) -> str:
+    return _key(ticket)
+
+
+async def legacy_caller(ticket: str, userid: Optional[str]) -> Optional[Dict[str, Any]]:
+    """The legacy app account behind a shared-account ticket, or None (not one, not recorded, or no DB)."""
+    if not userid or userid.lower() != service_userid().lower():
+        return None
+    from Modules.services.app_auth_pure import utcnow
+    from Modules.services.app_auth_store import get_app_auth_store
+    try:
+        row = await get_app_auth_store().get_legacy_session(_key(ticket), utcnow())
+    except Exception:
+        return None  # DB unreachable: the shared account's own role, as before
+    if row is None:
+        return None
+    if not row["active"] or row["role"] not in ("admin", "operator", "viewer"):
+        raise HTTPException(status_code=401, detail="This app account is deactivated; sign in again")
+    return {"userid": userid, "username": row["username"], "role": row["role"], "session": "proxmox",
+            "legacy": True}
 
 
 # ── VMs and their MACs ───────────────────────────────────────────────────────

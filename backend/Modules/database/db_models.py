@@ -329,6 +329,20 @@ class RdpCertPin(Base):
     trusted_at: Mapped[Optional[datetime]] = mapped_column(DateTime(timezone=True), nullable=True)
 
 
+# ── 14. legacy_sessions ──────────────────────────────────────────────────────
+class LegacySession(Base):
+    """Which shared-account (PROXMOX_USER) tickets belong to a legacy `app_users` sign-in. Legacy accounts act
+    through the shared Proxmox account, so the ticket alone says nothing about who signed in; this row lets
+    the backend's own checks (agents, remote desktop, agent settings) see the account and its role. Only the
+    ticket's sha256 is stored. /auth/renew carries a row over to the new ticket; logout deletes it."""
+    __tablename__ = "legacy_sessions"
+
+    ticket_hash: Mapped[str] = mapped_column(String(64), primary_key=True)
+    username: Mapped[str] = mapped_column(String(64), nullable=False, index=True, comment="app_users.username")
+    created_at: Mapped[datetime] = mapped_column(DateTime(timezone=True), nullable=False)
+    expires_at: Mapped[datetime] = mapped_column(DateTime(timezone=True), nullable=False, index=True)
+
+
 # ── Future owned-entity template ──────────────────────────────────────────────
 # To add a new user-owned feature (e.g. apps, containers, networks):
 #

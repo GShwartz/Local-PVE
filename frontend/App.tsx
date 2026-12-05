@@ -24,9 +24,10 @@ import { Auth, VM } from './src/types';
 import { isAgentsOnly, LOGIN_MODES, LoginMode, modeFor, rememberModeFor, SESSION_KEY, sessionKind, setLoginMode, showsAgents, showsPve, useStoredMode } from './src/mode';
 import './src/CSS/offline-login.css';
 
-/** Sign out on the server too: an app session token (agents-only sign-in) is revoked; Proxmox tickets can't be. */
+/** Sign out on the server too: an app session token (agents-only sign-in) is revoked; for a Proxmox ticket
+ *  (which can't be revoked) the server forgets a legacy sign-in's record of it. */
 const revokeSession = () => {
-  if (localStorage.getItem('ticket')?.startsWith('LPVE:')) void api.post('/auth/logout').catch(() => undefined);
+  if (localStorage.getItem('ticket')) void api.post('/auth/logout').catch(() => undefined);
 };
 const AUTH_KEYS = ['ticket', 'csrf_token', 'username', 'role', 'user_dir', SESSION_KEY];
 

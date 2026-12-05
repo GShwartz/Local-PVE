@@ -3,6 +3,7 @@ load_dotenv()
 
 from fastapi import FastAPI, Depends, HTTPException, WebSocket, WebSocketDisconnect, Query, Body, UploadFile, File
 from contextlib import asynccontextmanager
+from datetime import timedelta
 from urllib.parse import quote_plus
 from fastapi.middleware.cors import CORSMiddleware
 from starlette.concurrency import run_in_threadpool
@@ -392,6 +393,14 @@ async def login(
     # Create / resolve user helpers directory
     user_dir = _get_or_create_user_dir(username)
 
+    # A legacy sign-in acts through the shared account: record whose ticket this is, so the backend's own
+    # role checks (agents, remote desktop) see the app account and its role (pve_lookup.legacy_caller).
+    if legacy_login:
+        try:
+            await _record_legacy_ticket(app_store, auth_response["ticket"], username)
+        except Exception as e:
+            logger.warning(f"Couldn't record the legacy sign-in: {type(e).__name__}")
+
     # Store session server-side
     try:
         await create_session(
@@ -458,10 +467,20 @@ async def _agents_only_login(login_data: LoginRequest, db: AsyncSession, app_sto
             "session": kind, "agents_only": True, "proxmox": "down" if proxmox_down else "up"}
 
 
+LEGACY_TICKET_TTL = timedelta(hours=2, minutes=5)  # Proxmox tickets live 2 h
+
+
+async def _record_legacy_ticket(app_store, ticket: str, username: str) -> None:
+    from Modules.services.pve_lookup import legacy_ticket_hash
+    now = utcnow()
+    await app_store.add_legacy_session(legacy_ticket_hash(ticket), username, now, now + LEGACY_TICKET_TTL)
+
+
 @app.post("/auth/renew")
 async def renew_auth(
     ticket: str,
     auth: AuthService = Depends(get_auth_service),
+    app_store=Depends(get_app_auth_store),
 ):
     """Trade a still-valid Proxmox ticket for a fresh one (tickets expire after 2 hours).
 
@@ -481,11 +500,23 @@ async def renew_auth(
     if len(parts) < 3 or parts[0] != "PVE" or "@" not in parts[1]:
         raise HTTPException(status_code=400, detail="Not a Proxmox ticket")
     try:
-        return await run_in_threadpool(auth.login, parts[1], ticket)
+        fresh = await run_in_threadpool(auth.login, parts[1], ticket)
     except ProxmoxUnreachable:
         raise HTTPException(status_code=503, detail="Proxmox is unreachable; the session is kept until it can renew")
     except HTTPException:
         raise HTTPException(status_code=401, detail="Ticket expired or invalid; log in again")
+    # A legacy sign-in keeps its app account on the new ticket (only while that account is still active).
+    from Modules.services.pve_lookup import legacy_caller
+    try:
+        legacy = await legacy_caller(ticket, parts[1])
+    except HTTPException:
+        raise HTTPException(status_code=401, detail="This app account is deactivated; sign in again")
+    if legacy is not None:
+        try:
+            await _record_legacy_ticket(app_store, fresh["ticket"], legacy["username"])
+        except Exception as e:
+            logger.warning(f"Couldn't carry the legacy sign-in over: {type(e).__name__}")
+    return fresh
 
 
 @app.post("/auth/refresh")

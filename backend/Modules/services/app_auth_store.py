@@ -14,7 +14,7 @@ from typing import Any, Dict, List, Optional, Tuple
 
 from sqlalchemy import delete, func, select, update
 
-from Modules.database.db_models import AppSession, AuditLog, LocalAccount, RememberedLogin
+from Modules.database.db_models import AppSession, AppUser, AuditLog, LegacySession, LocalAccount, RememberedLogin
 from Modules.services.app_auth_pure import (
     is_app_token, needs_touch, session_expiry, session_usable, token_hash, utcnow, _aware,
 )
@@ -139,6 +139,28 @@ class SqlAppAuthStore:
     async def revoke_session(self, hashed: str) -> None:
         async with self._sf() as s:
             await s.execute(update(AppSession).where(AppSession.token_hash == hashed).values(revoked=True))
+            await s.commit()
+
+    # ── legacy app_users sign-ins (tickets of the shared PROXMOX_USER account) ──
+
+    async def add_legacy_session(self, hashed: str, username: str, now: datetime, expires_at: datetime) -> None:
+        async with self._sf() as s:
+            await s.execute(delete(LegacySession).where(LegacySession.expires_at <= now))
+            await s.merge(LegacySession(ticket_hash=hashed, username=username, created_at=now, expires_at=expires_at))
+            await s.commit()
+
+    async def get_legacy_session(self, hashed: str, now: datetime) -> Optional[Dict[str, Any]]:
+        """{username, role, active} for a live row (role and active read from app_users now), else None."""
+        async with self._sf() as s:
+            r = await s.get(LegacySession, hashed)
+            if r is None or _aware(r.expires_at) <= now:
+                return None
+            u = (await s.execute(select(AppUser).where(AppUser.username == r.username))).scalar_one_or_none()
+            return {"username": r.username, "role": u.role if u else None, "active": bool(u and u.is_active)}
+
+    async def delete_legacy_session(self, hashed: str) -> None:
+        async with self._sf() as s:
+            await s.execute(delete(LegacySession).where(LegacySession.ticket_hash == hashed))
             await s.commit()
 
     async def revoke_user_sessions(self, username: str, kind: Optional[str] = None) -> int:

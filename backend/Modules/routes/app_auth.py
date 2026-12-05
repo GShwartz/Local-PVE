@@ -5,7 +5,8 @@ Rules: services/app_auth_pure.py; /login itself is in main.py.
 - GET  /auth/status              {proxmox: up|down, offline_login_days} (no auth; the login page's note)
 - GET  /auth/me                  the caller: {username, role, session: proxmox|local|offline}
 - POST /auth/mode-switch         {from, to}: audit entry `mode_switch` (Admin needs the admin role; app sessions stay in Agent mode)
-- POST /auth/logout              revokes an app session (Proxmox tickets can't be revoked; no-op for them)
+- POST /auth/logout              revokes an app session; for a Proxmox ticket it only forgets a legacy
+                                 sign-in record (Proxmox tickets themselves can't be revoked)
 - GET|POST /local-accounts, PATCH|DELETE /local-accounts/{id}, PUT /local-accounts/{id}/password   (admin)
 - DELETE /remembered-logins/{userid}   forget one remembered Proxmox login (admin)
 
@@ -106,6 +107,12 @@ async def logout(ticket: str = Query(...), store=Depends(get_app_auth_store)):
         hashed = token_hash(ticket)
         await store.revoke_session(hashed)
         forget_cached(hashed)
+    elif ticket:
+        try:
+            await store.delete_legacy_session(pve_lookup.legacy_ticket_hash(ticket))
+            pve_lookup.forget_caller(ticket)
+        except Exception:
+            pass
     return {"ok": True}
 
 
