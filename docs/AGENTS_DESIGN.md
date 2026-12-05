@@ -378,3 +378,35 @@ Offline: agent pytest (test_phase2), `check_agents.py` (212), `tsc` 0, `vite bui
 Live on the Windows 11 VM (service, exe 2.3.1) 2026-12-05 — **13/13**: firewall inbound change + restore; registry
 create/retype/read/delete (value and key); privacy flip + restore; apps.execute (notepad in the user session) + kill;
 apps.install/uninstall of a real package (jq) via winget, plus a graceful miss. All changes restored; VM cleaned up.
+
+## 11. Phase 3 — network scan, security audit (2026-12-05, built; VM run interrupted)
+### 11.1 Actions
+- `net.scan {resolve_names?}` (every OS, `agent/lpve_agent/netscan.py`) → `{subnet, self_ip, scanned, count,
+  devices:[{ip, mac, reachable, hostname, is_self}]}`. Pings the /24 around the agent's primary IPv4 (64 concurrent,
+  500 ms), then reads the ARP/neighbor table (`arp -a` / `ip neigh`); devices seen only in the ARP cache are listed
+  with `reachable:false`. Bounded to 254 hosts.
+- `security.audit` (Windows, read-only, `windows_system.security_audit`) → one PowerShell pass returning `os`
+  (name/build/uptime), `patch` (last hotfix), `firewall` (per profile), `rdp` (enabled, NLA), `defender` (AV,
+  realtime, signature age, tamper), `bitlocker` (per volume), `local_admins`, `secure_boot`, `listening_ports`
+  (non-loopback TCP listeners + process), `pending_reboot` (CBS / WindowsUpdate / PendingFileRename). Each section is
+  guarded, so a missing cmdlet yields `null` instead of failing the report; single-item lists are re-wrapped.
+  BitLocker and Secure Boot need admin, so they're `null` when run unelevated and populate as SYSTEM.
+- Cards: `NetworkScanCard` (Scan → table of IP/MAC/hostname, reachable dot), `SecurityAuditCard` (Run audit → two
+  columns with ok/warn/bad tones). The global `th, td { text-align: center }` rule in `index.css` is overridden with
+  `text-left` on the data cells.
+
+### 11.2 Verified
+Offline: agent pytest (`test_phase3`), `check_agents.py` (214), `tsc` 0, Playwright cards 20/20. Locally on the dev
+PC (read-only): `net.scan` found 17 devices on 10.0.0.0/24 with MACs in 2 s; `security.audit` returned every section.
+**VM run interrupted:** while the 2.4.0 agent was mid-scan on the VM, the VM's agent was re-enrolled into the real
+backend on port 8000 (new agent id `3507e8af`, 03:20:00), which stopped the test service. Testing stopped there to
+leave that enrollment intact. Still to confirm on the VM: the scan as SYSTEM, and the audit's admin-only sections.
+
+## 12. Backend landing page (GET /, 2026-12-05)
+A browser pointed at the server URL gets an install page instead of a 404 (`landing` in `routes/agents.py`, no auth,
+no secrets): the server URL; a token box whose JavaScript fills the commands in the page (the token is never sent);
+the exe download with version/size/build time/SHA-256 and a `Get-FileHash` check; three Windows exe options
+(double-click, the plain `lpve-agent.exe install …` command, the download-and-install one-liner), the Python and
+Linux installers with their prerequisites; how to check the install worked; uninstall. Copy buttons use
+`navigator.clipboard` in a secure context and fall back to a selected textarea + `execCommand('copy')` over plain
+http (the usual case from another machine). Check: `.claude/scripts/check_landing.py` (TestClient + Playwright, 28).

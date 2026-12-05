@@ -17,6 +17,7 @@ from __future__ import annotations
 
 import asyncio
 import hashlib
+import html
 import io
 import json
 import os
@@ -30,7 +31,7 @@ from typing import Any, Dict, List, Optional, Tuple
 from urllib.parse import unquote, urlsplit
 
 from fastapi import APIRouter, Depends, File, HTTPException, Query, Request, UploadFile, WebSocket
-from fastapi.responses import FileResponse, Response
+from fastapi.responses import FileResponse, HTMLResponse, Response
 from pydantic import BaseModel, Field
 
 from Modules.services import pve_lookup
@@ -480,6 +481,194 @@ async def installer(os_name: str):
         data = data.replace(b"\r\n", b"\n")  # a CRLF checkout would break bash
     return Response(data, media_type="text/plain; charset=utf-8",
                     headers={"Content-Disposition": f'attachment; filename="{name}"'})
+
+
+_LANDING_CSS = """
+body{font:15px/1.5 system-ui,sans-serif;max-width:54rem;margin:2rem auto;padding:0 1rem}
+h1{margin-bottom:.25rem}
+h2{margin-top:2rem;padding-bottom:.25rem;border-bottom:1px solid #8884}
+h3{margin:1.25rem 0 .25rem;font-size:1rem}
+pre{flex:1;white-space:pre-wrap;word-break:break-all;margin:0;padding:.75rem;border:1px solid #8884;border-radius:6px}
+.cmd{display:flex;gap:.5rem;align-items:flex-start;margin:.5rem 0 1rem}
+button,input{font:inherit;color:inherit;background:transparent;border:1px solid #8888;border-radius:6px}
+button{padding:.4rem .8rem;cursor:pointer;min-width:5.5rem}
+input{padding:.4rem .6rem;width:min(100%,30rem)}
+button:focus-visible,input:focus-visible,a:focus-visible{outline:2px solid #3b82f6;outline-offset:2px}
+.note{border-inline-start:4px solid #d97706;padding:.1rem .9rem;margin:.75rem 0}
+.muted{opacity:.75;font-size:.92em}
+.ok{color:#15803d}
+.err{color:#b91c1c}
+@media (prefers-color-scheme: dark){.ok{color:#4ade80}.err{color:#f87171}}
+.sr-only{position:absolute;width:1px;height:1px;overflow:hidden;clip-path:inset(50%);white-space:nowrap}
+"""
+
+_LANDING_JS = r"""
+(function () {
+  var PH = document.body.getAttribute('data-placeholder');
+  var input = document.getElementById('token');
+  var msg = document.getElementById('token-msg');
+  var status = document.getElementById('copy-status');
+  var cmds = Array.prototype.slice.call(document.querySelectorAll('pre[data-template]'));
+
+  function fill() {
+    var t = input.value.trim();
+    if (t && !/^[A-Za-z0-9._~-]+$/.test(t)) {
+      msg.textContent = 'That does not look like an enrollment token (letters, digits and - _ . ~ only).';
+      msg.className = 'err';
+      t = '';
+    } else {
+      msg.textContent = t ? 'Token filled into the commands below. It stays in this page and is not sent anywhere.' : '';
+      msg.className = t ? 'ok' : '';
+    }
+    cmds.forEach(function (pre) {
+      var tpl = pre.getAttribute('data-template');
+      pre.textContent = t ? tpl.split(PH).join(t) : tpl;
+    });
+  }
+  input.addEventListener('input', fill);
+
+  function announce(text) {
+    status.textContent = '';
+    setTimeout(function () { status.textContent = text; }, 50);
+  }
+
+  // This page is usually opened over plain http from another machine, which browsers do not treat as a
+  // secure context, so navigator.clipboard is missing there: fall back to selecting a textarea + execCommand.
+  function fallbackCopy(text) {
+    var ta = document.createElement('textarea');
+    ta.value = text;
+    ta.setAttribute('readonly', '');
+    ta.style.position = 'fixed';
+    ta.style.top = '-1000px';
+    document.body.appendChild(ta);
+    ta.select();
+    var ok = false;
+    try { ok = document.execCommand('copy'); } catch (e) { ok = false; }
+    document.body.removeChild(ta);
+    return ok;
+  }
+
+  function done(btn, label, ok) {
+    var old = btn.getAttribute('data-text') || btn.textContent;
+    btn.setAttribute('data-text', old);
+    btn.textContent = ok ? 'Copied' : 'Copy failed';
+    announce(ok ? label + ' copied.' : 'Copy failed: select the text and press Ctrl+C.');
+    setTimeout(function () { btn.textContent = old; }, 1600);
+  }
+
+  document.addEventListener('click', function (ev) {
+    var btn = ev.target.closest ? ev.target.closest('button[data-copy]') : null;
+    if (!btn) return;
+    var target = document.getElementById(btn.getAttribute('data-copy'));
+    var text = target ? target.textContent : '';
+    var label = btn.getAttribute('data-label') || 'Text';
+    if (window.isSecureContext && navigator.clipboard && navigator.clipboard.writeText) {
+      navigator.clipboard.writeText(text).then(
+        function () { done(btn, label, true); },
+        function () { done(btn, label, fallbackCopy(text)); });
+    } else {
+      done(btn, label, fallbackCopy(text));
+    }
+  });
+})();
+"""
+
+
+def _fmt_mb(size: Any) -> str:
+    try:
+        return f"{int(size) / (1024 * 1024):.1f} MB"
+    except (TypeError, ValueError):
+        return "? MB"
+
+
+@router.get("/", response_class=HTMLResponse, include_in_schema=False)
+async def landing(request: Request):
+    """The backend has no UI. A browser pointed at the server URL (http://<host>:8000) lands here instead of a bare
+    404: the server URL, download links and the install commands for each OS, with a token box that fills the
+    commands in the browser (the token never reaches the server), copy buttons that also work over plain http,
+    how to check an install and how to uninstall. No auth and no secrets, like the installers."""
+    hint = await _server_url_hint(request)
+    cmds = _install_commands(hint)
+    exe = await _exe_info()
+    esc = html.escape
+
+    def block(cid: str, label: str, text: str, templated: bool = True) -> str:
+        # Templated blocks carry the original command (with the token placeholder) for the token box to refill.
+        tpl = f' data-template="{esc(text, quote=True)}"' if templated else ""
+        return (f'<div class="cmd"><pre id="{cid}"{tpl}>{esc(text)}</pre>'
+                f'<button type="button" data-copy="{cid}" data-label="{esc(label, quote=True)}" '
+                f'aria-label="Copy the {esc(label, quote=True)}">Copy</button></div>')
+
+    if exe:
+        sha = str(exe.get("sha256") or "")
+        built = f" · built {esc(str(exe['built_at']))}" if exe.get("built_at") else ""
+        exe_section = (
+            f'<p><a href="{esc(EXE_URL_PATH)}" download>Download {EXE_NAME}</a> '
+            f'<span class="muted">v{esc(str(exe.get("version") or "?"))} · {_fmt_mb(exe.get("size"))}{built}</span></p>'
+            '<div class="note"><p>The exe is not code-signed and this page is plain HTTP, so the browser may warn that the '
+            'download is not secure or not commonly downloaded (choose to keep it), and SmartScreen may stop the first run '
+            '(More info → Run anyway). To check the file, run this in PowerShell; it should print <code>True</code>:</p></div>'
+            + block("cmd-hash", "checksum command",
+                    f'(Get-FileHash "$env:USERPROFILE\\Downloads\\{EXE_NAME}").Hash -eq \'{sha}\'', templated=False)
+            + f'<p class="muted">SHA-256: <code>{esc(sha)}</code></p>'
+            '<h3>Option A: double-click</h3>'
+            '<p>Run the downloaded exe. It asks for administrator rights, then for the server URL and the token '
+            '(steps 1 and 2 above), and installs itself as the <code>LPVEAgent</code> service.</p>'
+            '<h3>Option B: from an administrator prompt, in the folder with the exe</h3>'
+            + block("cmd-exe", "exe install command", f".\\{EXE_NAME} {cmds['windows_exe_args']}")
+            + '<h3>Option C: download and install in one go (administrator PowerShell)</h3>'
+            + block("cmd-exe-oneliner", "download-and-install command", cmds["windows_exe_command"])
+        )
+    else:
+        exe_section = ("<p>The Windows exe has not been built on this server (run <code>agent/build_exe.ps1</code> "
+                       "on the server), so use the Python installer below.</p>")
+
+    body = (
+        f'<body data-placeholder="{esc(TOKEN_PLACEHOLDER, quote=True)}">'
+        '<h1>Local-PVE agent</h1>'
+        '<p class="muted">Install the Local-PVE agent on this machine. If you can open this page from the machine, '
+        'the agent can reach the server.</p>'
+        '<h2>1. Server URL</h2>'
+        + block("server-url", "server URL", hint, templated=False)
+        + '<h2>2. Enrollment token</h2>'
+        '<p>Create one in the Local-PVE app, on its <strong>Agents</strong> page, on the computer that runs the app. '
+        'Tokens are single-use and expire (24 hours by default). Paste it here to fill it into the commands below; '
+        'it stays in this page and is not sent anywhere.</p>'
+        '<label for="token">Token</label><br>'
+        '<input id="token" name="token" autocomplete="off" spellcheck="false" autocapitalize="off" '
+        'placeholder="Paste the enrollment token">'
+        '<p id="token-msg" aria-live="polite"></p>'
+        '<h2>3. Install</h2>'
+        '<h3>Windows: lpve-agent.exe (recommended, no Python needed)</h3>'
+        + exe_section
+        + '<h3>Windows with Python</h3>'
+        '<p class="muted">Run in an administrator PowerShell. Needs Python 3.11 or newer; the installer gets Python '
+        'through winget if it is missing.</p>'
+        + block("cmd-win-py", "Windows Python install command", cmds["windows_command"])
+        + '<h3>Linux</h3>'
+        '<p class="muted">Runs as root (<code>sudo</code>). Needs python3 3.11 or newer and systemd; the installer adds '
+        '<code>python3-venv</code> through apt if it is missing.</p>'
+        + block("cmd-linux", "Linux install command", cmds["linux_command"])
+        + '<h2>4. Check that it worked</h2><ul>'
+        '<li>The machine shows as <strong>online</strong> on the app\'s Agents page within a few seconds.</li>'
+        '<li>Windows: <code>sc query LPVEAgent</code> shows <code>RUNNING</code>. Log: '
+        '<code>C:\\ProgramData\\LocalPVE-Agent\\agent.log</code></li>'
+        '<li>Linux: <code>systemctl status lpve-agent</code>. Log: <code>/var/log/lpve-agent.log</code></li>'
+        '<li>"credentials rejected" in the log means the agent was deleted or disabled in the app: '
+        'install again with a new token.</li></ul>'
+        '<h2>Uninstall</h2><ul>'
+        f'<li>Exe: <code>"C:\\Program Files\\LocalPVE-Agent\\{EXE_NAME}" uninstall</code> (administrator prompt)</li>'
+        '<li>Windows with Python: <code>install-windows.ps1 -Uninstall</code> (administrator PowerShell)</li>'
+        '<li>Linux: <code>sudo bash install-linux.sh --uninstall</code></li></ul>'
+        '<p>Then remove the agent on the app\'s Agents page as well.</p>'
+        '<p id="copy-status" class="sr-only" role="status" aria-live="polite"></p>'
+        f'<script>{_LANDING_JS}</script></body>'
+    )
+    page = ('<!DOCTYPE html><html lang="en"><head><meta charset="utf-8">'
+            '<meta name="viewport" content="width=device-width, initial-scale=1">'
+            '<meta name="color-scheme" content="light dark"><title>Install the Local-PVE agent</title>'
+            f'<style>{_LANDING_CSS}</style></head>' + body + '</html>')
+    return HTMLResponse(page)
 
 
 @router.get(EXE_URL_PATH)
