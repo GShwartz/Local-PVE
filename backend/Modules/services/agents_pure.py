@@ -204,6 +204,7 @@ WINDOWS_ONLY = {
     "firewall.get", "firewall.set", "registry.get", "registry.set", "registry.delete",
     "privacy.get", "privacy.set", "apps.list", "apps.install", "apps.uninstall", "apps.execute",
     "security.audit",  # Phase 3
+    "rdp.tunnel",  # Remote Desktop (agent 2.6.0); started only by services/desktop_gateway.py
 }
 ACTIONS = {
     "ping", "sysinfo", "processes.list", "processes.kill", "power.reboot", "shell.run",
@@ -223,6 +224,8 @@ COMMAND_MAX_CHARS = 8000  # the agent's own cap (PowerShell -EncodedCommand with
 _SHA256_RE = re.compile(r"^[0-9a-fA-F]{64}$")
 _VERSION_RE = re.compile(r"^[0-9A-Za-z][0-9A-Za-z.+_-]{0,31}$")
 _KB_ID_RE = re.compile(r"^[A-Za-z0-9._-]{1,64}$")
+_RDP_SESSION_ID_RE = re.compile(r"^[A-Za-z0-9_-]{16,64}$")   # docs/REMOTE_DESKTOP_DESIGN.md §16.1
+_RDP_TOKEN_RE = re.compile(r"^[A-Za-z0-9_-]{32,128}$")
 
 
 def _int(params: Dict[str, Any], key: str, default: Optional[int], lo: int, hi: int) -> Optional[int]:
@@ -454,7 +457,17 @@ def validate_action(action: Any, params: Any, agent_os: Optional[str],
             raise ParamError("kb_ids must be a list of update ids")
         return {"kb_ids": ids}
     if action == "rdp.enable":
-        return {"include_current_user": _bool(p, "include_current_user", True)}
+        out = {"include_current_user": _bool(p, "include_current_user", True)}
+        if p.get("firewall") is not None:  # agent 2.6.0; the agent's own default is true
+            out["firewall"] = _bool(p, "firewall", True)
+        return out
+    if action == "rdp.tunnel":
+        sid, token = p.get("session_id"), p.get("token")
+        if not isinstance(sid, str) or not _RDP_SESSION_ID_RE.match(sid):
+            raise ParamError("session_id is invalid")
+        if not isinstance(token, str) or not _RDP_TOKEN_RE.match(token):
+            raise ParamError("token is invalid")
+        return {"session_id": sid, "token": token}
     if action == "startup.set":
         enabled = _bool(p, "enabled", None)
         if enabled is None:
@@ -476,6 +489,7 @@ _AGENT_DEADLINES_S = {
     "firewall.get": 60, "firewall.set": 60, "registry.get": 60, "registry.set": 60, "registry.delete": 60,
     "privacy.get": 60, "privacy.set": 60, "apps.list": 120, "apps.install": 1800, "apps.uninstall": 1800,
     "apps.execute": 60, "security.audit": 150,
+    "rdp.tunnel": 0,  # the agent's own is 25 s and ends at pairing; the backend waits 30 s in total (below)
 }
 
 
@@ -492,6 +506,8 @@ def action_deadline_s(action: str, params: Dict[str, Any]) -> float:
         return 7200.0
     if action == "winupdate.status":
         return 300.0
+    if action == "rdp.tunnel":
+        return 30.0
     if action in _AGENT_DEADLINES_S:
         return float(_AGENT_DEADLINES_S[action]) + 30.0
     return DEFAULT_DEADLINE_S
@@ -510,6 +526,8 @@ def audit_details(agent_id: str, action: str, params: Dict[str, Any]) -> Dict[st
         d["version"] = params.get("version")
     elif action in ("startup.set", "winupdate.run", "power.reboot", "rdp.enable", "anydesk.launch"):
         d["params"] = params
+    elif action == "rdp.tunnel":
+        d["session_id"] = params.get("session_id")  # never the token
     return d
 
 

@@ -199,6 +199,7 @@ from Modules.routes.pve_users import router as pve_users_router, get_user_admin_
 from Modules.routes.agents import router as agents_router
 from Modules.routes.ssh import router as ssh_router
 from Modules.routes.app_auth import router as app_auth_router
+from Modules.routes.desktop import router as desktop_router
 from Modules.services.pve_users import UserPayloadError, display_name, to_userid
 # from Modules.routes.console_ws import router as console_ws_router  # Conflicts with main.py WebSocket
 app.include_router(console_router)
@@ -208,6 +209,7 @@ app.include_router(pve_users_router)
 app.include_router(agents_router)   # Local-PVE agents (docs/AGENTS_DESIGN.md §4)
 app.include_router(ssh_router)      # Remote SSH relay (§4.4)
 app.include_router(app_auth_router) # sign-in without Proxmox, mode-switch audit, local accounts
+app.include_router(desktop_router)  # Remote Desktop (docs/REMOTE_DESKTOP_DESIGN.md §16)
 # app.include_router(console_ws_router)
 
 # Dependency providers

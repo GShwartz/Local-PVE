@@ -926,6 +926,8 @@ async def delete_agent(agent_id: str, caller=Depends(require_admin), store=Depen
 @router.post("/agents/{agent_id}/actions")
 async def run_action(agent_id: str, body: ActionRequest, caller=Depends(require_admin),
                      store=Depends(get_agent_store)):
+    if body.action == "rdp.tunnel":
+        raise HTTPException(status_code=400, detail="rdp.tunnel is started by the desktop routes only")
     agent = await _get_agent_or_404(store, agent_id)
     params = dict(body.params or {})
     if body.action == "agent.update" and not all(params.get(k) for k in ("url", "sha256", "version")):

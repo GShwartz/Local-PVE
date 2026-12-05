@@ -313,6 +313,22 @@ class AppSession(Base):
     revoked: Mapped[bool] = mapped_column(Boolean, nullable=False, default=False)
 
 
+# ── 13. rdp_cert_pins ────────────────────────────────────────────────────────
+class RdpCertPin(Base):
+    """Remote Desktop certificate pins (docs/REMOTE_DESKTOP_DESIGN.md §16.5.7): the target's RDP leaf certificate
+    SHA-256, pinned on first use; a different certificate later is refused until an admin trusts it.
+    A new table, so create_all adds it."""
+    __tablename__ = "rdp_cert_pins"
+
+    target_key: Mapped[str] = mapped_column(String(160), primary_key=True, comment="agent:<uuid> | vm:<node>/<vmid>")
+    sha256: Mapped[str] = mapped_column(String(64), nullable=False, comment="lower-case hex of the leaf DER")
+    subject: Mapped[Optional[str]] = mapped_column(String(256), nullable=True, comment="leaf subject CN")
+    first_seen: Mapped[datetime] = mapped_column(DateTime(timezone=True), nullable=False, server_default=func.now())
+    last_seen: Mapped[Optional[datetime]] = mapped_column(DateTime(timezone=True), nullable=True)
+    trusted_by: Mapped[Optional[str]] = mapped_column(String(128), nullable=True, comment="null = first use")
+    trusted_at: Mapped[Optional[datetime]] = mapped_column(DateTime(timezone=True), nullable=True)
+
+
 # ── Future owned-entity template ──────────────────────────────────────────────
 # To add a new user-owned feature (e.g. apps, containers, networks):
 #

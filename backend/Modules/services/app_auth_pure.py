@@ -219,6 +219,7 @@ class FailureThrottle:
 APP_SESSION_PREFIXES = (
     "/agents", "/agent-settings", "/user/preferences", "/audit-log", "/local-accounts",
     "/remembered-logins", "/auth/renew", "/auth/logout", "/auth/mode-switch", "/auth/status", "/auth/me",
+    "/desktop",  # Remote Desktop: agent targets only for app sessions (VM targets answer 403 needs_proxmox)
 )
 APP_SESSION_EXACT = {"/users"}  # the legacy app-account list (DB only)
 

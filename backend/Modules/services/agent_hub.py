@@ -240,6 +240,9 @@ class AgentHub:
                 err = msg.get("error") if isinstance(msg.get("error"), dict) else {}
                 code = str(err.get("code") or "failed")
                 error = {"code": code, "message": str(err.get("message") or code)}
+                sessions = err.get("sessions")
+                if isinstance(sessions, list):  # rdp.tunnel `session_active`: who blocks (≤ 20 kept)
+                    error["sessions"] = [s for s in sessions[:20] if isinstance(s, dict)]
                 status = code if code in ("cancelled", "timeout") else "error"
                 job.finish(status, error=error)
 
