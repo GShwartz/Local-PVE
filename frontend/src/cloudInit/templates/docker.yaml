@@ -10,7 +10,7 @@
 # It is delivered as Cloud-Init vendor data, so the login user, password and SSH key set in
 # Proxmox still apply. Progress log inside the VM: /var/log/lpve-app.log
 #
-# @var DOCKER_USER  | ident? | Docker user       |     | Added to the docker group. Empty = the VM's first user (the image's default user, such as ubuntu or debian).
+# @var DOCKER_USER  | ident? | Docker user       |     | Added to the docker group. Empty = the VM's login user (Deploy App's Login user, else the image's own user).
 # @var LOG_MAX_SIZE | size   | Log size per file | 10m | Container logs rotate at this size (3 files kept), such as 10m or 50m.
 
 package_update: true

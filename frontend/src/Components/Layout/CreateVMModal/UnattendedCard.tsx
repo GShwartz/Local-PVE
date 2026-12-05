@@ -28,9 +28,9 @@ export const initialUnattended = (): UnattendedState => ({
   keyboard: 'us', edition: '', productKey: '', rdp: true,
 });
 
-const LINUX_USER = /^[a-z_][a-z0-9_-]{0,31}$/;
+export const LINUX_USER = /^[a-z_][a-z0-9_-]{0,31}$/;
 const WIN_USER = /^[A-Za-z0-9][A-Za-z0-9._-]{0,19}$/;
-const SSH_KEY = /^(ssh-(rsa|ed25519|dss)|ecdsa-sha2-nistp(256|384|521)|sk-(ssh-ed25519|ecdsa-sha2-nistp256)@openssh\.com) [A-Za-z0-9+/]+={0,3}( [A-Za-z0-9 ._@:+=-]{0,200})?$/;
+export const SSH_KEY = /^(ssh-(rsa|ed25519|dss)|ecdsa-sha2-nistp(256|384|521)|sk-(ssh-ed25519|ecdsa-sha2-nistp256)@openssh\.com) [A-Za-z0-9+/]+={0,3}( [A-Za-z0-9 ._@:+=-]{0,200})?$/;
 
 /** Problems that block Deploy (the backend checks the same rules again). */
 export const unattendedProblems = (ua: UnattendedState, os: IsoOsInfo | null | undefined): Record<string, string> => {

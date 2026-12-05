@@ -1,4 +1,4 @@
-import { useState } from 'react';
+import { useEffect, useRef, useState } from 'react';
 import { useMutation } from '@tanstack/react-query';
 import api from '../../api';
 import { Plus, Trash2, X, Zap } from 'lucide-react';
@@ -7,6 +7,7 @@ import { useDraggable } from '../../hooks/useDraggable';
 import { appTemplateFor, EXAMPLE_CI_TEMPLATES, loadUserCiTemplates, templateScript } from '../../cloudInit/appTemplates';
 import { useTemplateVars } from '../../cloudInit/useTemplateVars';
 import TemplateVariablesForm from '../../cloudInit/TemplateVariablesForm';
+import DeployLoginFields, { EMPTY_LOGIN, imageUserFor, loginProblems, type DeployLogin } from './DeployLoginFields';
 
 // ── Types ──────────────────────────────────────────────────────────────────────────────────
 
@@ -192,6 +193,13 @@ const DeployAppModal = ({ isOpen, closeModal, auth, node, queryClient, addAlert 
   const [ciTemplateId, setCiTemplateId] = useState('');
   const [powerOn,      setPowerOn]      = useState(true);
 
+  // Login (Cloud-Init user, password, SSH key). Kept while switching apps; cleared when the dialog closes.
+  const [login, setLoginState] = useState<DeployLogin>(EMPTY_LOGIN);
+  const setLogin = (patch: Partial<DeployLogin>) => setLoginState(prev => ({ ...prev, ...patch }));
+  const loginFormRef = useRef<HTMLFormElement>(null);
+  // However the dialog closes (Cancel, ✕ or a successful deploy), the password and key don't outlive it.
+  useEffect(() => { if (!isOpen) setLoginState(EMPTY_LOGIN); }, [isOpen]);
+
   // Hardware
   const [cpus, setCpus] = useState(2);
   const [ram,  setRam]  = useState(2048);
@@ -276,6 +284,13 @@ const DeployAppModal = ({ isOpen, closeModal, auth, node, queryClient, addAlert 
     if (!selectedApp) { addAlert('Select an application to deploy.', 'error'); return; }
     if (!vmName.trim()) { addAlert('Enter a VM name.', 'error'); return; }
 
+    if (Object.keys(loginProblems(login)).length > 0) {
+      // A submit attempt marks the bad fields and focuses the first one.
+      loginFormRef.current?.requestSubmit();
+      addAlert('Fix the login settings first.', 'error');
+      return;
+    }
+
     let user_data: string | undefined;
     if (script.trim()) {
       const filled = tv.fill();
@@ -287,6 +302,9 @@ const DeployAppModal = ({ isOpen, closeModal, auth, node, queryClient, addAlert 
       vmCreate: {
         name: vmName.trim(), cpus, ram, source: baseOS, uefi: false,
         disk_size: diskSizeGb,
+        ci_user: login.user || undefined,
+        password: login.password || undefined,
+        ssh_key: login.sshKey.trim() || undefined,
         ...(user_data ? { user_data } : {}),
       },
       node: selectedNode,
@@ -297,7 +315,7 @@ const DeployAppModal = ({ isOpen, closeModal, auth, node, queryClient, addAlert 
   const handleClose = () => {
     resetPosition();
     setSelectedAppId(null); setVmName(''); setBaseOS('');
-    setCiTemplateId(''); setPowerOn(true);
+    setCiTemplateId(''); setPowerOn(true); setLoginState(EMPTY_LOGIN);
     setCpus(2); setRam(2048); setDiskSizeGb(20);
     setExtraDisks([]); setNics([{ model: 'virtio', bridge: 'vmbr0' }]);
     setNewAppName(''); setNewAppBaseOS(osList[0] ?? ''); setNewAppCiTemplate('');
@@ -433,6 +451,15 @@ const DeployAppModal = ({ isOpen, closeModal, auth, node, queryClient, addAlert 
                     {scriptOs.length > 0 && baseOS && !scriptOs.includes(baseOS) && (
                       <p className="lp-civ-note mt-2">This script is written for {scriptOs.join(', ')}.</p>
                     )}
+                  </div>
+
+                  <div className="pt-2 border-t border-gray-100">
+                    <DeployLoginFields
+                      value={login}
+                      onChange={setLogin}
+                      imageUser={imageUserFor(baseOS)}
+                      formRef={loginFormRef}
+                    />
                   </div>
 
                   {tv.meta.vars.length > 0 && (

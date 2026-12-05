@@ -23,6 +23,9 @@
 .lp-civ-input:focus-visible { @apply outline-none ring-2 ring-blue-500/30 border-blue-500; }
 .lp-civ-input::placeholder { @apply text-gray-400; }
 
+.lp-civ-wide { grid-column: 1 / -1; }
+.lp-civ-textarea { @apply font-mono text-[11px]; resize: vertical; min-height: 4.5rem; }
+
 .lp-civ-secret { position: relative; display: flex; }
 .lp-civ-secret .lp-civ-input { padding-right: 2.25rem; }
 .lp-civ-show {

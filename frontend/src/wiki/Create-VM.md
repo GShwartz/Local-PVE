@@ -60,7 +60,7 @@ The app waits while Proxmox imports the disk, grows it and starts the VM, then r
 
 The app comes with one ready Cloud-Init script for each app in **Deploy App**: Nginx, Caddy, PostgreSQL, MySQL, MariaDB, Redis, Docker, K3s, GitLab Runner, Grafana, Prometheus, Pi-hole and Nextcloud. You only fill in a few values; the rest of the script is done.
 
-- **Deploy App:** pick an app. Its values appear under **App settings** with sensible defaults (ports, names, networks). Passwords and tokens are always empty: type your own. **Show the Cloud-Init script** shows the finished script, with passwords hidden.
+- **Deploy App:** pick an app and set how you sign in under **Login**. The app's values appear under **App settings** with sensible defaults (ports, names, networks). Passwords and tokens are always empty: type your own. **Show the Cloud-Init script** shows the finished script, with passwords hidden.
 - **Create VM:** in **Optional configuration → Deployment script**, the scripts are listed under **Examples**. Picking one shows its values under **Script settings**.
 - **Integrations → Cloud-Init Template Builder:** the scripts are listed under **Examples**. **Copy to my templates** makes your own copy that you can change freely.
 
@@ -78,7 +78,7 @@ The parts are: the name, the kind, the label, the default and a help text. Kinds
 Good to know:
 
 - The scripts are written for Ubuntu Server 24.04 and 22.04 and Debian 12 (MySQL: Ubuntu only). Deploy App says so if you pick another system.
-- They are delivered as Cloud-Init *vendor data*, so the login user, password and SSH key from Proxmox still apply. Deploy App doesn't set a login yet: use **Create VM** with a script from **Examples** when you need to sign in to the VM.
+- They are delivered as Cloud-Init *vendor data*, so the login user, password and SSH key still apply. In **Deploy App**, set them under **Login**: a password, an SSH public key, or both (one of them is required, since a cloud image has no other way in). Leave **User** empty for the image's own user (`ubuntu` or `debian`); it gets sudo.
 - Inside the VM, each script logs to `/var/log/lpve-app.log`. Scripts that hold a password delete themselves when done; Cloud-Init keeps its own copy, readable by root only.
 
 ## From an ISO
