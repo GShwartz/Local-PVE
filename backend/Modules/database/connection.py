@@ -12,11 +12,16 @@ DATABASE_URL = os.getenv("DATABASE_URL")
 if not DATABASE_URL:
     raise RuntimeError("DATABASE_URL environment variable is not set")
 
+# Pool size, overflow, timeout and recycle come from Settings → Database (backend/db_settings.json, env vars
+# DB_POOL_* win; services/db_settings_store.py). Read once here, so a change applies on the next start.
+from Modules.services.db_settings_store import effective_pool, engine_kwargs  # noqa: E402
+
+ACTIVE_POOL = effective_pool()
+
 engine = create_async_engine(
     DATABASE_URL,
     echo=False,
-    pool_size=5,
-    max_overflow=10,
+    **engine_kwargs(ACTIVE_POOL),
     pool_pre_ping=True,  # validates connections before checkout; handles stale TCP to remote host
 )
 

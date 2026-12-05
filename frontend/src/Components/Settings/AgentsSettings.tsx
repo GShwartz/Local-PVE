@@ -189,7 +189,7 @@ const watcherFromDraft = (w: WatcherDraft): ScreenshotWatcherConfig => ({
  * with :user-invalid, which matches only after the user left a field or tried to save. One polite live region
  * announces a new error on blur; after a failed save the browser focuses the first invalid field instead.
  */
-const useUserInvalidAria = (form: RefObject<HTMLFormElement>, announcer: RefObject<HTMLDivElement>) => {
+export const useUserInvalidAria = (form: RefObject<HTMLFormElement>, announcer: RefObject<HTMLDivElement>) => {
   useEffect(() => {
     const root = form.current;
     if (!root) return;

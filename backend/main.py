@@ -150,7 +150,10 @@ async def lifespan(app: FastAPI):
     await validate_db_connection()  # abort early with a clear message if DB is unreachable
     await init_db()                 # creates all tables on first run
     _check_image_paths()            # warn if qcow2 / ISO directories are missing
+    from Modules.services.db_retention import retention_loop
+    retention = asyncio.create_task(retention_loop())  # Settings → Database retention: 2 min after start, every 6 h
     yield
+    retention.cancel()
     await close_db()                # disposes connection pool on shutdown
 
 app = FastAPI(title="Proxmox Controller API", lifespan=lifespan)
@@ -211,6 +214,8 @@ app.include_router(agents_router)   # Local-PVE agents (docs/AGENTS_DESIGN.md §
 app.include_router(ssh_router)      # Remote SSH relay (§4.4)
 app.include_router(app_auth_router) # sign-in without Proxmox, mode-switch audit, local accounts
 app.include_router(desktop_router)  # Remote Desktop (docs/REMOTE_DESKTOP_DESIGN.md §16)
+from Modules.routes.db_settings import router as db_settings_router
+app.include_router(db_settings_router)  # Settings → Database (sizing, pool, retention)
 # app.include_router(console_ws_router)
 
 # Dependency providers

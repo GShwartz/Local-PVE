@@ -1,10 +1,11 @@
 import { useState, type ReactNode } from 'react';
-import { Server, Database, ShieldAlert, Save, RefreshCw, Check, Network, Plus, Trash2, Download, Palette, Sun, Moon, Monitor, type LucideIcon } from 'lucide-react';
+import { Server, ShieldAlert, Save, RefreshCw, Check, Network, Plus, Trash2, Download, Palette, Sun, Moon, Monitor, type LucideIcon } from 'lucide-react';
 import { setSchemePreference, useColorScheme, type SchemePreference } from '../../theme';
 import AddNodeModal from './AddNodeModal';
 import AddDatastoreModal from './AddDatastoreModal';
 import { showsAgents, showsPve, useLoginMode } from '../../mode';
 import AgentsSettings from './AgentsSettings';
+import DatabaseSettings from './DatabaseSettings';
 
 interface SettingsViewProps {
   addAlert: (message: string, type: string) => void;
@@ -242,23 +243,6 @@ const SettingsView = ({ addAlert }: SettingsViewProps) => {
               </button>
             </Field>
           </Section>}
-
-          {/* Database */}
-          <Section title="Database" icon={Database}>
-            <Field
-              label="Tables"
-              description="Managed automatically by SQLAlchemy on startup"
-              stacked
-            >
-              <div className="flex flex-wrap gap-1.5">
-                {['app_users', 'audit_log', 'vm_metadata', 'user_sessions', 'disk_metadata'].map(t => (
-                  <span key={t} className="text-xs font-mono bg-indigo-50 text-indigo-600 px-2 py-0.5 rounded border border-indigo-100">
-                    {t}
-                  </span>
-                ))}
-              </div>
-            </Field>
-          </Section>
         </div>
 
         {/* Right column */}
@@ -365,6 +349,9 @@ const SettingsView = ({ addAlert }: SettingsViewProps) => {
           </Section>
         </div>
       </div>
+
+      {/* Database: sizing estimate, backend pool, history clean-up, PostgreSQL settings (DatabaseSettings.tsx) */}
+      <DatabaseSettings addAlert={addAlert} />
 
       {/* Agents: action defaults, global and per agent (AgentsSettings.tsx) */}
       {agents && <AgentsSettings addAlert={addAlert} />}

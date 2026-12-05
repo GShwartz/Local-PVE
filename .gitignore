@@ -45,3 +45,6 @@ docs/handsoffweb-client
 
 # In-house dev infrastructure (CA, DNS ... on the Portainer VM); kept out of the repo
 docs/in-house-tools/
+
+# Settings → Database (written by the backend; machine-specific)
+backend/db_settings.json
