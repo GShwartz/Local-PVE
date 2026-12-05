@@ -42,3 +42,6 @@ shared/*
 docs/info.txt
 docs/iso-updates
 docs/handsoffweb-client
+
+# In-house dev infrastructure (CA, DNS ... on the Portainer VM); kept out of the repo
+docs/in-house-tools/
