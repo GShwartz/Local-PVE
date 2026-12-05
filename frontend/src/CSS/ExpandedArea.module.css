@@ -44,6 +44,150 @@
 .card {
   position: relative;
   scroll-margin: 1.5rem;
+  /* A card's narrowest usable width (ExpandedCard.minWidth), never wider than the line. */
+  min-width: min(var(--card-min, 280px), 100%);
+}
+
+/* ── Card widths (ExpandedCards.tsx) ──
+   The cards share a wrapping flex line, so a card too wide for what is left of its line moves
+   down to the next one: no overlap, no sideways scroll. A card without a saved width keeps the
+   automatic width (.column: shares its line; .fullRow: the whole line). A saved width is a span
+   of twelfths of the line (--card-span: 3, 4, 6, 8, 9 or 12), counted so that spans adding up
+   to 12 fill a line exactly with the gaps between them (the 0.1px absorbs rounding). */
+.cardsScroll {
+  --cards-gap: 1.5rem;
+  gap: var(--cards-gap);
+}
+.card[data-span] {
+  flex: 0 1 calc((100% + var(--cards-gap)) * var(--card-span) / 12 - var(--cards-gap) - 0.1px);
+  max-width: 100%;
+}
+
+/* Wrapper of the card's own content: no box of its own while shown, so the content stays the
+   card's flex child exactly as before; hidden (but mounted, so it keeps its state) when the
+   card is minimized. */
+.cardBody {
+  display: contents;
+}
+.cardBody[hidden] {
+  display: none;
+}
+
+/* A minimized card: its title only, as tall as that (not stretched to its line). */
+.card[data-minimized] {
+  align-self: flex-start;
+  padding-bottom: 0.875rem;
+}
+.miniHeader {
+  display: flex;
+  align-items: center;
+  min-height: 1.75rem;
+  padding-right: 2.5rem; /* clear of the toggle */
+}
+
+/* Minimize / expand (wide cards only): in the card's top padding at the right, like the grip;
+   beside the title while minimized. */
+.minToggle {
+  position: absolute;
+  top: 0.125rem;
+  right: 0.75rem;
+  z-index: 2;
+  display: grid;
+  place-items: center;
+  width: 2rem;
+  height: 1.125rem;
+  border-radius: 9999px;
+  color: var(--lp-gray-400);
+  transition: background-color 150ms, color 150ms;
+}
+.minToggle:is(:hover, :focus-visible) {
+  @apply bg-gray-200 text-gray-700;
+}
+.minToggle:focus-visible {
+  outline: 2px solid #3b82f6;
+  outline-offset: 1px;
+}
+.card[data-minimized] .minToggle {
+  top: 1.25rem; /* level with the title line */
+  height: 1.75rem;
+  width: 2rem;
+  @apply bg-gray-200 text-gray-700;
+}
+.card[data-minimized] .minToggle:hover {
+  @apply bg-gray-300;
+}
+
+/* Width handle: a slider on the card's right edge, in the gap beside the border (so it never
+   covers the card's own controls or scrollbars). Faint until the card is hovered, brighter on
+   its own hover, focus or while dragged. */
+.resizeHandle {
+  position: absolute;
+  top: 0.75rem;
+  bottom: 0.75rem;
+  right: -0.8125rem;
+  width: 0.75rem;
+  z-index: 3;
+  display: grid;
+  place-items: center;
+  border-radius: 9999px;
+  cursor: ew-resize;
+  touch-action: pan-y; /* horizontal drags resize; vertical ones still scroll on touch */
+  -webkit-user-select: none;
+  user-select: none;
+}
+.resizeHandle::before {
+  content: '';
+  width: 4px;
+  height: min(2.75rem, 70%);
+  min-height: 1rem;
+  border-radius: 9999px;
+  background: var(--lp-gray-400);
+  opacity: 0;
+  transition: opacity 150ms, background-color 150ms;
+}
+.card:hover > .resizeHandle::before {
+  opacity: 0.6;
+}
+.resizeHandle:is(:hover, :focus-visible, [data-active])::before {
+  opacity: 1;
+  background: #3b82f6;
+}
+.resizeHandle:focus-visible {
+  outline: 2px solid #3b82f6;
+  outline-offset: 1px;
+}
+@media (hover: none) {
+  .resizeHandle::before {
+    opacity: 0.5;
+  }
+}
+@media (forced-colors: active) {
+  .resizeHandle::before {
+    background: ButtonText;
+    opacity: 1;
+  }
+}
+:global(.lp-card-resizing),
+:global(.lp-card-resizing) * {
+  cursor: ew-resize !important;
+  -webkit-user-select: none;
+  user-select: none;
+}
+
+/* The width being chosen, next to the handle while it is dragged. */
+.sizeBadge {
+  position: absolute;
+  top: 50%;
+  right: 0.25rem;
+  translate: 0 -50%;
+  padding: 0.125rem 0.5rem;
+  border-radius: 9999px;
+  font-size: 0.75rem;
+  font-weight: 600;
+  white-space: nowrap;
+  pointer-events: none;
+  box-shadow: 0 4px 14px rgb(0 0 0 / 0.18);
+  @apply bg-gray-900 text-gray-50;
 }
 
 /* The grip sits in the card's top padding, centred, clear of the card's own header. */
