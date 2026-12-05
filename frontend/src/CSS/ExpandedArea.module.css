@@ -36,6 +36,10 @@
 .cardsScroll {
   overflow-x: hidden;
   overflow-y: auto;
+  /* Reaching the top or bottom must not hand the wheel/touch scroll on to the page while the pointer is in
+     here. Only acts while the area can scroll; a short area still lets the page scroll. Scrollers inside
+     cards (process list, …) chain into this one and stop here too. */
+  overscroll-behavior-y: contain;
   scrollbar-gutter: stable;
   scrollbar-width: thin;
   scrollbar-color: var(--lp-scrollbar-thumb) transparent;
