@@ -1,6 +1,6 @@
 import { useState, useRef, useEffect, type ChangeEvent } from 'react';
 import { FiBell, FiLogOut, FiCheckCircle, FiTrash2, FiUser } from 'react-icons/fi';
-import { Menu, PanelLeftClose, Server, Sun, Moon } from 'lucide-react';
+import { Menu, PanelLeftClose, Server, Sun, Moon, WifiOff, Bot, RefreshCw } from 'lucide-react';
 import { toggleScheme, useColorScheme } from '../../theme';
 import { Alert } from '../Alerts';
 import AlertStatusLine from './AlertStatusLine';
@@ -8,6 +8,10 @@ import styles from '../../CSS/Navbar.module.css';
 
 interface NavbarProps {
   username?: string;
+  /** The signed-in user's role; operators and viewers see it next to their name (admins don't). */
+  role?: string;
+  /** Why this session is agents only (no Proxmox ticket), shown next to the user name. */
+  sessionNote?: { text: string; tone: 'warning' | 'info' | 'neutral' };
   onLogout: () => void;
   alertHistory: Alert[];
   /** Alerts currently showing (each is removed after a few seconds). */
@@ -20,7 +24,7 @@ interface NavbarProps {
   onNavigateDashboard?: () => void;
 }
 
-const Navbar = ({ username, onLogout, alertHistory, liveAlerts = [], dismissAlert, markAsRead, markAllAsRead, sidebarOpen = true, onToggleSidebar, onNavigateDashboard }: NavbarProps) => {
+const Navbar = ({ username, role, sessionNote, onLogout, alertHistory, liveAlerts = [], dismissAlert, markAsRead, markAllAsRead, sidebarOpen = true, onToggleSidebar, onNavigateDashboard }: NavbarProps) => {
   const [showHistory, setShowHistory] = useState(false);
   const [order, setOrder] = useState<'newToOld' | 'oldToNew'>('newToOld');
   const [alerts, setAlerts] = useState(alertHistory);
@@ -168,10 +172,25 @@ const Navbar = ({ username, onLogout, alertHistory, liveAlerts = [], dismissAler
 
         {/* Right: notifications + username + logout */}
         <div className={styles['navbar-right']}>
+          {sessionNote && (
+            <span className="lp-session-note" data-tone={sessionNote.tone} title={sessionNote.text}>
+              {sessionNote.tone === 'warning' ? <WifiOff size={14} aria-hidden="true" />
+                : sessionNote.tone === 'info' ? <RefreshCw size={14} aria-hidden="true" />
+                : <Bot size={14} aria-hidden="true" />}
+              <span className="lp-session-note-text">{sessionNote.text}</span>
+            </span>
+          )}
           {username && (
             <div className={styles['username-badge']}>
               <FiUser className="text-gray-500 text-sm" />
               <span>{username}</span>
+              {role && role !== 'admin' && (
+                <span className="lp-role-badge" title={role === 'viewer'
+                  ? 'Viewer: you can look at everything but not change anything.'
+                  : 'Operator: you can use what an administrator allowed for you.'}>
+                  {role === 'viewer' ? 'Viewer' : 'Operator'}
+                </span>
+              )}
             </div>
           )}
 

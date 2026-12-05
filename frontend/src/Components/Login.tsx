@@ -1,8 +1,17 @@
 import { useEffect, useRef, useState } from 'react';
-import { AlertCircle, ArrowRight, Eye, EyeOff, Info, Loader2, Server } from 'lucide-react';
+import { AlertCircle, ArrowRight, Eye, EyeOff, Info, Loader2, Server, WifiOff } from 'lucide-react';
 import api from '../api';
 import { markActive } from '../idleLogout';
+import { setAccess } from '../access';
+import { LEGACY_MODE_KEYS, SESSION_KEY, SessionKind } from '../mode';
 import { Auth } from '../types';
+import '../CSS/offline-login.css';
+
+/** What /login answers besides the ticket (agents-only sign-in: app session, no Proxmox ticket). */
+type LoginAnswer = Auth & { session?: SessionKind; agents_only?: boolean; proxmox?: 'up' | 'down'; permissions?: string[] };
+
+/** How often the login page asks whether Proxmox answers (GET /auth/status). */
+const STATUS_EVERY_MS = 20_000;
 
 interface LoginProps {
   onLoginSuccess: (authData: Auth) => void;
@@ -93,8 +102,10 @@ function useUserInvalid(form: React.RefObject<HTMLFormElement>, announcer: React
 
 function errorMessage(error: any): string {
   if (!error?.response) return "Can't reach the Local-PVE server. Check that the backend is running, then try again.";
-  if (error.response.status === 401) return 'The user name or password is wrong.';
   const detail = error.response.data?.detail;
+  // Proxmox is down and no agents-only sign-in matched: the backend explains what still works.
+  if (error.response.status === 401 && typeof detail === 'string' && detail.includes('unreachable')) return detail;
+  if (error.response.status === 401) return 'The user name or password is wrong.';
   return typeof detail === 'string' && detail ? detail : 'Sign-in failed. Try again.';
 }
 
@@ -113,6 +124,27 @@ const Login = ({ onLoginSuccess, notice }: LoginProps) => {
   const [error, setError] = useState<string | null>(null);
   const [showPassword, setShowPassword] = useState(false);
   const [capsLock, setCapsLock] = useState(false);
+  // Proxmox reachability: while it's down only agent sign-ins work (what the user may do comes from the role).
+  const [proxmox, setProxmox] = useState<'up' | 'down' | null>(null);
+  const [offlineDays, setOfflineDays] = useState(30);
+  const proxmoxDown = proxmox === 'down';
+
+  useEffect(() => {
+    let alive = true;
+    const probe = async () => {
+      try {
+        const { data } = await api.get<{ proxmox: 'up' | 'down'; offline_login_days?: number }>('/auth/status');
+        if (!alive) return;
+        setProxmox(data.proxmox);
+        if (typeof data.offline_login_days === 'number') setOfflineDays(data.offline_login_days);
+      } catch {
+        // Backend unreachable: sign-in will say so.
+      }
+    };
+    void probe();
+    const timer = window.setInterval(probe, STATUS_EVERY_MS);
+    return () => { alive = false; window.clearInterval(timer); };
+  }, []);
 
   const describedBy = (field: Field, extra: (string | false)[] = []) =>
     [...extra, invalid[field] && id(field, 'error')].filter(Boolean).join(' ') || undefined;
@@ -127,7 +159,11 @@ const Login = ({ onLoginSuccess, notice }: LoginProps) => {
     setIsLoading(true);
     setError(null);
     try {
-      const { data: auth } = await api.post<Auth>('/login', { username, password });
+      const { data: auth } = await api.post<LoginAnswer>('/login', { username, password });
+      const kind: SessionKind = auth.session === 'local' || auth.session === 'offline' ? auth.session : 'proxmox';
+      localStorage.setItem(SESSION_KEY, kind);
+      LEGACY_MODE_KEYS.forEach(k => localStorage.removeItem(k)); // the removed login modes
+      if (auth.proxmox) setProxmox(auth.proxmox);
 
       document.cookie = `PVEAuthCookie=${auth.ticket}; path=/; SameSite=Strict; Secure`;
       document.cookie = `CSRFPreventionToken=${auth.csrf_token}; path=/; SameSite=Strict; Secure`;
@@ -135,7 +171,7 @@ const Login = ({ onLoginSuccess, notice }: LoginProps) => {
       localStorage.setItem('ticket', auth.ticket);
       const name = auth.username ?? username;
       localStorage.setItem('username', name);
-      localStorage.setItem('role', auth.role ?? 'viewer');
+      setAccess(auth.role ?? 'viewer', auth.permissions); // role + permissions (src/access.ts)
       if (auth.user_dir) localStorage.setItem('user_dir', auth.user_dir);
       markActive(); // start the idle timer fresh, not from a previous session
 
@@ -149,6 +185,8 @@ const Login = ({ onLoginSuccess, notice }: LoginProps) => {
       if (err?.response?.status === 401 && passwordRef.current) {
         passwordRef.current.focus();
         passwordRef.current.select();
+        // The sign-in found Proxmox down before the status check did.
+        if (String(err?.response?.data?.detail ?? '').includes('unreachable')) setProxmox('down');
       }
     }
   };
@@ -176,10 +214,24 @@ const Login = ({ onLoginSuccess, notice }: LoginProps) => {
             <Server size={24} strokeWidth={2} aria-hidden="true" />
           </div>
           <h1 className="text-2xl font-bold text-gray-900">Sign in to Local-PVE</h1>
-          <p className="text-gray-600 text-sm mt-1">Use your Proxmox VE account.</p>
+          <p className="text-gray-600 text-sm mt-1">Use your Proxmox VE account, or a local agent account.</p>
         </header>
 
         <div className="bg-white rounded-2xl shadow-xl shadow-gray-900/5 border border-gray-200 p-6 sm:p-8">
+          {proxmoxDown && (
+            <div role="status" className="mb-5 flex gap-2.5 rounded-lg border border-amber-200 bg-amber-50 px-3.5 py-3 text-sm text-amber-900">
+              <WifiOff size={18} className="mt-0.5 shrink-0" aria-hidden="true" />
+              <div>
+                <p className="font-semibold">Proxmox is unreachable — agents only</p>
+                <p className="mt-0.5">
+                  Sign in with a local agent account, or with your Proxmox account if you signed in here
+                  {offlineDays > 0 ? ` within the last ${offlineDays} days` : ''}. Virtual machines come back
+                  when Proxmox answers again.
+                </p>
+              </div>
+            </div>
+          )}
+
           {notice && !error && (
             <div role="status" className="mb-5 flex gap-2.5 rounded-lg border border-blue-200 bg-blue-50 px-3.5 py-3 text-sm text-blue-900">
               <Info size={18} className="mt-0.5 shrink-0" aria-hidden="true" />

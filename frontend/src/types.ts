@@ -66,6 +66,48 @@ export interface VMCreate {
   ssh_key?: string;
   /** Written as a vendor-data snippet; ignored by the backend unless SNIPPETS_PATH is configured. */
   user_data?: string;
+  /** Unattended OS install (ISO mode only). */
+  unattended?: UnattendedOptions;
+}
+
+export type InstallerId = 'preseed' | 'autoinstall' | 'kickstart' | 'windows';
+
+/** Answers for an unattended install; the backend validates them (services/autoinstall_pure.py). */
+export interface UnattendedOptions {
+  enabled: boolean;
+  /** Default: from each VM's name. */
+  hostname?: string;
+  username?: string;
+  password?: string;
+  ssh_key?: string;
+  locale?: string;
+  timezone?: string;
+  keyboard?: string;
+  windows_edition?: string;
+  product_key?: string;
+  rdp?: boolean;
+}
+
+export interface WindowsEdition { id: string; label: string; index?: number; name?: string }
+
+/** What the OS catalog (backend/helpers/autoinstall/catalog.json) makes of an ISO file name. */
+export interface IsoOsInfo {
+  /** Groups files of one OS release: debian-12, ubuntu-24.04, win-2022. */
+  key: string;
+  family: string;
+  family_label: string;
+  name: string;
+  release: string;
+  version: string;
+  arch: string | null;
+  edition: string | null;
+  ostype: string;
+  role: 'os' | 'drivers' | 'tools';
+  installer: InstallerId | null;
+  unattended: boolean;
+  /** Why there is no unattended install, or a caveat. */
+  note: string | null;
+  windows_editions: WindowsEdition[];
 }
 
 /** GET /node/{node}/isos */
@@ -74,6 +116,26 @@ export interface NodeIso {
   name: string;
   storage: string;
   size?: number;
+  os?: IsoOsInfo;
+}
+
+export interface InstallerInfo {
+  label: string;
+  delivery: 'http' | 'seed_iso';
+  summary: string;
+  requirements: string;
+  fallback: string;
+  seed_label?: string;
+  boot_wait_s?: number;
+}
+
+/** GET /autoinstall/installers */
+export interface InstallersInfo {
+  installers: Record<InstallerId, InstallerInfo>;
+  /** How a new VM reaches this server (Debian downloads its preseed from it). */
+  http_base_url: string | null;
+  /** False when the backend lacks pycdlib (seed CDs can't be built). */
+  seed_iso_available: boolean;
 }
 
 /** GET /node/{node}/cloud-images */

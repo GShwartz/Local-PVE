@@ -1,0 +1,26 @@
+# Every VM on the Proxmox host, from its API (community.proxmox inventory plugin).
+# Needs PROXMOX_URL, PROXMOX_USER, PROXMOX_TOKEN_ID, PROXMOX_TOKEN_SECRET (the Semaphore
+# environment "Local-PVE" sets them). A read-only token is enough (PVEAuditor).
+plugin: community.proxmox.proxmox
+validate_certs: false
+want_facts: true
+want_proxmox_nodes_ansible_host: false
+qemu_extended_statuses: true
+exclude_nodes: true
+compose:
+  # First usable IPv4 the QEMU guest agent reports; VMs without the agent get no address.
+  ansible_host: >-
+    proxmox_agent_interfaces | default([])
+    | map(attribute='ip-addresses') | flatten
+    | map('regex_replace', '/.*$', '')
+    | select('match', '^[0-9]+\.') | reject('match', '^(127|169\.254)\.')
+    | first
+groups:
+  running: proxmox_status == 'running'
+  windows: (proxmox_ostype | default('')) is match('^(win|w2k)')
+  linux: (proxmox_ostype | default('')) == 'l26'
+keyed_groups:
+  - key: proxmox_tags_parsed | default([])
+    prefix: tag
+    separator: "_"
+strict: false

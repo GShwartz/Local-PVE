@@ -40,5 +40,17 @@ shared/*
 
 # Local secrets (Proxmox API token)
 docs/info.txt
+docs/prompt.txt
 docs/iso-updates
 docs/handsoffweb-client
+
+# In-house dev infrastructure (CA, DNS ... on the Portainer VM); kept out of the repo
+docs/in-house-tools/
+
+# Internal design notes and the security audit (local only)
+docs/AGENTS_DESIGN.md
+docs/REMOTE_DESKTOP_DESIGN.md
+docs/SECURITY_AUDIT.md
+
+# Settings → Database (written by the backend; machine-specific)
+backend/db_settings.json

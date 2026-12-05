@@ -1,0 +1,44 @@
+# Local-PVE dev ACME CA (Smallstep step-ca), deployed as a Portainer stack.
+#
+# Portainer: Stacks -> Add stack -> Web editor (paste this file); override any ${VAR} under
+# "Environment variables". Or, on the host: docker compose -p lpve-acme up -d (as deployed).
+# After the first start, run setup-acme.sh on the Docker host (see README.md next to this file).
+#
+# The DOCKER_STEPCA_INIT_* values are read ONCE, when the volume has no ca.json yet.
+# Changing them later does nothing; setup-acme.sh fixes up names and lifetimes instead.
+
+services:
+  step-ca:
+    image: smallstep/step-ca:${STEP_CA_TAG:-0.30.2}
+    container_name: ${STEP_CA_CONTAINER:-lpve-step-ca}
+    restart: unless-stopped
+    ports:
+      - "${STEP_CA_PORT:-9000}:9000"
+    environment:
+      DOCKER_STEPCA_INIT_NAME: ${STEP_CA_NAME:-Local-PVE Dev CA}
+      # Names (or IPs) the CA answers on: they go into its own TLS certificate.
+      # Keep localhost: the image's health check and setup-acme.sh call https://localhost:9000.
+      DOCKER_STEPCA_INIT_DNS_NAMES: ${STEP_CA_DNS_NAMES:-localhost,ca.home.lab}
+      DOCKER_STEPCA_INIT_WITH_CA_URL: https://localhost:9000
+      DOCKER_STEPCA_INIT_ACME: "true"
+      DOCKER_STEPCA_INIT_DEPLOYMENT_TYPE: standalone
+    volumes:
+      - step-ca-data:/home/step
+    # The CA must resolve every name it validates (HTTP-01 connects to port 80 of that name).
+    # home.lab names come from the dev DNS (DNS/ stack); public DNS is the fallback when it's down.
+    dns:
+      - ${DNS_SERVER:-10.0.0.101}
+      - 1.1.1.1
+    # ...and these keep working even with the dev DNS down (they win over DNS).
+    extra_hosts:
+      - "pve.home.lab:${PVE_IP:-10.0.0.100}"
+      - "pve-db.home.lab:${PVE_DB_IP:-10.0.0.99}"
+      - "portainer.home.lab:${PORTAINER_IP:-10.0.0.101}"
+    logging:
+      driver: json-file
+      options:
+        max-size: "10m"
+        max-file: "3"
+
+volumes:
+  step-ca-data:

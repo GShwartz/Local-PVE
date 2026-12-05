@@ -1,0 +1,360 @@
+/* ── Remote Desktop tab (src/Components/Desktop, docs/REMOTE_DESKTOP_DESIGN.md §16.6) ──
+   Colours come from the palette (--lp-* variables, or @apply of palette classes), so light and dark
+   both work without dark: variants. The screen area is black in both themes. */
+
+.lp-desktop {
+  display: flex;
+  flex-direction: column;
+  block-size: 100dvh;
+  background: var(--lp-gray-50);
+  color: var(--lp-gray-800);
+}
+
+/* ── Plain-HTTP band ── */
+.lp-desktop-plain {
+  display: flex;
+  align-items: center;
+  gap: 0.5rem;
+  margin: 0;
+  padding: 0.375rem 1rem;
+  font-size: 0.8125rem;
+  font-weight: 500;
+  border-block-end: 1px solid;
+  @apply bg-amber-100 border-amber-300 text-amber-900;
+}
+.lp-desktop-plain svg { flex-shrink: 0; }
+
+/* ── Top bar ── */
+.lp-desktop-bar {
+  display: flex;
+  align-items: center;
+  gap: 0.625rem;
+  min-block-size: 3rem;
+  padding: 0.25rem 0.75rem;
+  background: var(--lp-surface);
+  border-block-end: 1px solid var(--lp-gray-200);
+  flex-shrink: 0;
+}
+.lp-desktop-bar-icon { flex-shrink: 0; @apply text-blue-600; }
+.lp-desktop-title {
+  min-inline-size: 0;
+  margin: 0;
+  font-size: 0.875rem;
+  font-weight: 600;
+  white-space: nowrap;
+  overflow: hidden;
+  text-overflow: ellipsis;
+}
+.lp-desktop-dot {
+  display: inline-flex;
+  align-items: center;
+  gap: 0.375rem;
+  flex-shrink: 0;
+  font-size: 0.75rem;
+  color: var(--lp-gray-600);
+}
+.lp-desktop-dot-mark {
+  inline-size: 0.5rem;
+  block-size: 0.5rem;
+  border-radius: 50%;
+  background: var(--lp-gray-300);
+  /* a border so forced colours still draw it */
+  border: 1px solid transparent;
+}
+.lp-desktop-dot[data-state='connected'] .lp-desktop-dot-mark { @apply bg-green-500; }
+.lp-desktop-dot[data-state='connecting'] .lp-desktop-dot-mark { @apply bg-blue-500; }
+.lp-desktop-dot[data-state='error'] .lp-desktop-dot-mark { @apply bg-red-500; }
+
+.lp-desktop-tools {
+  display: flex;
+  align-items: center;
+  flex-wrap: wrap;
+  gap: 0.25rem;
+  margin-inline-start: auto;
+}
+.lp-desktop-group { display: flex; align-items: center; gap: 0.25rem; }
+.lp-desktop-sep {
+  inline-size: 0;
+  block-size: 1.25rem;
+  margin-inline: 0.25rem;
+  border-inline-start: 1px solid var(--lp-gray-200);
+}
+.lp-desktop-tool {
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  gap: 0.375rem;
+  min-inline-size: 2rem;
+  min-block-size: 2rem;
+  padding-inline: 0.5rem;
+  border-radius: 0.375rem;
+  border: 1px solid var(--lp-gray-300);
+  background: var(--lp-gray-100);
+  color: var(--lp-gray-700);
+  font-size: 0.75rem;
+  font-weight: 600;
+}
+@media (pointer: coarse) {
+  .lp-desktop-tool { min-inline-size: 2.75rem; min-block-size: 2.75rem; }
+}
+@media (hover: hover) {
+  .lp-desktop-tool:not([aria-disabled='true']):hover { background: var(--lp-gray-200); color: var(--lp-gray-900); }
+}
+.lp-desktop-tool:focus-visible { outline: 2px solid #3b82f6; outline-offset: 2px; }
+.lp-desktop-tool[aria-pressed='true'] {
+  @apply bg-blue-100 border-blue-500 text-blue-800;
+  box-shadow: inset 0 0 0 1px currentColor;
+}
+.lp-desktop-tool[aria-disabled='true'] { opacity: 0.45; cursor: not-allowed; }
+.lp-desktop-tool[data-tone='danger']:not([aria-disabled='true']) { @apply text-red-700 border-red-300; }
+@media (hover: hover) {
+  .lp-desktop-tool[data-tone='danger']:not([aria-disabled='true']):hover { @apply bg-red-50; }
+}
+/* Labels beside the icon only where there is room. */
+.lp-desktop-tool-label { display: none; }
+@media (min-width: 900px) {
+  .lp-desktop-tool-label { display: inline; }
+}
+@media (max-width: 560px) {
+  .lp-desktop-dot-text { position: absolute; inline-size: 1px; block-size: 1px; overflow: hidden; clip-path: inset(50%); white-space: nowrap; }
+}
+@media (forced-colors: active) {
+  .lp-desktop-tool { border-color: ButtonText; }
+  .lp-desktop-tool[aria-pressed='true'] { background: Highlight; color: HighlightText; forced-color-adjust: none; }
+}
+
+/* ── Screen ── */
+.lp-desktop-main {
+  position: relative;
+  flex: 1;
+  min-block-size: 0;
+  overflow: hidden;
+}
+.lp-desktop-main[data-live] { background: #000; }
+.lp-desktop-screen {
+  position: absolute;
+  inset: 0;
+  visibility: hidden;
+}
+.lp-desktop-screen[data-visible] { visibility: visible; }
+.lp-desktop-screen iron-remote-desktop {
+  display: block;
+  inline-size: 100%;
+  block-size: 100%;
+}
+
+.lp-desktop-overlay {
+  position: absolute;
+  inset: 0;
+  display: flex;
+  align-items: safe center;
+  justify-content: center;
+  padding: 1.5rem;
+  overflow: auto;
+}
+.lp-desktop-loading {
+  display: flex;
+  align-items: center;
+  gap: 0.5rem;
+  font-size: 0.875rem;
+  color: var(--lp-gray-600);
+}
+
+/* ── Cards ── */
+.lp-desktop-card {
+  inline-size: 100%;
+  max-inline-size: 30rem;
+  padding: 1.25rem 1.5rem;
+  border-radius: 0.75rem;
+  border: 1px solid var(--lp-gray-200);
+  background: var(--lp-surface);
+  color: var(--lp-gray-800);
+  box-shadow: 0 10px 30px rgb(0 0 0 / 0.2);
+  font-size: 0.875rem;
+}
+@media (prefers-reduced-motion: no-preference) {
+  .lp-desktop-card { animation: lp-desktop-in 160ms ease-out; }
+}
+@keyframes lp-desktop-in {
+  from { opacity: 0; transform: translateY(4px) scale(0.99); }
+}
+.lp-desktop-card-head {
+  display: flex;
+  align-items: center;
+  gap: 0.75rem;
+  margin-block-end: 0.75rem;
+}
+.lp-desktop-card-head h2 {
+  margin: 0;
+  font-size: 0.9375rem;
+  font-weight: 600;
+  color: var(--lp-gray-900);
+  text-wrap: balance;
+}
+.lp-desktop-card-icon {
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  flex-shrink: 0;
+  inline-size: 2.25rem;
+  block-size: 2.25rem;
+  border-radius: 50%;
+  @apply bg-blue-100 text-blue-700;
+}
+.lp-desktop-card[data-tone='warning'] .lp-desktop-card-icon { @apply bg-amber-100 text-amber-700; }
+.lp-desktop-card[data-tone='danger'] .lp-desktop-card-icon,
+.lp-desktop-card-icon[data-tone='danger'] { @apply bg-red-100 text-red-700; }
+.lp-desktop-card-body { display: grid; gap: 0.5rem; }
+.lp-desktop-card-body p { margin: 0; }
+.lp-desktop-card-actions {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 0.5rem;
+  margin-block-start: 1rem;
+}
+.lp-desktop-muted { color: var(--lp-gray-500); }
+.lp-desktop-list {
+  margin: 0;
+  padding-inline-start: 1.25rem;
+  list-style: disc;
+  display: grid;
+  gap: 0.25rem;
+}
+
+.lp-desktop-btn {
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  gap: 0.375rem;
+  min-block-size: 2.25rem;
+  padding-inline: 0.875rem;
+  border-radius: 0.5rem;
+  border: 1px solid var(--lp-gray-300);
+  background: transparent;
+  color: var(--lp-gray-700);
+  font-size: 0.8125rem;
+  font-weight: 600;
+}
+@media (hover: hover) {
+  .lp-desktop-btn:not(:disabled):hover { background: var(--lp-gray-100); }
+}
+.lp-desktop-btn:focus-visible { outline: 2px solid #3b82f6; outline-offset: 2px; }
+.lp-desktop-btn:disabled { opacity: 0.55; cursor: not-allowed; }
+.lp-desktop-btn[data-tone='primary'] { @apply bg-blue-600 border-blue-600 text-white; }
+.lp-desktop-btn[data-tone='warning'] { @apply bg-amber-600 border-amber-600 text-white; }
+@media (hover: hover) {
+  .lp-desktop-btn[data-tone='primary']:not(:disabled):hover { @apply bg-blue-700; }
+  .lp-desktop-btn[data-tone='warning']:not(:disabled):hover { @apply bg-amber-700; }
+}
+
+.lp-desktop-error,
+.lp-desktop-warning {
+  display: flex;
+  gap: 0.5rem;
+  align-items: flex-start;
+  margin: 0 0 0.75rem;
+  padding: 0.5rem 0.75rem;
+  border-radius: 0.5rem;
+  border: 1px solid;
+  font-size: 0.8125rem;
+}
+.lp-desktop-error { @apply bg-red-50 border-red-200 text-red-800; }
+.lp-desktop-warning { @apply bg-amber-50 border-amber-200 text-amber-900; }
+.lp-desktop-warning svg { flex-shrink: 0; margin-block-start: 0.125rem; }
+.lp-desktop-card-body .lp-desktop-error { margin: 0; }
+
+.lp-desktop-notes {
+  display: grid;
+  gap: 0.375rem;
+  margin: 0 0 0.875rem;
+  padding: 0;
+  list-style: none;
+  font-size: 0.8125rem;
+  color: var(--lp-gray-600);
+}
+.lp-desktop-notes li { display: flex; gap: 0.5rem; align-items: flex-start; }
+.lp-desktop-notes svg { flex-shrink: 0; margin-block-start: 0.125rem; }
+.lp-desktop-fp {
+  font-family: ui-monospace, SFMono-Regular, Menlo, Consolas, monospace;
+  font-size: 0.75rem;
+  padding: 0 0.25rem;
+  border-radius: 0.25rem;
+  background: var(--lp-gray-100);
+}
+
+/* ── Credentials form ── */
+.lp-desktop-form { display: grid; gap: 0.75rem; }
+.lp-desktop-field { display: grid; gap: 0.25rem; }
+.lp-desktop-field label { font-size: 0.8125rem; font-weight: 600; color: var(--lp-gray-700); }
+.lp-desktop-field input[type='text'],
+.lp-desktop-field input[type='password'] {
+  min-block-size: 2.25rem;
+  padding: 0.375rem 0.625rem;
+  border-radius: 0.5rem;
+  border: 1px solid var(--lp-gray-300);
+  background: var(--lp-gray-50);
+  color: var(--lp-gray-900);
+  font-size: 0.875rem;
+}
+.lp-desktop-field input:focus-visible { outline: 2px solid #3b82f6; outline-offset: 1px; }
+.lp-desktop-field input:user-invalid { @apply border-red-600 ring-1 ring-inset ring-red-600; }
+.lp-desktop-field-error { display: none; margin: 0; font-size: 0.75rem; @apply text-red-700; }
+.lp-desktop-field:has(input:user-invalid) .lp-desktop-field-error { display: block; }
+.lp-desktop-hint { margin: 0; font-size: 0.75rem; color: var(--lp-gray-500); }
+.lp-desktop-form .lp-desktop-card-actions { margin-block-start: 0.25rem; }
+
+/* ── Connecting steps ── */
+.lp-desktop-progress ol {
+  display: grid;
+  gap: 0.5rem;
+  margin: 0;
+  padding: 0;
+  list-style: none;
+}
+.lp-desktop-progress li { display: flex; align-items: center; gap: 0.5rem; color: var(--lp-gray-500); }
+.lp-desktop-progress li[data-state='current'] { color: var(--lp-gray-900); font-weight: 600; }
+.lp-desktop-progress li[data-state='done'] { color: var(--lp-gray-700); }
+.lp-desktop-progress li[data-state='done'] svg { @apply text-green-600; }
+.lp-desktop-step-dot {
+  inline-size: 14px;
+  block-size: 14px;
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+}
+.lp-desktop-step-dot::before {
+  content: '';
+  inline-size: 6px;
+  block-size: 6px;
+  border-radius: 50%;
+  background: var(--lp-gray-300);
+}
+
+/* ── Certificate dialog ── */
+.lp-desktop-dialog {
+  inline-size: calc(100% - 2rem);
+  max-inline-size: 34rem;
+  padding: 1.25rem 1.5rem;
+  border-radius: 0.75rem;
+  border: 1px solid var(--lp-gray-300);
+  background: var(--lp-surface);
+  color: var(--lp-gray-800);
+  box-shadow: 0 20px 50px rgb(0 0 0 / 0.35);
+  font-size: 0.875rem;
+}
+.lp-desktop-dialog:modal { overscroll-behavior: contain; }
+.lp-desktop-dialog::backdrop { background: rgb(0 0 0 / 0.45); }
+.lp-desktop-dialog-text { margin: 0 0 0.75rem; color: var(--lp-gray-600); }
+.lp-desktop-fplist { display: grid; gap: 0.5rem; margin: 0 0 0.75rem; }
+.lp-desktop-fprow dt { font-size: 0.75rem; font-weight: 600; color: var(--lp-gray-600); }
+.lp-desktop-fprow dd { margin: 0; }
+.lp-desktop-fp-full {
+  display: block;
+  font-family: ui-monospace, SFMono-Regular, Menlo, Consolas, monospace;
+  font-size: 0.75rem;
+  overflow-wrap: anywhere;
+  padding: 0.375rem 0.5rem;
+  border-radius: 0.375rem;
+  background: var(--lp-gray-100);
+}
+.lp-desktop-dialog .lp-desktop-card-actions { justify-content: flex-end; }

@@ -5,15 +5,17 @@ import api from '../../api';
 import { FirewallReferences, FirewallScopeData } from '../../types';
 import HostFirewallPanel, { scopeKey } from './HostFirewallPanel';
 import SecurityGroupsPanel from './SecurityGroupsPanel';
+import { useAccess } from '../../access';
+import ReadOnlyNote from '../common/ReadOnlyNote';
 
 const supportsFocusgroup = typeof HTMLElement !== 'undefined' && 'focusGroup' in HTMLElement.prototype;
 
 type Tab = { id: string; label: string; icon: typeof Server };
 
 /*
- * Admin-only page (the sidebar hides it and App renders it only for admins; the backend's
- * Proxmox ticket is what really limits it): the datacenter firewall, the security groups and
- * each node's firewall, one tab each.
+ * The datacenter firewall, the security groups and each node's firewall, one tab each. Every role may open it;
+ * only admins change anything (the backend refuses other roles, and Proxmox needs Sys.Audit just to read it,
+ * so an account without it sees the privilege note).
  *
  * Tabs: focusgroup="tablist" gives arrow keys natively; elsewhere a roving tabindex with a
  * keydown handler does. A tab is selected on activation (click, Enter, Space), not on focus,
@@ -22,6 +24,7 @@ type Tab = { id: string; label: string; icon: typeof Server };
  */
 const FirewallAdminView = ({ addAlert }: { addAlert: (msg: string, type: string) => void }) => {
   const id = useId();
+  const { isAdmin } = useAccess();
   const [tab, setTab] = useState('dc');
   const tabRefs = useRef(new Map<string, HTMLButtonElement>());
 
@@ -78,6 +81,7 @@ const FirewallAdminView = ({ addAlert }: { addAlert: (msg: string, type: string)
           Datacenter, security-group and node firewalls. Each VM's own firewall is in its row on the dashboard.
         </p>
       </div>
+      {!isAdmin && <ReadOnlyNote>Read-only: only an administrator changes the datacenter, node and group firewalls.</ReadOnlyNote>}
 
       <div className="rounded-xl border border-gray-200 bg-white shadow-sm">
         <div className="lp-tabs border-b border-gray-200 px-3" aria-label="Firewall level" onKeyDown={onKeyDown} {...groupProps}>

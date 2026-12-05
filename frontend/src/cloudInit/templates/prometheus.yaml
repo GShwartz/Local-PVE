@@ -1,0 +1,68 @@
+#cloud-config
+# Local-PVE app template: Prometheus
+# @app         prometheus
+# @name        Prometheus
+# @description Prometheus and Node Exporter from the distribution, scraping this VM plus any exporters you list.
+# @os          Ubuntu Server 24.04, Ubuntu Server 22.04, Debian 12
+#
+# Only the variables need changing. Deploy Application asks for each one and fills them in.
+# Using this file by hand: replace the values in the Variables block of setup.sh below.
+# It is delivered as Cloud-Init vendor data, so the login user, password and SSH key set in
+# Proxmox still apply. Progress log inside the VM: /var/log/lpve-app.log
+#
+# @var SCRAPE_INTERVAL | duration | Scrape interval | 15s | How often targets are read, such as 15s or 1m.
+# @var RETENTION       | duration | Keep data for   | 15d | Older samples are deleted, such as 15d or 8w.
+# @var EXTRA_TARGETS   | list?    | More exporters  |     | Other Node Exporters to scrape, comma-separated, such as 10.0.0.21:9100,10.0.0.22:9100.
+
+package_update: true
+packages:
+  - qemu-guest-agent
+  - prometheus
+  - prometheus-node-exporter
+
+write_files:
+  - path: /root/lpve-app/setup.sh
+    permissions: '0700'
+    content: |
+      #!/bin/bash
+      # Local-PVE app setup: Prometheus
+      set -euo pipefail
+      exec >>/var/log/lpve-app.log 2>&1
+      echo "== $(date -Is) prometheus: setup starting"
+
+      # ── Variables ─────────────────────────────────────────────
+      SCRAPE_INTERVAL='${SCRAPE_INTERVAL}'
+      RETENTION='${RETENTION}'
+      EXTRA_TARGETS='${EXTRA_TARGETS}'
+      # ──────────────────────────────────────────────────────────
+
+      targets="'localhost:9100'"
+      if [ -n "$EXTRA_TARGETS" ]; then
+        IFS=',' read -ra extra <<< "$EXTRA_TARGETS"
+        for t in "${extra[@]}"; do targets="$targets, '$t'"; done
+      fi
+
+      cat > /etc/prometheus/prometheus.yml <<EOF
+      # Written by Local-PVE. Reload after editing: systemctl reload prometheus
+      global:
+        scrape_interval: $SCRAPE_INTERVAL
+        evaluation_interval: $SCRAPE_INTERVAL
+
+      scrape_configs:
+        - job_name: prometheus
+          static_configs:
+            - targets: ['localhost:9090']
+        - job_name: node
+          static_configs:
+            - targets: [$targets]
+      EOF
+
+      sed -i "s|^ARGS=.*|ARGS=\"--storage.tsdb.retention.time=$RETENTION\"|" /etc/default/prometheus
+      systemctl enable prometheus prometheus-node-exporter
+      systemctl restart prometheus prometheus-node-exporter
+
+      echo "== $(date -Is) prometheus: ready on port 9090"
+
+runcmd:
+  - systemctl start qemu-guest-agent || true
+  - [bash, /root/lpve-app/setup.sh]

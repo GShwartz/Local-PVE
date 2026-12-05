@@ -1,21 +1,29 @@
-import { useState, type ReactNode } from 'react';
-import { Server, Database, ShieldAlert, Save, RefreshCw, Check, Network, Plus, Trash2, Download, Palette, Sun, Moon, Monitor, type LucideIcon } from 'lucide-react';
+import { useEffect, useId, useLayoutEffect, useRef, useState, type ReactNode } from 'react';
+import { Server, ShieldAlert, Save, RefreshCw, Check, Network, Plus, Trash2, Download, Palette, Sun, Moon, Monitor, SlidersHorizontal, Bot, Database, type LucideIcon } from 'lucide-react';
 import { setSchemePreference, useColorScheme, type SchemePreference } from '../../theme';
 import AddNodeModal from './AddNodeModal';
 import AddDatastoreModal from './AddDatastoreModal';
+import { isAgentsOnly } from '../../mode';
+import { useAccess } from '../../access';
+import Locked from '../common/Locked';
+import ReadOnlyNote from '../common/ReadOnlyNote';
+import TabList, { tabDomId, type TabItem } from '../common/Tabs';
+import AgentsSettings from './AgentsSettings';
+import DatabaseSettings from './DatabaseSettings';
 
 interface SettingsViewProps {
   addAlert: (message: string, type: string) => void;
   auth?: any;
 }
 
-const Section = ({ title, icon: Icon, children }: { title: string; icon: LucideIcon; children: ReactNode }) => (
+/** `locked`: read-only for someone who isn't an admin (shared settings; Appearance stays personal). */
+const Section = ({ title, icon: Icon, locked = false, children }: { title: string; icon: LucideIcon; locked?: boolean; children: ReactNode }) => (
   <div className="bg-white rounded-xl border border-gray-200 shadow-sm overflow-hidden mb-5">
     <div className="flex items-center gap-2.5 px-5 py-3.5 border-b border-gray-200 bg-gray-50">
       <Icon size={16} className="text-blue-500" />
       <h3 className="text-sm font-semibold text-gray-700">{title}</h3>
     </div>
-    <div className="px-5 py-4">{children}</div>
+    <div className="px-5 py-4"><Locked locked={locked} reason="Only an administrator can change this.">{children}</Locked></div>
   </div>
 );
 
@@ -95,7 +103,54 @@ const saveDatastores = (ds: Datastore[]) => {
   try { localStorage.setItem(DATASTORES_KEY, JSON.stringify(ds)); } catch { /**/ }
 };
 
+/** The last tab shown, so Settings opens where the user left it (this browser only). */
+const TAB_KEY = 'lpve-settings-tab';
+
+/**
+ * Settings, one tab per area: General (appearance, dashboard, about), Proxmox (connection,
+ * nodes, datastores), Agents (action defaults) and Database (admins only). Agents-only sessions
+ * have no Proxmox tab and no Dashboard section.
+ */
 const SettingsView = ({ addAlert }: SettingsViewProps) => {
+  const pve = !isAgentsOnly(); // an agents-only session hides the Proxmox-only sections
+  const { isAdmin } = useAccess(); // everyone may look; only admins change the shared settings
+  const uid = useId();
+  const tabs: TabItem[] = [
+    { id: 'general', label: 'General', icon: SlidersHorizontal },
+    ...(pve ? [{ id: 'proxmox', label: 'Proxmox', icon: Server }] : []),
+    { id: 'agents', label: 'Agents', icon: Bot },
+    ...(isAdmin ? [{ id: 'database', label: 'Database', icon: Database }] : []),
+  ];
+  const [tabPick, setTabPick] = useState(() => {
+    try { return localStorage.getItem(TAB_KEY) || 'general'; } catch { return 'general'; }
+  });
+  const tab = tabs.some(t => t.id === tabPick) ? tabPick : 'general'; // a remembered tab this role can't see
+  const selectTab = (id: string) => {
+    setTabPick(id);
+    try { localStorage.setItem(TAB_KEY, id); } catch { /**/ }
+  };
+
+  // React 18 only knows `hidden` as a boolean, so the panels' hidden="until-found" is set here,
+  // before paint, on every render (React never touches the attribute itself). Browsers without
+  // until-found treat it as plain `hidden`.
+  const panelsRef = useRef<HTMLDivElement>(null);
+  useLayoutEffect(() => {
+    panelsRef.current?.querySelectorAll<HTMLElement>(':scope > [role="tabpanel"]').forEach(p => {
+      if (p.dataset.tab === tab) p.removeAttribute('hidden');
+      else if (p.getAttribute('hidden') !== 'until-found') p.setAttribute('hidden', 'until-found');
+    });
+  });
+  // Find-in-page found text in a hidden panel: the browser shows it, so select its tab.
+  useEffect(() => {
+    const el = panelsRef.current;
+    if (!el) return;
+    const onMatch = (e: Event) => {
+      const id = (e.target as HTMLElement).closest<HTMLElement>('[role="tabpanel"]')?.dataset.tab;
+      if (id) selectTab(id);
+    };
+    el.addEventListener('beforematch', onMatch);
+    return () => el.removeEventListener('beforematch', onMatch);
+  }, []);
   const [proxmoxHost, setProxmoxHost] = useState(
     typeof window !== 'undefined' ? localStorage.getItem('proxmox_host') || 'pve.home.lab' : 'pve.home.lab'
   );
@@ -171,194 +226,211 @@ const SettingsView = ({ addAlert }: SettingsViewProps) => {
     ...pveNodes.map(n => ({ id: n.name, label: `${n.name} — ${n.host}` })),
   ];
 
+  const proxmoxActions = (
+    <div className="flex flex-wrap items-center justify-between gap-3 mb-4">
+      <p className="text-sm text-gray-500 min-w-0 flex-1">
+        Saved in this browser only. Restart the app to use a new host or port.
+      </p>
+      <div className="flex flex-wrap items-center gap-2">
+        <button
+          type="button"
+          onClick={handleExportSettings}
+          className="flex items-center gap-2 whitespace-nowrap px-4 py-2 border border-gray-300 rounded-lg text-sm font-medium text-gray-700 hover:bg-gray-50 transition-colors"
+        >
+          <Download size={15} aria-hidden="true" /> Export Settings
+        </button>
+        <button
+          type="button"
+          onClick={handleSave}
+          disabled={!isAdmin}
+          title={isAdmin ? undefined : 'Only an administrator can change settings.'}
+          className="flex items-center gap-2 whitespace-nowrap px-4 py-2 bg-blue-600 hover:bg-blue-700
+                     text-white rounded-lg text-sm font-semibold transition-colors
+                     shadow-sm shadow-blue-200 focus:outline-none focus:ring-2 focus:ring-blue-400 focus:ring-offset-1
+                     disabled:opacity-50 disabled:cursor-not-allowed disabled:hover:bg-blue-600"
+        >
+          {saved ? <><Check size={15} aria-hidden="true" /> Saved</> : <><Save size={15} aria-hidden="true" /> Save Changes</>}
+        </button>
+      </div>
+    </div>
+  );
+
+  // Panels are all mounted (each keeps unsaved edits while another tab is shown); the ones not
+  // selected are hidden="until-found", so find-in-page still reaches them (see the effects above).
+  const panel = (id: string, children: ReactNode) => (
+    <div role="tabpanel" data-tab={id} aria-labelledby={tabDomId(uid, id)}>{children}</div>
+  );
+
   return (
     <div className="animate-fade-in-up max-w-4xl">
       {/* Header */}
-      <div className="flex flex-wrap items-center justify-between gap-3 mb-6">
-        <div>
-          <h2 className="text-xl font-bold text-gray-900">Settings</h2>
-          <p className="text-sm text-gray-500 mt-0.5">Application and connection configuration</p>
-        </div>
-        <div className="flex flex-wrap items-center gap-2">
-          <button
-            onClick={handleExportSettings}
-            className="flex items-center gap-2 whitespace-nowrap px-4 py-2 border border-gray-300 rounded-lg text-sm font-medium text-gray-700 hover:bg-gray-50 transition-colors"
-          >
-            <Download size={15} /> Export Settings
-          </button>
-          <button
-            onClick={handleSave}
-            className="flex items-center gap-2 whitespace-nowrap px-4 py-2 bg-blue-600 hover:bg-blue-700
-                       text-white rounded-lg text-sm font-semibold transition-colors
-                       shadow-sm shadow-blue-200 focus:outline-none focus:ring-2 focus:ring-blue-400 focus:ring-offset-1"
-          >
-            {saved ? <><Check size={15} /> Saved</> : <><Save size={15} /> Save Changes</>}
-          </button>
-        </div>
+      <div className="mb-4">
+        <h2 className="text-xl font-bold text-gray-900">Settings</h2>
+        <p className="text-sm text-gray-500 mt-0.5">Application and connection configuration</p>
       </div>
 
-      {/* Two columns when there is room for both at ≥ 22rem, else one. */}
-      <div className="grid gap-4 grid-cols-[repeat(auto-fit,minmax(min(100%,22rem),1fr))]">
+      {!isAdmin && <ReadOnlyNote>Read-only: only an administrator can change these settings. Appearance is yours to set.</ReadOnlyNote>}
 
-        {/* Left column */}
-        <div>
-          <Section title="Appearance" icon={Palette}>
-            <AppearanceField />
-          </Section>
+      <TabList tabs={tabs} selected={tab} onSelect={selectTab} label="Settings sections" idPrefix={uid}
+        className="border-b border-gray-200 mb-5" />
 
-          {/* Proxmox connection */}
-          <Section title="Proxmox Connection" icon={Server}>
-            <Field label="Proxmox Host" description="Hostname or IP address of the Proxmox server">
-              <input
-                type="text"
-                value={proxmoxHost}
-                onChange={e => setProxmoxHost(e.target.value)}
-                className="border border-gray-300 rounded-lg px-3 py-1.5 text-sm text-gray-800 w-48
-                           focus:outline-none focus:ring-2 focus:ring-blue-500/30 focus:border-blue-500 transition-colors"
-              />
-            </Field>
-            <Field label="Proxmox Port" description="API port (default: 8006)">
-              <input
-                type="text"
-                value={proxmoxPort}
-                onChange={e => setProxmoxPort(e.target.value)}
-                className="border border-gray-300 rounded-lg px-3 py-1.5 text-sm text-gray-800 w-28
-                           focus:outline-none focus:ring-2 focus:ring-blue-500/30 focus:border-blue-500 transition-colors"
-              />
-            </Field>
-            <Field label="Verify SSL Certificate" description="Disable for self-signed certificates">
-              <button
-                onClick={() => setVerifySSL(v => !v)}
-                className={`relative inline-flex h-6 w-11 items-center rounded-full transition-colors
-                            ${verifySSL ? 'bg-blue-600' : 'bg-gray-200'}`}
-              >
-                <span className={`inline-block h-4 w-4 transform rounded-full bg-[#fff] shadow transition-transform
-                                  ${verifySSL ? 'translate-x-6' : 'translate-x-1'}`} />
-              </button>
-            </Field>
-          </Section>
-
-          {/* Database */}
-          <Section title="Database" icon={Database}>
-            <Field
-              label="Tables"
-              description="Managed automatically by SQLAlchemy on startup"
-              stacked
-            >
-              <div className="flex flex-wrap gap-1.5">
-                {['app_users', 'audit_log', 'vm_metadata', 'user_sessions', 'disk_metadata'].map(t => (
-                  <span key={t} className="text-xs font-mono bg-indigo-50 text-indigo-600 px-2 py-0.5 rounded border border-indigo-100">
-                    {t}
+      <div ref={panelsRef} className="lp-settings-panels">
+        {panel('general', (
+          /* Two columns when there is room for both at ≥ 22rem, else one. */
+          <div className="grid gap-x-4 items-start grid-cols-[repeat(auto-fit,minmax(min(100%,22rem),1fr))]">
+            <div>
+              <Section title="Appearance" icon={Palette}>
+                <AppearanceField />
+              </Section>
+              <Section title="About" icon={ShieldAlert}>
+                <Field label="Version">
+                  <span className="text-xs font-mono bg-gray-100 text-gray-600 px-2 py-1 rounded border border-gray-200">
+                    v1.0.0
                   </span>
-                ))}
-              </div>
-            </Field>
-          </Section>
-        </div>
-
-        {/* Right column */}
-        <div>
-          {/* Dashboard */}
-          <Section title="Dashboard" icon={RefreshCw}>
-            <Field label="VM Refresh Interval" description="How often to poll Proxmox for VM status (milliseconds)">
-              <select
-                value={refetchInterval}
-                onChange={e => setRefetchInterval(e.target.value)}
-                className="border border-gray-300 rounded-lg px-3 py-1.5 text-sm text-gray-800 bg-white
-                           focus:outline-none focus:ring-2 focus:ring-blue-500/30 focus:border-blue-500 transition-colors"
-              >
-                <option value="1000">1 second</option>
-                <option value="2000">2 seconds</option>
-                <option value="5000">5 seconds</option>
-                <option value="10000">10 seconds</option>
-              </select>
-            </Field>
-          </Section>
-
-          {/* Infrastructure */}
-          <Section title="Infrastructure" icon={Network}>
-            {/* PVE Nodes */}
-            <Field label="PVE Nodes" description="Proxmox VE nodes managed by this application">
-              <button
-                onClick={() => setNodeModalOpen(true)}
-                className="flex items-center gap-1.5 px-3 py-1.5 bg-blue-600 hover:bg-blue-700 text-white rounded-lg text-xs font-semibold transition-colors shadow-sm"
-              >
-                <Plus size={13} /> Add Node
-              </button>
-            </Field>
-            <div className="mt-3 space-y-2 mb-4">
-              {/* Local node — non-removable */}
-              <div className="flex items-center justify-between px-3 py-2 bg-blue-50 rounded-lg border border-blue-100">
-                <div>
-                  <div className="flex items-center gap-2">
-                    <p className="text-sm font-medium text-gray-800">{proxmoxHost}</p>
-                    <span className="text-[10px] font-semibold text-blue-600 bg-blue-100 px-1.5 py-0.5 rounded uppercase tracking-wide">local</span>
-                  </div>
-                  <p className="text-xs text-gray-400 font-mono">{proxmoxHost}:{proxmoxPort}</p>
-                </div>
-              </div>
-              {/* Additional nodes */}
-              {pveNodes.map(n => (
-                <div key={n.name} className="flex items-center justify-between px-3 py-2 bg-gray-50 rounded-lg border border-gray-100">
-                  <div>
-                    <p className="text-sm font-medium text-gray-800">{n.name}</p>
-                    <p className="text-xs text-gray-400 font-mono">{n.host}:{n.port}{n.username && ` · ${n.username}`}</p>
-                  </div>
-                  <button
-                    onClick={() => handleRemoveNode(n.name)}
-                    className="p-1.5 text-gray-400 hover:text-red-600 hover:bg-red-50 rounded-md transition-colors"
-                    title="Remove node"
-                  >
-                    <Trash2 size={14} />
-                  </button>
-                </div>
-              ))}
+                </Field>
+              </Section>
             </div>
+            {pve && <div>
+              <Section title="Dashboard" icon={RefreshCw} locked={!isAdmin}>
+                <Field label="VM Refresh Interval" description="How often to poll Proxmox for VM status (milliseconds)">
+                  <select
+                    value={refetchInterval}
+                    onChange={e => setRefetchInterval(e.target.value)}
+                    className="border border-gray-300 rounded-lg px-3 py-1.5 text-sm text-gray-800 bg-white
+                               focus:outline-none focus:ring-2 focus:ring-blue-500/30 focus:border-blue-500 transition-colors"
+                  >
+                    <option value="1000">1 second</option>
+                    <option value="2000">2 seconds</option>
+                    <option value="5000">5 seconds</option>
+                    <option value="10000">10 seconds</option>
+                  </select>
+                </Field>
+              </Section>
+            </div>}
+          </div>
+        ))}
 
-            {/* Datastores */}
-            <Field label="Datastores" description="Storage locations managed by this application">
-              <button
-                onClick={() => setDsModalOpen(true)}
-                className="flex items-center gap-1.5 px-3 py-1.5 bg-blue-600 hover:bg-blue-700 text-white rounded-lg text-xs font-semibold transition-colors shadow-sm"
-              >
-                <Plus size={13} /> Add Datastore
-              </button>
-            </Field>
-            <div className="mt-3 space-y-2">
-              {datastores.length === 0 ? (
-                <p className="text-xs text-gray-400 italic px-1">No datastores configured</p>
-              ) : (
-                datastores.map(ds => (
-                  <div key={ds.id} className="flex items-center justify-between px-3 py-2 bg-gray-50 rounded-lg border border-gray-100">
+        {pve && panel('proxmox', (
+          <>
+            {proxmoxActions}
+            <div className="grid gap-x-4 items-start grid-cols-[repeat(auto-fit,minmax(min(100%,22rem),1fr))]">
+              <div>
+                <Section title="Proxmox Connection" icon={Server} locked={!isAdmin}>
+                <Field label="Proxmox Host" description="Hostname or IP address of the Proxmox server">
+                  <input
+                    type="text"
+                    value={proxmoxHost}
+                    onChange={e => setProxmoxHost(e.target.value)}
+                    className="border border-gray-300 rounded-lg px-3 py-1.5 text-sm text-gray-800 w-48
+                               focus:outline-none focus:ring-2 focus:ring-blue-500/30 focus:border-blue-500 transition-colors"
+                  />
+                </Field>
+                <Field label="Proxmox Port" description="API port (default: 8006)">
+                  <input
+                    type="text"
+                    value={proxmoxPort}
+                    onChange={e => setProxmoxPort(e.target.value)}
+                    className="border border-gray-300 rounded-lg px-3 py-1.5 text-sm text-gray-800 w-28
+                               focus:outline-none focus:ring-2 focus:ring-blue-500/30 focus:border-blue-500 transition-colors"
+                  />
+                </Field>
+                <Field label="Verify SSL Certificate" description="Disable for self-signed certificates">
+                  <button
+                    onClick={() => setVerifySSL(v => !v)}
+                    className={`relative inline-flex h-6 w-11 items-center rounded-full transition-colors
+                                ${verifySSL ? 'bg-blue-600' : 'bg-gray-200'}`}
+                  >
+                    <span className={`inline-block h-4 w-4 transform rounded-full bg-[#fff] shadow transition-transform
+                                      ${verifySSL ? 'translate-x-6' : 'translate-x-1'}`} />
+                  </button>
+                </Field>
+                </Section>
+              </div>
+              <div>
+                <Section title="Infrastructure" icon={Network} locked={!isAdmin}>
+                {/* PVE Nodes */}
+                <Field label="PVE Nodes" description="Proxmox VE nodes managed by this application">
+                  <button
+                    onClick={() => setNodeModalOpen(true)}
+                    className="flex items-center gap-1.5 px-3 py-1.5 bg-blue-600 hover:bg-blue-700 text-white rounded-lg text-xs font-semibold transition-colors shadow-sm"
+                  >
+                    <Plus size={13} /> Add Node
+                  </button>
+                </Field>
+                <div className="mt-3 space-y-2 mb-4">
+                  {/* Local node — non-removable */}
+                  <div className="flex items-center justify-between px-3 py-2 bg-blue-50 rounded-lg border border-blue-100">
                     <div>
                       <div className="flex items-center gap-2">
-                        <p className="text-sm font-medium text-gray-800">{ds.name}</p>
-                        <span className="text-[10px] font-semibold text-gray-500 bg-gray-200 px-1.5 py-0.5 rounded uppercase tracking-wide">{ds.type}</span>
+                        <p className="text-sm font-medium text-gray-800">{proxmoxHost}</p>
+                        <span className="text-[10px] font-semibold text-blue-600 bg-blue-100 px-1.5 py-0.5 rounded uppercase tracking-wide">local</span>
                       </div>
-                      <p className="text-xs text-gray-400 font-mono">{ds.path} · {ds.node}</p>
+                      <p className="text-xs text-gray-400 font-mono">{proxmoxHost}:{proxmoxPort}</p>
                     </div>
-                    <button
-                      onClick={() => handleRemoveDatastore(ds.id)}
-                      className="p-1.5 text-gray-400 hover:text-red-600 hover:bg-red-50 rounded-md transition-colors"
-                      title="Remove datastore"
-                    >
-                      <Trash2 size={14} />
-                    </button>
                   </div>
-                ))
-              )}
-            </div>
-          </Section>
+                  {/* Additional nodes */}
+                  {pveNodes.map(n => (
+                    <div key={n.name} className="flex items-center justify-between px-3 py-2 bg-gray-50 rounded-lg border border-gray-100">
+                      <div>
+                        <p className="text-sm font-medium text-gray-800">{n.name}</p>
+                        <p className="text-xs text-gray-400 font-mono">{n.host}:{n.port}{n.username && ` · ${n.username}`}</p>
+                      </div>
+                      <button
+                        onClick={() => handleRemoveNode(n.name)}
+                        className="p-1.5 text-gray-400 hover:text-red-600 hover:bg-red-50 rounded-md transition-colors"
+                        title="Remove node"
+                      >
+                        <Trash2 size={14} />
+                      </button>
+                    </div>
+                  ))}
+                </div>
 
-          {/* About */}
-          <Section title="About" icon={ShieldAlert}>
-            <Field label="Version">
-              <span className="text-xs font-mono bg-gray-100 text-gray-600 px-2 py-1 rounded border border-gray-200">
-                v1.0.0
-              </span>
-            </Field>
-          </Section>
-        </div>
+                {/* Datastores */}
+                <Field label="Datastores" description="Storage locations managed by this application">
+                  <button
+                    onClick={() => setDsModalOpen(true)}
+                    className="flex items-center gap-1.5 px-3 py-1.5 bg-blue-600 hover:bg-blue-700 text-white rounded-lg text-xs font-semibold transition-colors shadow-sm"
+                  >
+                    <Plus size={13} /> Add Datastore
+                  </button>
+                </Field>
+                <div className="mt-3 space-y-2">
+                  {datastores.length === 0 ? (
+                    <p className="text-xs text-gray-400 italic px-1">No datastores configured</p>
+                  ) : (
+                    datastores.map(ds => (
+                      <div key={ds.id} className="flex items-center justify-between px-3 py-2 bg-gray-50 rounded-lg border border-gray-100">
+                        <div>
+                          <div className="flex items-center gap-2">
+                            <p className="text-sm font-medium text-gray-800">{ds.name}</p>
+                            <span className="text-[10px] font-semibold text-gray-500 bg-gray-200 px-1.5 py-0.5 rounded uppercase tracking-wide">{ds.type}</span>
+                          </div>
+                          <p className="text-xs text-gray-400 font-mono">{ds.path} · {ds.node}</p>
+                        </div>
+                        <button
+                          onClick={() => handleRemoveDatastore(ds.id)}
+                          className="p-1.5 text-gray-400 hover:text-red-600 hover:bg-red-50 rounded-md transition-colors"
+                          title="Remove datastore"
+                        >
+                          <Trash2 size={14} />
+                        </button>
+                      </div>
+                    ))
+                  )}
+                </div>
+                </Section>
+              </div>
+            </div>
+          </>
+        ))}
+
+        {/* Agents: action defaults, global and per agent (AgentsSettings.tsx) */}
+        {panel('agents', <AgentsSettings addAlert={addAlert} />)}
+
+        {/* Database: sizing estimate, backend pool, history clean-up, PostgreSQL settings (DatabaseSettings.tsx). */}
+        {/* Admin-only on the backend too (pool, retention, clean-up). */}
+        {isAdmin && panel('database', <DatabaseSettings addAlert={addAlert} />)}
       </div>
 
       {nodeModalOpen && (

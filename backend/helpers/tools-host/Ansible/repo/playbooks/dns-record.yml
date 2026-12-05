@@ -1,0 +1,42 @@
+# Adds or removes a name in the dev DNS zone (CoreDNS on the tools host; it reloads the hosts
+# file within 10 s, no restart). Runs on the "dns_server" group (static inventory).
+# Extra vars: record (the name without the domain), ip, state=present|absent.
+- name: Dev DNS record
+  hosts: dns_server
+  gather_facts: false
+  vars:
+    state: present
+    hosts_file: "{{ lpve_dns_hosts_file }}"
+  tasks:
+    - name: Check the input
+      ansible.builtin.assert:
+        that:
+          - record is defined and record is match('^[a-z0-9]([a-z0-9-]*[a-z0-9])?(\.[a-z0-9]([a-z0-9-]*[a-z0-9])?)*$')
+          - state == 'absent' or (ip is defined and ip is match('^[0-9]{1,3}(\.[0-9]{1,3}){3}$'))
+        fail_msg: "Give record (e.g. web1) and, to add it, ip (e.g. 10.0.0.50)."
+        quiet: true
+    - name: Record
+      ansible.builtin.lineinfile:
+        path: "{{ hosts_file }}"
+        regexp: '^\S+\s+{{ (record ~ "." ~ lpve_domain) | regex_escape }}(\s|$)'
+        line: "{{ ip | default('') }} {{ record }}.{{ lpve_domain }}"
+        state: "{{ state }}"
+        backup: true
+    - name: Wait for the reload and check (asks the dev DNS from the Ansible server)
+      ansible.builtin.command:
+        argv:
+          - "{{ ansible_playbook_python }}"
+          - -c
+          - |
+            import sys, dns.resolver
+            r = dns.resolver.Resolver(configure=False); r.nameservers = [sys.argv[1]]; r.lifetime = 3
+            try: print(r.resolve(sys.argv[2], "A")[0].address)
+            except Exception: print("")
+          - "{{ lpve_dns_server }}"
+          - "{{ record }}.{{ lpve_domain }}"
+      delegate_to: localhost
+      register: answer
+      retries: 6
+      delay: 3
+      until: (state == 'present' and answer.stdout == ip) or (state == 'absent' and answer.stdout == '')
+      changed_when: false

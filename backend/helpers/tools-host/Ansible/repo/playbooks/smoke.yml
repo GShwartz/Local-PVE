@@ -1,0 +1,60 @@
+# Checks the Ansible server itself: Python libraries, collections, dev CA trust, DNS, ARA, Gitea
+# (and Silo, if it answers: a warning only, since it is optional).
+# Changes nothing. Inventory: static (localhost).
+- name: Smoke test of the Ansible server
+  hosts: localhost
+  gather_facts: false
+  vars:
+    ara_api: http://ara:8000/api/v1/
+  tasks:
+    - name: Python libraries are importable
+      ansible.builtin.command: "{{ ansible_playbook_python }} -c 'import {{ item }}'"
+      loop: [proxmoxer, boto3, pypsrp, winrm, ara, jmespath, netaddr, dns.resolver, requests]
+      changed_when: false
+
+    - name: Collections are installed
+      ansible.builtin.command: "{{ ansible_playbook_python | dirname }}/ansible-galaxy collection list {{ item }} --format json"
+      loop: [community.proxmox, community.general, community.crypto, amazon.aws, ansible.windows, community.windows, ansible.posix]
+      register: collections
+      changed_when: false
+      failed_when: (collections.stdout | from_json | dict2items | map(attribute='value') | map('dict2items') | flatten | length) == 0
+
+    - name: The dev CA is trusted (step-ca answers over verified TLS)
+      ansible.builtin.uri:
+        url: "{{ lpve_ca_url }}/health"
+        validate_certs: true
+      register: ca_health
+      failed_when: ca_health.status != 200
+
+    - name: The dev DNS answers for the dev domain (ca.<domain>)
+      ansible.builtin.set_fact:
+        ca_ip: "{{ lookup('community.general.dig', 'ca.' ~ lpve_domain, '@' ~ lpve_dns_server) }}"
+      failed_when: ca_ip in ['NXDOMAIN', ''] or ca_ip is not match('^[0-9.]+$')
+
+    - name: ARA API is reachable
+      ansible.builtin.uri:
+        url: "{{ ara_api }}"
+      register: ara
+      failed_when: ara.status != 200
+
+    - name: Gitea is reachable
+      ansible.builtin.uri:
+        url: http://gitea:3000/api/healthz
+      register: gitea
+      failed_when: gitea.status != 200
+
+    - name: Silo (S3) answers over verified HTTPS
+      ansible.builtin.uri:
+        url: "{{ silo_endpoint }}/minio/health/live"
+        validate_certs: true
+      register: silo
+      failed_when: false
+
+    - name: Summary
+      ansible.builtin.debug:
+        msg:
+          - "ansible-core {{ ansible_version.full }}, python {{ ansible_playbook_python }}"
+          - "ca.{{ lpve_domain }} -> {{ ca_ip }} (dev DNS {{ lpve_dns_server }})"
+          - "Silo {{ silo_endpoint }}: {{ 'ok' if silo.status | default(0) == 200 else 'not reachable (' ~ (silo.msg | default('?')) ~ ')' }}"
+          - "step-ca health: {{ ca_health.json.status | default(ca_health.status) }}"
+          - "ARA: {{ ara_api }} (this run is recorded there)"

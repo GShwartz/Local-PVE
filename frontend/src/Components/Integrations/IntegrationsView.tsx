@@ -1,6 +1,10 @@
 import { useState } from 'react';
-import { Plug, Cloud, ArrowLeft, Box, HardDrive, Terminal } from 'lucide-react';
+import { Plug, Cloud, ArrowLeft, Boxes } from 'lucide-react';
 import CloudInitView from './CloudInitView';
+import ToolsHostView from './ToolsHostView';
+import { useAccess } from '../../access';
+import Locked from '../common/Locked';
+import ReadOnlyNote from '../common/ReadOnlyNote';
 
 interface IntegrationsViewProps {
   addAlert: (message: string, type: string) => void;
@@ -47,10 +51,26 @@ const IntegrationCard = ({
   </div>
 );
 
-type SubView = 'list' | 'cloud-init';
+type SubView = 'list' | 'cloud-init' | 'tools-host';
 
 const IntegrationsView = ({ addAlert }: IntegrationsViewProps) => {
+  // Cloud-Init templates feed Create VM, so editing them follows that permission (src/access.ts).
+  const canEdit = useAccess().can('vm.create');
   const [subView, setSubView] = useState<SubView>('list');
+
+  if (subView === 'tools-host') {
+    return (
+      <div className="animate-fade-in-up flex flex-col h-full">
+        <button
+          onClick={() => setSubView('list')}
+          className="flex items-center gap-1.5 text-xs font-medium text-gray-500 hover:text-gray-800 mb-5 self-start transition-colors"
+        >
+          <ArrowLeft size={13} /> Back to Integrations
+        </button>
+        <ToolsHostView />
+      </div>
+    );
+  }
 
   if (subView === 'cloud-init') {
     return (
@@ -61,7 +81,10 @@ const IntegrationsView = ({ addAlert }: IntegrationsViewProps) => {
         >
           <ArrowLeft size={13} /> Back to Integrations
         </button>
-        <CloudInitView addAlert={addAlert} />
+        {!canEdit && <ReadOnlyNote>Read-only: changing Cloud-Init templates needs the Create VMs permission.</ReadOnlyNote>}
+        <Locked locked={!canEdit} reason="Needs the Create VMs permission.">
+          <CloudInitView addAlert={addAlert} />
+        </Locked>
       </div>
     );
   }
@@ -83,28 +106,14 @@ const IntegrationsView = ({ addAlert }: IntegrationsViewProps) => {
           onClick={() => setSubView('cloud-init')}
         />
         <IntegrationCard
-          icon={Box}
-          name="Harbor Registry"
-          description="Manage and host container images locally with a secure, enterprise-grade registry powered by Harbor."
-          badge="coming soon"
+          icon={Boxes}
+          name="Portainer tools host"
+          description="Set up one Linux host with Portainer and the tools around it: DNS (CoreDNS) for your lab domain, a certificate authority (step-ca, ACME), Silo S3 storage and Ansible (Semaphore, Gitea, ARA). Over SSH or through a Linux agent."
+          badge="active"
           color="bg-indigo-500"
-        />
-        <IntegrationCard
-          icon={HardDrive}
-          name="MinIO Object Storage"
-          description="Provide S3-compatible object storage for VM assets, backups, and application data using MinIO."
-          badge="coming soon"
-          color="bg-emerald-500"
+          onClick={() => setSubView('tools-host')}
         />
       </div>
-      <IntegrationCard
-        icon={Terminal}
-        name="Ansible Playbooks"
-        description="Automate post-deployment configuration. Orchestrate multi-node setups and software installation across your Proxmox fleet."
-        badge="coming soon"
-        color="bg-slate-700"
-        // onClick={() => setSubView('ansible')} // Uncomment once you build the view
-      />
 
       <div className="mt-6 px-4 py-3 bg-blue-50 rounded-xl border border-blue-100 flex items-center gap-3">
         <Plug size={16} className="text-blue-500 flex-shrink-0" />

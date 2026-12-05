@@ -1,0 +1,36 @@
+/* Role-based access (src/access.ts, common/Locked.tsx). Colours come from the palette variables. */
+
+/* A read-only area: the fieldset adds no box of its own. */
+.lp-locked {
+  display: contents;
+  border: 0;
+  margin: 0;
+  padding: 0;
+  min-inline-size: 0;
+}
+.lp-locked:disabled :is(button, input, select, textarea, [role="switch"]) {
+  cursor: not-allowed;
+}
+.lp-locked:disabled :is(button, input, select, textarea):not([type="hidden"]) {
+  opacity: 0.55;
+}
+
+/* Controls disabled because the role can't use them (aria-disabled keeps them focusable for their tooltip). */
+[data-no-permission="true"] {
+  cursor: not-allowed !important;
+  opacity: 0.45;
+}
+
+/* "Read-only" note at the top of a page or card. */
+.lp-readonly-note {
+  display: flex;
+  align-items: center;
+  gap: 0.5rem;
+  margin-block-end: 1rem;
+  padding: 0.5rem 0.75rem;
+  border: 1px solid var(--lp-gray-300);
+  border-radius: 0.5rem;
+  background: var(--lp-gray-100);
+  color: var(--lp-gray-700);
+  font-size: 0.8125rem;
+}

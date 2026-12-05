@@ -1,0 +1,71 @@
+/* Login page mode picker (Login.tsx): native radios in a fieldset, each option a row card. */
+.lp-mode-group {
+  border: 0;
+  margin: 0;
+  padding: 0;
+  min-inline-size: 0;
+}
+.lp-mode-options {
+  display: grid;
+  gap: 0.5rem;
+}
+.lp-mode-option {
+  display: flex;
+  align-items: flex-start;
+  gap: 0.75rem;
+  min-height: 3rem;
+  padding: 0.625rem 0.875rem;
+  border: 1px solid var(--lp-gray-300);
+  border-radius: 0.5rem;
+  cursor: pointer;
+  transition: border-color 150ms, background-color 150ms;
+}
+.lp-mode-option:hover {
+  border-color: var(--lp-gray-500);
+}
+.lp-mode-option:has(:checked) {
+  border-color: rgb(37 99 235); /* blue-600 */
+  background-color: color-mix(in srgb, rgb(37 99 235) 8%, transparent);
+}
+.lp-mode-option input {
+  flex-shrink: 0;
+  inline-size: 1.125rem;
+  block-size: 1.125rem;
+  margin: 0.125rem 0 0;
+  accent-color: rgb(37 99 235);
+}
+.lp-mode-option input:focus-visible {
+  outline: 2px solid rgb(37 99 235);
+  outline-offset: 2px;
+}
+.lp-mode-title {
+  display: block;
+  font-size: 0.875rem;
+  font-weight: 600;
+  line-height: 1.25rem;
+  color: var(--lp-gray-900);
+}
+.lp-mode-desc {
+  display: block;
+  font-size: 0.75rem;
+  line-height: 1rem;
+  color: var(--lp-gray-600);
+}
+
+/* Navbar mode switch: a compact native select next to the user name. */
+.lp-mode-select {
+  font: inherit;
+  font-size: 0.75rem;
+  font-weight: 600;
+  min-height: 2rem;
+  padding: 0 0.5rem;
+  border: 1px solid var(--lp-gray-300);
+  border-radius: 0.5rem;
+  background-color: var(--lp-surface);
+  color: var(--lp-gray-700);
+  cursor: pointer;
+}
+.lp-mode-select:focus-visible {
+  outline: 2px solid rgb(37 99 235);
+  outline-offset: 2px;
+}

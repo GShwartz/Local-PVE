@@ -1,0 +1,50 @@
+# Gets a certificate for a name in the dev domain from the dev CA with certbot (HTTP-01, standalone:
+# port 80 must be free and the name must resolve to the host in the dev DNS; see dns-record.yml).
+# Renewal is certbot's own timer (certificates last 90 days; it renews after 60).
+# Needs "target" and cert_name (e.g. web1.home.lab). Debian/Ubuntu.
+- name: Dev certificate (ACME)
+  hosts: "{{ target }}:!protected:!localhost:!windows"
+  gather_facts: true
+  become: true
+  vars:
+    acme_email: "admin@{{ lpve_domain }}"
+  tasks:
+    - name: Check the input
+      ansible.builtin.assert:
+        that:
+          - cert_name is defined and cert_name is match('^([a-z0-9-]+\.)+' ~ (lpve_domain | regex_escape) ~ '$')
+        fail_msg: "Give cert_name, a name under {{ lpve_domain }}."
+        quiet: true
+    - name: The host trusts the dev CA (certbot checks the ACME server's certificate)
+      ansible.builtin.copy:
+        src: "{{ lpve_dev_ca_file }}"
+        dest: /usr/local/share/ca-certificates/lpve-dev-ca.crt
+        mode: "0644"
+      register: ca
+    - name: Update the trust store
+      ansible.builtin.command: update-ca-certificates
+      when: ca is changed
+    - name: certbot
+      ansible.builtin.apt:
+        name: certbot
+        update_cache: true
+    - name: Request the certificate
+      ansible.builtin.command:
+        argv:
+          - certbot
+          - certonly
+          - --standalone
+          - --non-interactive
+          - --agree-tos
+          - --email
+          - "{{ acme_email }}"
+          - --server
+          - "{{ lpve_acme_directory }}"
+          - -d
+          - "{{ cert_name }}"
+        creates: "/etc/letsencrypt/live/{{ cert_name }}/fullchain.pem"
+      environment:
+        REQUESTS_CA_BUNDLE: /etc/ssl/certs/ca-certificates.crt
+    - name: Where it is
+      ansible.builtin.debug:
+        msg: "/etc/letsencrypt/live/{{ cert_name }}/fullchain.pem and privkey.pem"

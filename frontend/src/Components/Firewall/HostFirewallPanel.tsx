@@ -10,6 +10,7 @@ import { useFirewallRunner } from '../TableComponents/ExpandedRow/Firewall/useFi
 import LevelOptionsForm, { OptionField } from './LevelOptionsForm';
 import RulesSection from './RulesSection';
 import { LoadError } from './AccessNote';
+import { useAccess } from '../../access';
 
 const CLUSTER_FIELDS: OptionField[] = [
   { key: 'policy_in', label: 'Inbound policy', kind: 'policy', def: 'DROP', hint: 'For traffic to the nodes that no rule matches.' },
@@ -47,6 +48,8 @@ const HostFirewallPanel = ({
   datacenterOn?: boolean | null;
 }) => {
   const isCluster = scope === 'cluster';
+  // Datacenter/node firewall: admins only (not a grantable permission); everyone else reads it.
+  const { isAdmin } = useAccess();
   const label = isCluster ? 'Datacenter' : `Node ${name}`;
   const key = scopeKey(scope, name);
   const params = isCluster ? undefined : { name: name! };
@@ -114,7 +117,7 @@ const HostFirewallPanel = ({
           )}
         </div>
         <div className="flex items-center gap-3">
-          {data && <Switch label="Firewall" checked={on} busy={busy.has('enable')} onChange={setEnabled} />}
+          {data && <Switch label="Firewall" checked={on} busy={busy.has('enable')} onChange={setEnabled} disabled={!isAdmin} />}
           <button
             type="button"
             onClick={() => q.refetch()}
@@ -148,7 +151,7 @@ const HostFirewallPanel = ({
               <LevelOptionsForm
                 fields={isCluster ? CLUSTER_FIELDS : NODE_FIELDS}
                 options={opts}
-                isAdmin
+                isAdmin={isAdmin}
                 saving={busy.has('options')}
                 onSave={saveOptions}
               />
@@ -159,7 +162,7 @@ const HostFirewallPanel = ({
               url={`/firewall/scope/${scope}/rules`}
               params={params}
               label={label}
-              isAdmin
+              isAdmin={isAdmin}
               busy={busy}
               run={run}
               refs={refs}

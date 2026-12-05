@@ -3,6 +3,8 @@ load_dotenv()
 
 from fastapi import FastAPI, Depends, HTTPException, WebSocket, WebSocketDisconnect, Query, Body, UploadFile, File
 from contextlib import asynccontextmanager
+from typing import Optional
+from datetime import timedelta
 from urllib.parse import quote_plus
 from fastapi.middleware.cors import CORSMiddleware
 from starlette.concurrency import run_in_threadpool
@@ -27,7 +29,17 @@ from Modules.models import (
     VMCloneRequest,
     VMDiskAddRequest,
 )
-from Modules.services.auth_service import AuthService
+from Modules.services.auth_service import AuthService, ProxmoxUnreachable
+from Modules.services.app_auth_pure import (
+    APP_CSRF_PLACEHOLDER, app_session_allowed, is_app_token, remembered_max_age_days, ticket_from_query, utcnow,
+)
+from Modules.services.app_auth_service import (
+    check_local, check_remembered, forget_if_password_matches, issue_session as issue_app_session, note_proxmox,
+    remember_proxmox_login, throttle as app_auth_throttle,
+)
+from Modules.services.app_auth_store import get_app_auth_store
+from Modules.services.permissions_pure import refusal as permission_refusal, route_permission
+from Modules.services.permissions_store import caller_can, permissions_for
 from Modules.services.vm_service import VMService
 from Modules.services.snapshot_service import SnapshotService
 from Modules.services.disk_service import DiskService
@@ -141,15 +153,93 @@ async def lifespan(app: FastAPI):
     await validate_db_connection()  # abort early with a clear message if DB is unreachable
     await init_db()                 # creates all tables on first run
     _check_image_paths()            # warn if qcow2 / ISO directories are missing
+    from Modules.services.db_retention import retention_loop
+    retention = asyncio.create_task(retention_loop())  # Settings → Database retention: 2 min after start, every 6 h
     yield
+    retention.cancel()
     await close_db()                # disposes connection pool on shutdown
 
 app = FastAPI(title="Proxmox Controller API", lifespan=lifespan)
 
-# CORS — must be added before any other middleware so error responses also carry CORS headers
+class PermissionGate:
+    """Role-based access for the Proxmox-facing routes (services/permissions_pure.route_permission): admins may do
+    everything, operators what an admin ticked for them, viewers nothing that changes state. Reads pass untouched.
+    The agents and desktop routes check in the route (the permission depends on the body). A refused HTTP request
+    gets 403 {detail, code: 'forbidden', permission}; a refused WebSocket is closed with 4403 before it is accepted.
+    Added before AppSessionGate, so it runs inside it (agents-only tokens never reach these routes)."""
+
+    def __init__(self, app):
+        self.app = app
+
+    async def _refuse(self, scope, receive, send, status: int, detail: str, permission: Optional[str] = None):
+        if scope["type"] == "websocket":
+            code = 4403 if status == 403 else 4401 if status == 401 else 1011
+            await send({"type": "websocket.close", "code": code, "reason": detail[:120]})
+            return
+        from fastapi.responses import JSONResponse
+        body = {"detail": detail}
+        if status == 403:
+            body.update(code="forbidden", permission=permission)
+        await JSONResponse(status_code=status, content=body)(scope, receive, send)
+
+    async def __call__(self, scope, receive, send):
+        if scope["type"] in ("http", "websocket"):
+            method = "WS" if scope["type"] == "websocket" else scope.get("method", "")
+            key = route_permission(method, scope.get("path", ""))
+            if key is not None:
+                ticket = ticket_from_query(scope.get("query_string", b""))
+                if not ticket:
+                    return await self._refuse(scope, receive, send, 401, "Not signed in")
+                from Modules.services import pve_lookup
+                try:
+                    caller = await pve_lookup.resolve_caller(ticket)
+                except HTTPException as e:
+                    return await self._refuse(scope, receive, send, e.status_code, str(e.detail))
+                if not await caller_can(caller, key):
+                    return await self._refuse(scope, receive, send, 403, permission_refusal(key), key)
+        await self.app(scope, receive, send)
+
+
+app.add_middleware(PermissionGate)
+
+
+class AppSessionGate:
+    """App session tokens (`LPVE:`, agents-only sign-in without a Proxmox ticket) may only reach the routes in
+    app_auth_pure.APP_SESSION_PREFIXES (agents, agent settings, preferences, audit log, local accounts, auth).
+    Everything else proxies Proxmox, so it answers 403 for them (HTTP) or refuses the WebSocket, before the
+    token could be forwarded to Proxmox. Requests with a Proxmox ticket or no ticket pass untouched.
+    Added before CORS so CORS stays the outermost layer and the 403 carries CORS headers."""
+
+    def __init__(self, app):
+        self.app = app
+
+    async def __call__(self, scope, receive, send):
+        if scope["type"] in ("http", "websocket") and not app_session_allowed(scope.get("path", "")):
+            if is_app_token(ticket_from_query(scope.get("query_string", b""))):
+                if scope["type"] == "websocket":
+                    await send({"type": "websocket.close", "code": 4403, "reason": "needs a Proxmox sign-in"})
+                    return
+                from fastapi.responses import JSONResponse
+                resp = JSONResponse(status_code=403, content={
+                    "detail": "This needs a Proxmox sign-in. You're signed in for agents only.",
+                    "code": "agents_only"})
+                await resp(scope, receive, send)
+                return
+        await self.app(scope, receive, send)
+
+
+app.add_middleware(AppSessionGate)
+
+# CORS — must be added before any other middleware so error responses also carry CORS headers.
+# CORS_ORIGINS (comma-separated) replaces the dev defaults, e.g. for a frontend that calls the
+# backend directly (VITE_API_BASE=http://host:8000). The Docker frontend needs none: it proxies
+# /api on its own origin.
+_CORS_ORIGINS = [o.strip().rstrip("/") for o in
+                 (os.getenv("CORS_ORIGINS") or "http://localhost:5173,http://localhost:5174").split(",")
+                 if o.strip()]
 app.add_middleware(
     CORSMiddleware,
-    allow_origins=["http://localhost:5173", "http://localhost:5174"],
+    allow_origins=_CORS_ORIGINS,
     allow_credentials=True,
     allow_methods=["*"],
     allow_headers=["*"],
@@ -161,12 +251,28 @@ from Modules.routes.console import router as console_router
 from Modules.routes.firewall import router as firewall_router
 from Modules.routes.preferences import router as preferences_router
 from Modules.routes.pve_users import router as pve_users_router, get_user_admin_service
+from Modules.routes.agents import router as agents_router
+from Modules.routes.ssh import router as ssh_router
+from Modules.routes.app_auth import router as app_auth_router
+from Modules.routes.desktop import router as desktop_router
+from Modules.routes.permissions import router as permissions_router
 from Modules.services.pve_users import UserPayloadError, display_name, to_userid
 # from Modules.routes.console_ws import router as console_ws_router  # Conflicts with main.py WebSocket
 app.include_router(console_router)
 app.include_router(firewall_router)
 app.include_router(preferences_router)
 app.include_router(pve_users_router)
+app.include_router(agents_router)   # Local-PVE agents (docs/AGENTS_DESIGN.md §4)
+app.include_router(ssh_router)      # Remote SSH relay (§4.4)
+app.include_router(app_auth_router) # sign-in without Proxmox, local accounts
+app.include_router(permissions_router)  # role-based access: catalog + per-user operator permissions
+app.include_router(desktop_router)  # Remote Desktop (docs/REMOTE_DESKTOP_DESIGN.md §16)
+from Modules.routes.db_settings import router as db_settings_router
+app.include_router(db_settings_router)  # Settings → Database (sizing, pool, retention)
+from Modules.routes.autoinstall import router as autoinstall_router
+app.include_router(autoinstall_router)  # Create VM unattended install: preseed over HTTP, installer info
+from Modules.routes.integrations import router as integrations_router
+app.include_router(integrations_router)  # Integrations → Portainer tools host (bootstrap.sh over SSH or an agent)
 # app.include_router(console_ws_router)
 
 # Dependency providers
@@ -195,42 +301,126 @@ def get_vnc_service() -> VNCService:
 
 # Endpoints
 
+PROXMOX_DOWN_REFUSED = ("Proxmox is unreachable, so only agent sign-in works right now: a local agent account, or a "
+                        "Proxmox user who signed in here successfully within the last {days} days.")
+OFFLINE_THROTTLED = "Too many failed sign-in attempts for this name. Wait a few minutes, then try again."
+
+
+async def _audit_login_failure(db: AsyncSession, username: str, error: str, details: dict) -> None:
+    """Failure entries must survive the HTTPException (get_db rolls back when the route raises)."""
+    try:
+        await log_action(db, action="login", username=username, status="failure", error_message=error, details=details)
+        await db.commit()
+    except Exception as e:
+        logger.warning(f"Audit log failed for refused login: {e}")
+
+
 @app.post("/login")
 async def login(
     login_data: LoginRequest,
     auth: AuthService = Depends(get_auth_service),
     db: AsyncSession = Depends(get_db),
+    app_store=Depends(get_app_auth_store),
 ):
+    """Sign in. Order (docs: services/app_auth_pure.py):
+    1. Proxmox (the name as a Proxmox user). Success: a normal session; the password is remembered
+       (salted scrypt) for agents-only sign-in during a Proxmox outage.
+    2. Otherwise a local agent-only account (with or without Proxmox) -> agents-only app session.
+    3. Proxmox unreachable (not a 401): the remembered login -> agents-only app session, last known role.
+    4. Proxmox reachable: a legacy app_users account through PROXMOX_USER (as before).
+    What the user may do comes from the role (and an operator's permissions), never from a choice at sign-in:
+    a `mode` sent by an older client is ignored.
+    """
     from fastapi.responses import JSONResponse
 
     auth_response = None
     legacy_login = False
     role = 'viewer'
     username = login_data.username.strip()
+    password = login_data.password
     proxmox_userid = None
+    proxmox_down = False
+    proxmox_rejected = False  # a real Proxmox 401 for this name and password
     try:
         # 'gil' -> gil@<PROXMOX_USER_REALM>; 'root@pam' as typed. None: not a valid Proxmox name
-        # (e.g. a legacy app user with a space), so only the legacy check below can match it.
+        # (e.g. a legacy app user with a space), so only the local/legacy checks below can match it.
         proxmox_userid = to_userid(username)
     except UserPayloadError:
         pass
 
     # 1. A real Proxmox user. The app role comes from that user's own privileges, so Proxmox
     #    enforces it (Administrator -> admin, VM power rights -> operator, else viewer).
-    try:
-        if not proxmox_userid:
-            raise ValueError("not a Proxmox user name")
-        auth_response = await run_in_threadpool(auth.login, proxmox_userid, login_data.password)
-        role = await run_in_threadpool(get_user_admin_service().role_for_ticket, auth_response["ticket"])
-        username = display_name(proxmox_userid)
-    except Exception:
-        # 2. Legacy app user (app_users table): signs in through the shared PROXMOX_USER account,
+    if proxmox_userid:
+        try:
+            auth_response = await run_in_threadpool(auth.login, proxmox_userid, password)
+            role = await run_in_threadpool(get_user_admin_service().role_for_ticket, auth_response["ticket"])
+            username = display_name(proxmox_userid)
+            note_proxmox(True)
+        except ProxmoxUnreachable:
+            auth_response = None
+            proxmox_down = True
+            note_proxmox(False)
+        except HTTPException as e:
+            auth_response = None
+            proxmox_rejected = e.status_code == 401
+        except Exception:
+            auth_response = None
+
+    if auth_response is not None:
+        # Remember this password (salted, slow hash) for agents-only sign-in while Proxmox is down.
+        try:
+            await remember_proxmox_login(app_store, proxmox_userid, username, password, role)
+        except Exception as e:
+            logger.warning(f"Couldn't remember the login for offline use: {type(e).__name__}")
+    else:
+        if proxmox_rejected:
+            # Proxmox says no. If the remembered password is this one, it isn't valid in Proxmox any more.
+            try:
+                if await forget_if_password_matches(app_store, proxmox_userid, password):
+                    logger.info(f"Remembered login dropped after a Proxmox 401: {proxmox_userid}")
+            except Exception as e:
+                logger.warning(f"Remembered-login check failed: {type(e).__name__}")
+
+        # 2./3. Agents-only sign-in: a local account (any time), or the remembered login (Proxmox down only).
+        session = None
+        if app_auth_throttle.blocked(username):
+            if proxmox_down or '@' not in username:
+                await _audit_login_failure(db, username, "throttled", {"proxmox": "down" if proxmox_down else "up"})
+                raise HTTPException(status_code=429, detail=OFFLINE_THROTTLED)
+        else:
+            try:
+                local = await check_local(app_store, username, password) if '@' not in username else None
+                if local:
+                    session = {"username": local["username"], "userid": None, "role": local["role"], "kind": "local"}
+                    try:
+                        await app_store.update_local(local["id"], last_login=utcnow())
+                    except Exception:
+                        pass
+                elif proxmox_down and proxmox_userid:
+                    remembered = await check_remembered(app_store, proxmox_userid, password)
+                    if remembered:
+                        session = {"username": display_name(proxmox_userid), "userid": proxmox_userid,
+                                   "role": remembered["role"], "kind": "offline"}
+            except Exception as e:
+                logger.warning(f"Agents-only sign-in check failed: {type(e).__name__}")
+            if session is None and (proxmox_down or '@' not in username):
+                app_auth_throttle.fail(username)
+
+        if session is not None:
+            app_auth_throttle.reset(username)
+            return await _agents_only_login(login_data, db, app_store, session, proxmox_down)
+
+        if proxmox_down:
+            await _audit_login_failure(db, username, "Proxmox unreachable; no agents-only sign-in matched",
+                                       {"proxmox": "down"})
+            raise HTTPException(status_code=401, detail=PROXMOX_DOWN_REFUSED.format(days=remembered_max_age_days()))
+
+        # 4. Legacy app user (app_users table): signs in through the shared PROXMOX_USER account,
         #    with the role stored in the table. User Management can move them to Proxmox users.
-        auth_response = None
         if '@' not in login_data.username:
             app_user = await get_user_by_username(db, login_data.username)
             if app_user and app_user.is_active:
-                if app_user.password_hash == _hash_password(login_data.password):
+                if app_user.password_hash == _hash_password(password):
                     role = app_user.role  # use role from app_users table
                     legacy_login = True
                     # Authenticate via admin Proxmox account on behalf of the app user
@@ -238,6 +428,8 @@ async def login(
                     proxmox_password = os.getenv('PROXMOX_PASSWORD', '')
                     try:
                         auth_response = auth.login(proxmox_user, proxmox_password)
+                    except ProxmoxUnreachable:
+                        raise HTTPException(status_code=401, detail=PROXMOX_DOWN_REFUSED.format(days=remembered_max_age_days()))
                     except Exception as admin_err:
                         raise HTTPException(status_code=401, detail=f"Admin Proxmox login failed: {admin_err}")
                 else:
@@ -252,8 +444,19 @@ async def login(
     # The Proxmox account the session really acts as.
     acting_user = os.getenv('PROXMOX_USER', 'app@pve') if legacy_login else proxmox_userid
 
+    # What this user may do: every permission for admins, none for viewers, the saved list for operators.
+    permissions = await permissions_for({"username": username, "role": role})
+
     # Create / resolve user helpers directory
     user_dir = _get_or_create_user_dir(username)
+
+    # A legacy sign-in acts through the shared account: record whose ticket this is, so the backend's own
+    # role checks (agents, remote desktop) see the app account and its role (pve_lookup.legacy_caller).
+    if legacy_login:
+        try:
+            await _record_legacy_ticket(app_store, auth_response["ticket"], username)
+        except Exception as e:
+            logger.warning(f"Couldn't record the legacy sign-in: {type(e).__name__}")
 
     # Store session server-side
     try:
@@ -264,13 +467,15 @@ async def login(
             proxmox_username=acting_user,
         )
         await log_action(db, action="login", username=username,
-                         details={"proxmox_user": acting_user, "role": role, "user_dir": user_dir, "legacy": legacy_login})
+                         details={"proxmox_user": acting_user, "role": role, "user_dir": user_dir, "legacy": legacy_login,
+                                  "session": "proxmox"})
     except Exception as e:
         logger.warning(f"Audit log failed for login: {e}")
 
     # Create response with Proxmox cookies for console access
     response = JSONResponse(content={**auth_response, "role": role, "user_dir": user_dir, "username": username,
-                                     "legacy": legacy_login})
+                                     "legacy": legacy_login, "session": "proxmox",
+                                     "agents_only": False, "permissions": permissions})
 
     # Set Proxmox authentication cookies for console
     # This allows the console to work without separate Proxmox login
@@ -301,24 +506,71 @@ async def login(
     return response
 
 
+async def _agents_only_login(login_data: LoginRequest, db: AsyncSession, app_store, session: dict,
+                             proxmox_down: bool) -> dict:
+    """An app session (no Proxmox ticket): local account, or remembered login while Proxmox is down."""
+    username, role, kind = session["username"], session["role"], session["kind"]
+    details = {"role": role, "session": kind, "proxmox": "down" if proxmox_down else "up"}
+    issued = await issue_app_session(app_store, username=username, userid=session["userid"], role=role, kind=kind)
+    try:
+        await log_action(db, action="login", username=username, details=details)
+    except Exception as e:
+        logger.warning(f"Audit log failed for login: {e}")
+    return {**issued, "role": role, "username": username, "legacy": False,
+            "session": kind, "agents_only": True, "proxmox": "down" if proxmox_down else "up",
+            "permissions": await permissions_for({"username": username, "role": role})}
+
+
+LEGACY_TICKET_TTL = timedelta(hours=2, minutes=5)  # Proxmox tickets live 2 h
+
+
+async def _record_legacy_ticket(app_store, ticket: str, username: str) -> None:
+    from Modules.services.pve_lookup import legacy_ticket_hash
+    now = utcnow()
+    await app_store.add_legacy_session(legacy_ticket_hash(ticket), username, now, now + LEGACY_TICKET_TTL)
+
+
 @app.post("/auth/renew")
 async def renew_auth(
     ticket: str,
     auth: AuthService = Depends(get_auth_service),
+    app_store=Depends(get_app_auth_store),
 ):
     """Trade a still-valid Proxmox ticket for a fresh one (tickets expire after 2 hours).
 
     Proxmox accepts a valid ticket in place of the password, which is how its own web UI stays
     logged in, so no stored admin credentials are involved. Fails with 401 once the ticket expired.
+    An app session token (`LPVE:`, agents-only sign-in) is checked and kept alive instead; it comes
+    back unchanged (30 min idle, 12 h at most).
     """
+    if is_app_token(ticket):
+        from Modules.services.app_auth_store import resolve_app_session
+        row = await resolve_app_session(ticket)
+        if row is None:
+            raise HTTPException(status_code=401, detail="Session expired or signed out; sign in again")
+        return {"ticket": ticket, "csrf_token": APP_CSRF_PLACEHOLDER}
     # Ticket format: PVE:<user@realm>:<hex timestamp>::<signature>
     parts = ticket.split(":")
     if len(parts) < 3 or parts[0] != "PVE" or "@" not in parts[1]:
         raise HTTPException(status_code=400, detail="Not a Proxmox ticket")
     try:
-        return await run_in_threadpool(auth.login, parts[1], ticket)
+        fresh = await run_in_threadpool(auth.login, parts[1], ticket)
+    except ProxmoxUnreachable:
+        raise HTTPException(status_code=503, detail="Proxmox is unreachable; the session is kept until it can renew")
     except HTTPException:
         raise HTTPException(status_code=401, detail="Ticket expired or invalid; log in again")
+    # A legacy sign-in keeps its app account on the new ticket (only while that account is still active).
+    from Modules.services.pve_lookup import legacy_caller
+    try:
+        legacy = await legacy_caller(ticket, parts[1])
+    except HTTPException:
+        raise HTTPException(status_code=401, detail="This app account is deactivated; sign in again")
+    if legacy is not None:
+        try:
+            await _record_legacy_ticket(app_store, fresh["ticket"], legacy["username"])
+        except Exception as e:
+            logger.warning(f"Couldn't carry the legacy sign-in over: {type(e).__name__}")
+    return fresh
 
 
 @app.post("/auth/refresh")
@@ -1260,4 +1512,8 @@ async def list_storage(
 
 
 if __name__ == "__main__":
-    uvicorn.run(app, host="0.0.0.0", port=8000)
+    # timeout_graceful_shutdown: without it Ctrl+C can hang forever at "Shutting down" (seen on Windows,
+    # 2026-12-05): uvicorn waits for open connections and then for asyncio's Server.wait_closed(), which on
+    # the Proactor loop may never return, and a second Ctrl+C doesn't interrupt it. The timeout bounds both
+    # waits (uvicorn 0.55 wraps them in one asyncio.timeout); leftover requests are cancelled after 5 s.
+    uvicorn.run(app, host="0.0.0.0", port=8000, timeout_graceful_shutdown=5)

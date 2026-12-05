@@ -488,6 +488,37 @@ dialog.lp-confirm::backdrop {
   inset: auto 0.5rem 0;
   border-block-end: 3px solid currentColor;
 }
+/* Fade each edge that has more tabs beyond it, driven by the row's own scroll position (no fade
+   when everything fits, since the scroll timeline is then inactive). Without scroll-driven
+   animations there is no fade; the thin scrollbar still shows the row scrolls. */
+@property --lp-tabs-fade-start { syntax: '<length>'; inherits: false; initial-value: 0px; }
+@property --lp-tabs-fade-end { syntax: '<length>'; inherits: false; initial-value: 0px; }
+@supports (animation-timeline: scroll()) {
+  .lp-tabs {
+    --lp-tabs-fade: 2.5rem;
+    --lp-tabs-fade-dir: right;
+    --lp-tabs-fade-start-pos: 0;
+    --lp-tabs-fade-end-pos: 100%;
+    scroll-padding-inline: var(--lp-tabs-fade);
+    mask:
+      linear-gradient(black, black) no-clip subtract,
+      linear-gradient(to var(--lp-tabs-fade-dir), black, transparent) var(--lp-tabs-fade-start-pos) 0 / var(--lp-tabs-fade-start) 100% no-repeat no-clip,
+      linear-gradient(to var(--lp-tabs-fade-dir), transparent, black) var(--lp-tabs-fade-end-pos) 0 / var(--lp-tabs-fade-end) 100% no-repeat no-clip;
+    animation: lp-tabs-fade-start linear both, lp-tabs-fade-end linear both;
+    animation-timeline: scroll(self inline);
+    animation-range: 0 var(--lp-tabs-fade), calc(100% - var(--lp-tabs-fade)) 100%;
+  }
+  .lp-tabs:dir(rtl) {
+    --lp-tabs-fade-dir: left;
+    --lp-tabs-fade-start-pos: 100%;
+    --lp-tabs-fade-end-pos: 0;
+  }
+}
+@keyframes lp-tabs-fade-start { to { --lp-tabs-fade-start: var(--lp-tabs-fade); } }
+@keyframes lp-tabs-fade-end { from { --lp-tabs-fade-end: var(--lp-tabs-fade); } }
+
+/* Settings tab panels (SettingsView): the Agents and Database cards drop their old stacking margin. */
+.lp-settings-panels > [role='tabpanel'] > .lp-as { margin-top: 0; }
 
 /* ── VM firewall card (ExpandedRow/Firewall) ──
    .lp-fw-layout: Options beside Rules when the card is wide, stacked otherwise.

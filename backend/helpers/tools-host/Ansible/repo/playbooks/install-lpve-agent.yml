@@ -1,0 +1,63 @@
+# Installs the Local-PVE agent and enrolls it with the backend.
+# Needs "target" and an enrollment token: extra var enroll_token, or LPVE_ENROLL_TOKEN in the
+# environment (make one in Local-PVE: Agents -> Enrollment tokens; one token can enroll several
+# machines if its "max uses" allows). Hosts that already run the agent are skipped.
+#   Linux:   the backend's install script (Python venv + systemd unit lpve-agent.service).
+#   Windows: the one-file exe from the backend, installed as the service LPVEAgent.
+- name: Install the Local-PVE agent
+  hosts: "{{ target }}:!protected:!localhost"
+  gather_facts: true
+  become: "{{ 'windows' not in group_names }}"
+  vars:
+    token: "{{ enroll_token | default(lookup('ansible.builtin.env', 'LPVE_ENROLL_TOKEN'), true) }}"
+  tasks:
+    - name: Need the backend URL and a token
+      ansible.builtin.assert:
+        that:
+          - lpve_agent_server | length > 0
+          - token | length > 0
+          - token is match('^[A-Za-z0-9._~-]+$')
+        fail_msg: Set LPVE_URL (or LPVE_AGENT_SERVER) and an enrollment token (enroll_token / LPVE_ENROLL_TOKEN).
+        quiet: true
+
+    - name: Linux
+      when: "'windows' not in group_names"
+      block:
+        - name: Already installed?
+          ansible.builtin.systemd_service:
+            name: lpve-agent.service
+          register: unit
+          failed_when: false
+        - name: Download the installer
+          ansible.builtin.get_url:
+            url: "{{ lpve_agent_server }}/agents/install/linux"
+            dest: /tmp/lpve-agent-install.sh
+            mode: "0700"
+          when: unit.status.ActiveState | default('') != 'active'
+        - name: Install and enroll
+          ansible.builtin.command:
+            argv: [bash, /tmp/lpve-agent-install.sh, --server, "{{ lpve_agent_server }}", --token, "{{ token }}"]
+          no_log: true
+          when: unit.status.ActiveState | default('') != 'active'
+        - name: Remove the installer
+          ansible.builtin.file:
+            path: /tmp/lpve-agent-install.sh
+            state: absent
+
+    - name: Windows
+      when: "'windows' in group_names"
+      block:
+        - name: Already installed?
+          ansible.windows.win_service_info:
+            name: LPVEAgent
+          register: svc
+        - name: Download the agent
+          ansible.windows.win_get_url:
+            url: "{{ lpve_agent_server }}/agents/download/lpve-agent.exe"
+            dest: C:\Windows\Temp\lpve-agent.exe
+          when: not svc.exists
+        - name: Install and enroll
+          ansible.windows.win_command:
+            argv: [C:\Windows\Temp\lpve-agent.exe, install, --server, "{{ lpve_agent_server }}", --token, "{{ token }}"]
+          no_log: true
+          when: not svc.exists

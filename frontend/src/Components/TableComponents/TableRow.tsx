@@ -14,6 +14,7 @@ import StatusBadge from './Row/StatusBadge';
 import ActionButtons from './ActionButtons/ActionButtons';
 import ApplyButton from './ActionButtons/ApplyButton';
 import ExpandedRow from './ExpandedRow/ExpandedRow';
+import { useAccess } from '../../access';
 
 
 interface TableRowProps {
@@ -114,6 +115,9 @@ const TableRow = ({
     (changesToApply.cpu !== null || changesToApply.ram !== null) &&
     vm.status === 'running';
 
+  // Name, CPU and RAM edits save through update_config: the Settings and notes permission (src/access.ts).
+  // Without it the edit controls stay disabled, as while a change is being applied.
+  const mayConfig = useAccess().can('vm.config');
   const { applyChanges } = useApplyChanges({
     node,
     auth,
@@ -244,7 +248,7 @@ const TableRow = ({
         <td data-col="id" className="px-3 py-3 text-center font-semibold text-blue-600">{vm.vmid}</td>
 
         <VMNameCell
-          {...{ vm, editingVmid, openEditModal, cancelEdit, setChangesToApply, isApplying: isApplyingOrCooldown }}
+          {...{ vm, editingVmid, openEditModal, cancelEdit, setChangesToApply, isApplying: isApplyingOrCooldown || !mayConfig }}
         />
 
         <td data-col="node" className="px-3 py-3 text-center">
@@ -259,11 +263,11 @@ const TableRow = ({
         <td data-col="os" className="px-3 py-3 text-center text-gray-600">{vm.os}</td>
 
         <CPUCell
-          {...{ vm, editingVmid, openEditModal, cancelEdit, setChangesToApply, isApplying: isApplyingOrCooldown }}
+          {...{ vm, editingVmid, openEditModal, cancelEdit, setChangesToApply, isApplying: isApplyingOrCooldown || !mayConfig }}
         />
 
         <RAMCell
-          {...{ vm, editingVmid, openEditModal, cancelEdit, setChangesToApply, isApplying: isApplyingOrCooldown }}
+          {...{ vm, editingVmid, openEditModal, cancelEdit, setChangesToApply, isApplying: isApplyingOrCooldown || !mayConfig }}
         />
 
         <HDDCell hdd_sizes={vm.hdd_sizes} />

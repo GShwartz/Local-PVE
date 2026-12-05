@@ -1,0 +1,9 @@
+# Extra Python packages for Semaphore's Ansible venv (the base image already has boto3,
+# botocore, requests, pywinrm, paramiko).
+proxmoxer>=2.3          # community.proxmox modules
+pypsrp>=0.8             # Windows over PSRP (alternative to WinRM/SSH)
+ara>=1.7                # ARA callback: records every run in the ARA server
+jmespath>=1.0           # json_query filter
+netaddr>=1.3            # ipaddr filters
+dnspython>=2.6          # community.general.dig lookup
+certifi                 # explicit: the Dockerfile appends the dev CA to its bundle

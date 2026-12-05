@@ -1,9 +1,13 @@
-import { useState } from 'react';
+import { useEffect, useRef, useState } from 'react';
 import { useMutation } from '@tanstack/react-query';
 import api from '../../api';
 import { Plus, Trash2, X, Zap } from 'lucide-react';
 import { Auth, TaskStatus, VMCreate } from '../../types';
 import { useDraggable } from '../../hooks/useDraggable';
+import { appTemplateFor, EXAMPLE_CI_TEMPLATES, loadUserCiTemplates, templateScript } from '../../cloudInit/appTemplates';
+import { useTemplateVars } from '../../cloudInit/useTemplateVars';
+import TemplateVariablesForm from '../../cloudInit/TemplateVariablesForm';
+import DeployLoginFields, { EMPTY_LOGIN, imageUserFor, loginProblems, type DeployLogin } from './DeployLoginFields';
 
 // ── Types ──────────────────────────────────────────────────────────────────────────────────
 
@@ -36,78 +40,66 @@ interface DeployAppModalProps {
 
 // ── Predefined apps ───────────────────────────────────────────────────────────────────────────
 
-const PREDEFINED_APPS: AppDef[] = [
+// Each app's script is its example template in src/cloudInit/templates/<id>.yaml (variables filled in below).
+const PREDEFINED_APPS: AppDef[] = ([
   // Web
   {
     id: 'nginx', name: 'Nginx', category: 'Web', description: 'High-performance web server & reverse proxy',
     defaultOS: 'Ubuntu Server 24.04', icon: '',
-    helperScript: '#cloud-config\npackage_update: true\npackages:\n  - nginx\nruncmd:\n  - systemctl enable --now nginx\n',
   },
   {
     id: 'caddy', name: 'Caddy', category: 'Web', description: 'Modern web server with automatic HTTPS',
     defaultOS: 'Ubuntu Server 24.04', icon: '',
-    helperScript: '#cloud-config\nruncmd:\n  - apt-get install -y debian-keyring debian-archive-keyring apt-transport-https curl\n  - curl -1sLf https://dl.cloudsmith.io/public/caddy/stable/gpg.key | gpg --dearmor -o /usr/share/keyrings/caddy-stable-archive-keyring.gpg\n  - curl -1sLf https://dl.cloudsmith.io/public/caddy/stable/debian.deb.txt | tee /etc/apt/sources.list.d/caddy-stable.list\n  - apt-get update\n  - apt-get install -y caddy\n  - systemctl enable --now caddy\n',
   },
   // Database
   {
     id: 'postgresql', name: 'PostgreSQL', category: 'Database', description: 'Advanced open-source relational database',
     defaultOS: 'Ubuntu Server 24.04', icon: '',
-    helperScript: '#cloud-config\npackage_update: true\npackages:\n  - postgresql\n  - postgresql-contrib\nruncmd:\n  - systemctl enable --now postgresql\n',
   },
   {
     id: 'mysql', name: 'MySQL', category: 'Database', description: 'Popular open-source relational database',
     defaultOS: 'Ubuntu Server 24.04', icon: '',
-    helperScript: '#cloud-config\npackage_update: true\npackages:\n  - mysql-server\nruncmd:\n  - systemctl enable --now mysql\n',
   },
   {
     id: 'redis', name: 'Redis', category: 'Database', description: 'In-memory data store & message broker',
     defaultOS: 'Ubuntu Server 24.04', icon: '',
-    helperScript: '#cloud-config\npackage_update: true\npackages:\n  - redis-server\nruncmd:\n  - systemctl enable --now redis-server\n',
   },
   {
     id: 'mariadb', name: 'MariaDB', category: 'Database', description: 'Community-developed fork of MySQL',
     defaultOS: 'Ubuntu Server 24.04', icon: '',
-    helperScript: '#cloud-config\npackage_update: true\npackages:\n  - mariadb-server\nruncmd:\n  - systemctl enable --now mariadb\n',
   },
   // DevOps
   {
     id: 'docker', name: 'Docker', category: 'DevOps', description: 'Container platform for application deployment',
     defaultOS: 'Ubuntu Server 24.04', icon: '',
-    helperScript: '#cloud-config\npackage_update: true\nruncmd:\n  - curl -fsSL https://get.docker.com | sh\n  - systemctl enable --now docker\n  - usermod -aG docker ubuntu\n',
   },
   {
     id: 'k3s', name: 'K3s', category: 'DevOps', description: 'Lightweight Kubernetes for edge & IoT',
     defaultOS: 'Ubuntu Server 24.04', icon: '⚙️',
-    helperScript: '#cloud-config\npackage_update: true\nruncmd:\n  - curl -sfL https://get.k3s.io | sh -\n',
   },
   {
     id: 'gitlab-runner', name: 'GitLab Runner', category: 'DevOps', description: 'CI/CD runner for GitLab pipelines',
     defaultOS: 'Ubuntu Server 24.04', icon: '',
-    helperScript: '#cloud-config\nruncmd:\n  - curl -L https://packages.gitlab.com/install/repositories/runner/gitlab-runner/script.deb.sh | bash\n  - apt-get install -y gitlab-runner\n',
   },
   // Monitoring
   {
     id: 'grafana', name: 'Grafana', category: 'Monitoring', description: 'Analytics & monitoring visualization platform',
     defaultOS: 'Ubuntu Server 24.04', icon: '',
-    helperScript: '#cloud-config\npackage_update: true\nruncmd:\n  - apt-get install -y apt-transport-https software-properties-common wget\n  - wget -q -O /usr/share/keyrings/grafana.key https://apt.grafana.com/gpg.key\n  - echo "deb [signed-by=/usr/share/keyrings/grafana.key] https://apt.grafana.com stable main" | tee /etc/apt/sources.list.d/grafana.list\n  - apt-get update\n  - apt-get install -y grafana\n  - systemctl enable --now grafana-server\n',
   },
   {
     id: 'prometheus', name: 'Prometheus', category: 'Monitoring', description: 'Systems monitoring & alerting toolkit',
     defaultOS: 'Ubuntu Server 24.04', icon: '',
-    helperScript: '#cloud-config\npackage_update: true\npackages:\n  - prometheus\nruncmd:\n  - systemctl enable --now prometheus\n',
   },
   // Utilities
   {
     id: 'pihole', name: 'Pi-hole', category: 'Utilities', description: 'Network-level ad & tracker blocking',
     defaultOS: 'Debian 12', icon: '️',
-    helperScript: '#cloud-config\npackage_update: true\nruncmd:\n  - curl -sSL https://install.pi-hole.net | bash /dev/stdin --unattended\n',
   },
   {
     id: 'nextcloud', name: 'Nextcloud', category: 'Utilities', description: 'Self-hosted file sync & collaboration',
     defaultOS: 'Ubuntu Server 24.04', icon: '☁️',
-    helperScript: '#cloud-config\npackage_update: true\npackages:\n  - snap\nruncmd:\n  - snap install nextcloud\n',
   },
-];
+] as Omit<AppDef, 'helperScript'>[]).map(a => ({ ...a, helperScript: appTemplateFor(a.id)?.text ?? '' }));
 
 const CATEGORIES = ['Web', 'Database', 'DevOps', 'Monitoring', 'Utilities', 'Custom'];
 
@@ -183,11 +175,9 @@ const DeployAppModal = ({ isOpen, closeModal, auth, node, queryClient, addAlert 
   const { modalStyle, dragHandleProps, resetPosition } = useDraggable();
   const osList = loadOSList();
 
-  // CI templates from localStorage
-  const ciTemplates: { id: string; name: string; targetOS: string; phases: { phase: number; userData: string }[] }[] = (() => {
-    try { const r = localStorage.getItem('local-pve-ci-templates'); if (r) return JSON.parse(r); } catch { }
-    return [];
-  })();
+  // The user's CI templates (localStorage) followed by the built-in app examples.
+  const ciTemplates = [...loadUserCiTemplates(), ...EXAMPLE_CI_TEMPLATES];
+  const ownCiTemplates = ciTemplates.filter(t => !t.example);
 
   // Custom apps
   const [customApps, setCustomApps] = useState<CustomApp[]>(loadCustomApps);
@@ -202,6 +192,13 @@ const DeployAppModal = ({ isOpen, closeModal, auth, node, queryClient, addAlert 
   const [selectedNode, setSelectedNode] = useState(node);
   const [ciTemplateId, setCiTemplateId] = useState('');
   const [powerOn,      setPowerOn]      = useState(true);
+
+  // Login (Cloud-Init user, password, SSH key). Kept while switching apps; cleared when the dialog closes.
+  const [login, setLoginState] = useState<DeployLogin>(EMPTY_LOGIN);
+  const setLogin = (patch: Partial<DeployLogin>) => setLoginState(prev => ({ ...prev, ...patch }));
+  const loginFormRef = useRef<HTMLFormElement>(null);
+  // However the dialog closes (Cancel, ✕ or a successful deploy), the password and key don't outlive it.
+  useEffect(() => { if (!isOpen) setLoginState(EMPTY_LOGIN); }, [isOpen]);
 
   // Hardware
   const [cpus, setCpus] = useState(2);
@@ -236,12 +233,19 @@ const DeployAppModal = ({ isOpen, closeModal, auth, node, queryClient, addAlert 
       id: a.id, name: a.name, category: 'Custom',
       description: `Custom app — ${a.baseOS}`,
       defaultOS: a.baseOS, icon: '',
-      helperScript: ciTemplates.find(t => t.id === a.ciTemplateId)?.phases?.[0]?.userData ?? '',
+      helperScript: templateScript(ciTemplates.find(t => t.id === a.ciTemplateId)),
     })),
   ];
 
   const filteredApps = allApps.filter(a => a.category === activeCategory);
   const selectedApp  = allApps.find(a => a.id === selectedAppId) ?? null;
+
+  // The script that will be deployed: the chosen CI template, else the app's own example template.
+  // Its variables (${NAME}) become the "App settings" fields and are filled in on deploy.
+  const chosenTemplate = ciTemplateId ? ciTemplates.find(t => t.id === ciTemplateId) : undefined;
+  const script = chosenTemplate ? templateScript(chosenTemplate) : selectedApp?.helperScript ?? '';
+  const tv = useTemplateVars(script);
+  const scriptOs = tv.meta.os;
 
   const handleSelectApp = (id: string) => {
     const app = allApps.find(a => a.id === id);
@@ -280,15 +284,27 @@ const DeployAppModal = ({ isOpen, closeModal, auth, node, queryClient, addAlert 
     if (!selectedApp) { addAlert('Select an application to deploy.', 'error'); return; }
     if (!vmName.trim()) { addAlert('Enter a VM name.', 'error'); return; }
 
-    const chosenTemplate = ciTemplateId ? ciTemplates.find(t => t.id === ciTemplateId) : null;
-    const user_data = chosenTemplate
-      ? (chosenTemplate.phases?.[0]?.userData ?? '')
-      : selectedApp.helperScript || undefined;
+    if (Object.keys(loginProblems(login)).length > 0) {
+      // A submit attempt marks the bad fields and focuses the first one.
+      loginFormRef.current?.requestSubmit();
+      addAlert('Fix the login settings first.', 'error');
+      return;
+    }
+
+    let user_data: string | undefined;
+    if (script.trim()) {
+      const filled = tv.fill();
+      if (filled === null) { addAlert('Fill in the app settings first.', 'error'); return; }
+      user_data = filled;
+    }
 
     deployMutation.mutate({
       vmCreate: {
         name: vmName.trim(), cpus, ram, source: baseOS, uefi: false,
         disk_size: diskSizeGb,
+        ci_user: login.user || undefined,
+        password: login.password || undefined,
+        ssh_key: login.sshKey.trim() || undefined,
         ...(user_data ? { user_data } : {}),
       },
       node: selectedNode,
@@ -299,7 +315,7 @@ const DeployAppModal = ({ isOpen, closeModal, auth, node, queryClient, addAlert 
   const handleClose = () => {
     resetPosition();
     setSelectedAppId(null); setVmName(''); setBaseOS('');
-    setCiTemplateId(''); setPowerOn(true);
+    setCiTemplateId(''); setPowerOn(true); setLoginState(EMPTY_LOGIN);
     setCpus(2); setRam(2048); setDiskSizeGb(20);
     setExtraDisks([]); setNics([{ model: 'virtio', bridge: 'vmbr0' }]);
     setNewAppName(''); setNewAppBaseOS(osList[0] ?? ''); setNewAppCiTemplate('');
@@ -432,7 +448,38 @@ const DeployAppModal = ({ isOpen, closeModal, auth, node, queryClient, addAlert 
                     <select value={baseOS} onChange={e => setBaseOS(e.target.value)} className={fieldBase}>
                       {osList.map(os => <option key={os} value={os}>{os}</option>)}
                     </select>
+                    {scriptOs.length > 0 && baseOS && !scriptOs.includes(baseOS) && (
+                      <p className="lp-civ-note mt-2">This script is written for {scriptOs.join(', ')}.</p>
+                    )}
                   </div>
+
+                  <div className="pt-2 border-t border-gray-100">
+                    <DeployLoginFields
+                      value={login}
+                      onChange={setLogin}
+                      imageUser={imageUserFor(baseOS)}
+                      formRef={loginFormRef}
+                    />
+                  </div>
+
+                  {tv.meta.vars.length > 0 && (
+                    <div className="pt-2 border-t border-gray-100">
+                      <TemplateVariablesForm
+                        key={`${selectedApp.id}:${ciTemplateId}`}
+                        vars={tv.meta.vars}
+                        values={tv.values}
+                        onChange={tv.setValue}
+                        formRef={tv.formRef}
+                        intro="Only these values change; the rest of the script is ready to go."
+                      />
+                    </div>
+                  )}
+                  {script.trim() && (
+                    <details className="lp-civ-preview">
+                      <summary>Show the Cloud-Init script</summary>
+                      <pre>{tv.preview()}</pre>
+                    </details>
+                  )}
 
                   {/* Hardware */}
                   <div className="pt-2 border-t border-gray-100">
@@ -513,10 +560,17 @@ const DeployAppModal = ({ isOpen, closeModal, auth, node, queryClient, addAlert 
                     <label className={labelCls}>Cloud-Init Template</label>
                     {ciTemplates.length > 0 ? (
                       <select value={ciTemplateId} onChange={e => setCiTemplateId(e.target.value)} className={fieldBase}>
-                        <option value="">Use app default script</option>
-                        {ciTemplates.map(t => (
-                          <option key={t.id} value={t.id}>{t.name}{t.targetOS ? ` — ${t.targetOS}` : ''}</option>
-                        ))}
+                        <option value="">Use the app's own script</option>
+                        {ownCiTemplates.length > 0 && (
+                          <optgroup label="My templates">
+                            {ownCiTemplates.map(t => (
+                              <option key={t.id} value={t.id}>{t.name}{t.targetOS ? ` — ${t.targetOS}` : ''}</option>
+                            ))}
+                          </optgroup>
+                        )}
+                        <optgroup label="Examples">
+                          {EXAMPLE_CI_TEMPLATES.map(t => <option key={t.id} value={t.id}>{t.name}</option>)}
+                        </optgroup>
                       </select>
                     ) : (
                       <div className="px-3 py-2 border border-dashed border-gray-200 rounded-lg text-xs text-gray-400 text-center">

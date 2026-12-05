@@ -1,0 +1,11 @@
+# Machines running the Local-PVE agent, from the Local-PVE backend (inventory_plugins/lpve_agents.py).
+# Needs LPVE_URL, LPVE_USER, LPVE_PASSWORD (the Semaphore environment "Local-PVE" sets them).
+# The account signs in in Agent mode; any role can list agents.
+plugin: lpve_agents
+online_only: false
+name_by: name
+# These hosts land in the "protected" group, which every state-changing starter playbook
+# skips. GIL-DESKTOP is the dev workstation: never change it from here.
+protected_hosts:
+  - GIL-DESKTOP
+strict: false

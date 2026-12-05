@@ -1,0 +1,12 @@
+# Kept out of the frontend build. node_modules is installed by `npm ci` inside the image:
+# copying the Windows one over it would break esbuild/rollup's native binaries.
+node_modules/
+dist/
+.vite/
+*.log
+*.tmp
+vite.config.*.timestamp-*
+.env
+.env.*
+Dockerfile
+.dockerignore

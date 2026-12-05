@@ -1,0 +1,66 @@
+#cloud-config
+# Local-PVE app template: PostgreSQL
+# @app         postgresql
+# @name        PostgreSQL
+# @description PostgreSQL from the distribution (16 on Ubuntu 24.04, 15 on Debian 12) with one database, its owner and network access for one subnet.
+# @os          Ubuntu Server 24.04, Ubuntu Server 22.04, Debian 12
+#
+# Only the variables need changing. Deploy Application asks for each one and fills them in.
+# Using this file by hand: replace the values in the Variables block of setup.sh below.
+# It is delivered as Cloud-Init vendor data, so the login user, password and SSH key set in
+# Proxmox still apply. Progress log inside the VM: /var/log/lpve-app.log
+# The script deletes itself once done because it holds the password.
+#
+# @var DB_NAME         | ident  | Database name    | appdb       | Created if missing.
+# @var DB_USER         | ident  | Database user    | app         | Owns the database.
+# @var DB_PASSWORD     | secret | Database password |            | The user's password (8+ characters).
+# @var ALLOWED_NETWORK | cidr   | Allowed network  | 10.0.0.0/24 | Clients in this network may connect to the database with the password.
+
+package_update: true
+packages:
+  - qemu-guest-agent
+  - postgresql
+  - postgresql-contrib
+
+write_files:
+  - path: /root/lpve-app/setup.sh
+    permissions: '0700'
+    content: |
+      #!/bin/bash
+      # Local-PVE app setup: PostgreSQL
+      set -euo pipefail
+      exec >>/var/log/lpve-app.log 2>&1
+      echo "== $(date -Is) postgresql: setup starting"
+
+      # ── Variables ─────────────────────────────────────────────
+      DB_NAME='${DB_NAME}'
+      DB_USER='${DB_USER}'
+      DB_PASSWORD='${DB_PASSWORD}'
+      ALLOWED_NETWORK='${ALLOWED_NETWORK}'
+      # ──────────────────────────────────────────────────────────
+
+      conf_dir=$(ls -d /etc/postgresql/*/main | sort -V | tail -n 1)
+      mkdir -p "$conf_dir/conf.d"
+      echo "listen_addresses = '*'" > "$conf_dir/conf.d/lpve.conf"
+      hba_line="host    $DB_NAME    $DB_USER    $ALLOWED_NETWORK    scram-sha-256"
+      grep -qxF "$hba_line" "$conf_dir/pg_hba.conf" || echo "$hba_line" >> "$conf_dir/pg_hba.conf"
+
+      systemctl enable postgresql
+      systemctl restart postgresql
+
+      # psql quotes the values itself (:'pw' and %I/%L), so nothing is pasted into SQL.
+      cd /tmp
+      runuser -u postgres -- psql -v ON_ERROR_STOP=1 -v db="$DB_NAME" -v usr="$DB_USER" -v pw="$DB_PASSWORD" <<'SQL'
+      SELECT format('CREATE ROLE %I LOGIN PASSWORD %L', :'usr', :'pw')
+        WHERE NOT EXISTS (SELECT 1 FROM pg_roles WHERE rolname = :'usr') \gexec
+      SELECT format('ALTER ROLE %I LOGIN PASSWORD %L', :'usr', :'pw') \gexec
+      SELECT format('CREATE DATABASE %I OWNER %I', :'db', :'usr')
+        WHERE NOT EXISTS (SELECT 1 FROM pg_database WHERE datname = :'db') \gexec
+      SQL
+
+      echo "== $(date -Is) postgresql: ready, database $DB_NAME for $DB_USER from $ALLOWED_NETWORK"
+      rm -f -- "$0"
+
+runcmd:
+  - systemctl start qemu-guest-agent || true
+  - [bash, /root/lpve-app/setup.sh]

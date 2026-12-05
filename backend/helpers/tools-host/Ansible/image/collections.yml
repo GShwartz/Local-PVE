@@ -1,0 +1,10 @@
+# Installed into /usr/share/ansible/collections at build time (newest from Galaxy, so they win
+# over older copies bundled with the Ansible package).
+collections:
+  - name: community.proxmox     # Proxmox inventory + VM/snapshot modules
+  - name: community.general
+  - name: community.crypto      # certificates
+  - name: amazon.aws            # S3 (Silo)
+  - name: ansible.windows
+  - name: community.windows
+  - name: ansible.posix

@@ -1,0 +1,12 @@
+# One line per host: OS, kernel/build, CPUs, memory, uptime, addresses. Changes nothing.
+- name: Facts report
+  hosts: "{{ target | default('all:!localhost') }}"
+  gather_facts: true
+  tasks:
+    - name: Report
+      ansible.builtin.debug:
+        msg: >-
+          {{ ansible_distribution | default(ansible_os_family) }} {{ ansible_distribution_version | default('') }}
+          | {{ ansible_kernel | default('') }} | {{ ansible_processor_vcpus | default('?') }} vCPU
+          | {{ ansible_memtotal_mb | default('?') }} MiB | up {{ ((ansible_uptime_seconds | default(0)) / 3600) | round(1) }} h
+          | {{ ansible_all_ipv4_addresses | default(ansible_ip_addresses | default([])) | join(', ') }}

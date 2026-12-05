@@ -1,0 +1,10 @@
+# Already installed in the Semaphore image (image/collections.yml). Kept here so the repo also
+# works from a plain ansible install: ansible-galaxy collection install -r requirements.yml
+collections:
+  - name: community.proxmox
+  - name: community.general
+  - name: community.crypto
+  - name: amazon.aws
+  - name: ansible.windows
+  - name: community.windows
+  - name: ansible.posix

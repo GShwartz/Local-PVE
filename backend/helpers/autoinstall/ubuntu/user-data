@@ -1,0 +1,42 @@
+#cloud-config
+# user-data (ubuntu) — Local-PVE unattended Ubuntu Server install (Subiquity autoinstall, 22.04+ live-server ISO), DHCP.
+# Adapted from docs/iso-updates/autoinstall/ubuntu/user-data.tmpl. Rendered by Modules/services/autoinstall_pure.py:
+# every $-brace placeholder is replaced (unknown names are an error). Delivered on a seed CD labelled CIDATA (NoCloud).
+autoinstall:
+  version: 1
+  interactive-sections: []
+  locale: ${LOCALE}
+  keyboard:
+    layout: ${KEYBOARD}
+  timezone: ${TIMEZONE}
+
+  # No installer self-update mid-run: deterministic and faster.
+  refresh-installer:
+    update: no
+
+  # Network: Subiquity's default (DHCP on every wired NIC).
+
+  storage:
+    layout:
+      name: direct
+      match:
+        path: ${DISK_DEVICE}
+
+  identity:
+    hostname: ${HOSTNAME}
+    realname: ${USERNAME}
+    username: ${USERNAME}
+    password: "${PASSWORD_HASH}"
+
+  ssh:
+    install-server: true
+    allow-pw: ${SSH_ALLOW_PW}
+    authorized-keys: ${SSH_KEYS_JSON}
+
+  packages:
+    - qemu-guest-agent
+
+  late-commands:
+    - "curtin in-target --target=/target -- systemctl enable qemu-guest-agent || true"
+
+  shutdown: reboot

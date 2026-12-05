@@ -1,0 +1,60 @@
+#cloud-config
+# Local-PVE app template: MariaDB
+# @app         mariadb
+# @name        MariaDB
+# @description MariaDB from the distribution with one database, its user and network access.
+# @os          Ubuntu Server 24.04, Ubuntu Server 22.04, Debian 12
+#
+# Only the variables need changing. Deploy Application asks for each one and fills them in.
+# Using this file by hand: replace the values in the Variables block of setup.sh below.
+# It is delivered as Cloud-Init vendor data, so the login user, password and SSH key set in
+# Proxmox still apply. Progress log inside the VM: /var/log/lpve-app.log
+# The script deletes itself once done because it holds the password.
+#
+# @var DB_NAME      | ident  | Database name     | appdb | Created if missing.
+# @var DB_USER      | ident  | Database user     | app   | Gets every privilege on the database.
+# @var DB_PASSWORD  | secret | Database password |       | The user's password (8+ characters).
+# @var ALLOWED_HOST | host   | Allowed hosts     | %     | Where the user may connect from: % = anywhere, or a pattern such as 10.0.0.%.
+
+package_update: true
+packages:
+  - qemu-guest-agent
+  - mariadb-server
+
+write_files:
+  - path: /root/lpve-app/setup.sh
+    permissions: '0700'
+    content: |
+      #!/bin/bash
+      # Local-PVE app setup: MariaDB
+      set -euo pipefail
+      exec >>/var/log/lpve-app.log 2>&1
+      echo "== $(date -Is) mariadb: setup starting"
+
+      # ── Variables ─────────────────────────────────────────────
+      DB_NAME='${DB_NAME}'
+      DB_USER='${DB_USER}'
+      DB_PASSWORD='${DB_PASSWORD}'
+      ALLOWED_HOST='${ALLOWED_HOST}'
+      # ──────────────────────────────────────────────────────────
+
+      # Listen on every address (files in mariadb.conf.d are read in name order, so zz- wins over 50-server.cnf).
+      printf '[mysqld]\nbind-address = 0.0.0.0\n' > /etc/mysql/mariadb.conf.d/zz-lpve.cnf
+      systemctl enable mariadb
+      systemctl restart mariadb
+
+      # root signs in through the local socket; the values cannot contain quotes or backslashes.
+      mariadb <<SQL
+      CREATE DATABASE IF NOT EXISTS \`$DB_NAME\`;
+      CREATE USER IF NOT EXISTS '$DB_USER'@'$ALLOWED_HOST' IDENTIFIED BY '$DB_PASSWORD';
+      ALTER USER '$DB_USER'@'$ALLOWED_HOST' IDENTIFIED BY '$DB_PASSWORD';
+      GRANT ALL PRIVILEGES ON \`$DB_NAME\`.* TO '$DB_USER'@'$ALLOWED_HOST';
+      FLUSH PRIVILEGES;
+      SQL
+
+      echo "== $(date -Is) mariadb: ready, database $DB_NAME for $DB_USER@$ALLOWED_HOST"
+      rm -f -- "$0"
+
+runcmd:
+  - systemctl start qemu-guest-agent || true
+  - [bash, /root/lpve-app/setup.sh]

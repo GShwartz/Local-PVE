@@ -1,0 +1,15 @@
+# Kept out of the backend image. Secrets come from env_file at run time, never baked in.
+.env
+.env.*
+.venv/
+venv/
+env/
+__pycache__/
+**/__pycache__/
+*.pyc
+*.pyo
+*.log
+.pytest_cache/
+.mypy_cache/
+Dockerfile
+.dockerignore

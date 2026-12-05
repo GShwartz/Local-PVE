@@ -1,0 +1,61 @@
+#cloud-config
+# Local-PVE app template: K3s
+# @app         k3s
+# @name        K3s
+# @description K3s (lightweight Kubernetes): a new single-node cluster, or an agent that joins an existing one.
+# @os          Ubuntu Server 24.04, Ubuntu Server 22.04, Debian 12
+#
+# Only the variables need changing. Deploy Application asks for each one and fills them in.
+# Using this file by hand: replace the values in the Variables block of setup.sh below.
+# It is delivered as Cloud-Init vendor data, so the login user, password and SSH key set in
+# Proxmox still apply. Progress log inside the VM: /var/log/lpve-app.log
+# The script deletes itself once done because it holds the token.
+#
+# @var K3S_TOKEN      | secret              | Cluster token  |        | Shared secret of the cluster. A new server uses it; agents must give the same one.
+# @var K3S_URL        | url?                | Join server    |        | Empty = start a new cluster on this VM. To add a worker, the server's URL, such as https://10.0.0.60:6443.
+# @var K3S_CHANNEL    | choice:stable/latest | Release channel | stable | Which K3s release to install.
+# @var K3S_EXTRA_ARGS | text?               | Extra options  |        | Passed to k3s, such as --disable traefik (server) or --node-label role=db.
+
+package_update: true
+packages:
+  - qemu-guest-agent
+  - curl
+
+write_files:
+  - path: /root/lpve-app/setup.sh
+    permissions: '0700'
+    content: |
+      #!/bin/bash
+      # Local-PVE app setup: K3s
+      set -euo pipefail
+      exec >>/var/log/lpve-app.log 2>&1
+      echo "== $(date -Is) k3s: setup starting"
+
+      # ── Variables ─────────────────────────────────────────────
+      K3S_TOKEN='${K3S_TOKEN}'
+      K3S_URL='${K3S_URL}'
+      K3S_CHANNEL='${K3S_CHANNEL}'
+      K3S_EXTRA_ARGS='${K3S_EXTRA_ARGS}'
+      # ──────────────────────────────────────────────────────────
+
+      curl -sfL https://get.k3s.io -o /root/lpve-app/install-k3s.sh
+      if [ -n "$K3S_URL" ]; then
+        role=agent
+        # shellcheck disable=SC2086 # extra options are meant to split into words
+        K3S_URL="$K3S_URL" K3S_TOKEN="$K3S_TOKEN" INSTALL_K3S_CHANNEL="$K3S_CHANNEL" \
+          sh /root/lpve-app/install-k3s.sh agent $K3S_EXTRA_ARGS
+      else
+        role=server
+        # shellcheck disable=SC2086
+        K3S_TOKEN="$K3S_TOKEN" INSTALL_K3S_CHANNEL="$K3S_CHANNEL" \
+          sh /root/lpve-app/install-k3s.sh server $K3S_EXTRA_ARGS
+        for _ in $(seq 1 60); do k3s kubectl get nodes >/dev/null 2>&1 && break; sleep 5; done
+        k3s kubectl get nodes
+      fi
+
+      echo "== $(date -Is) k3s: ready as $role"
+      rm -f -- "$0"
+
+runcmd:
+  - systemctl start qemu-guest-agent || true
+  - [bash, /root/lpve-app/setup.sh]

@@ -1,0 +1,138 @@
+/* ── Settings → Agents (src/Components/Settings/AgentsSettings.tsx) ──
+   Own file (index.css and agents.css are edited by other work). Colours come from the palette (--lp-* variables
+   or @apply of palette classes), so light and dark both work without dark: variants. */
+
+.lp-as {
+  margin-top: 1rem;
+  border: 1px solid var(--lp-gray-200);
+  border-radius: 0.75rem;
+  background: var(--lp-surface);
+  box-shadow: 0 1px 2px rgb(0 0 0 / 0.05);
+  overflow: hidden;
+  text-align: left;
+}
+.lp-as-head {
+  display: flex;
+  align-items: center;
+  gap: 0.625rem;
+  padding: 0.875rem 1.25rem;
+  border-bottom: 1px solid var(--lp-gray-200);
+  background: var(--lp-gray-50);
+}
+.lp-as-head h3 { @apply text-sm font-semibold text-gray-700; margin: 0; }
+.lp-as-body { padding: 1rem 1.25rem 1.25rem; }
+.lp-as-intro { @apply text-xs text-gray-500; margin: 0 0 0.75rem; max-width: 70ch; }
+
+.lp-as-scope {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 0.5rem 0.75rem;
+  margin-bottom: 1rem;
+}
+.lp-as-scope .lp-as-input { min-width: min(100%, 20rem); }
+
+/* Groups flow into as many columns as fit. The outer fieldset only disables everything at once. */
+.lp-as-grid {
+  display: grid;
+  grid-template-columns: repeat(auto-fill, minmax(min(100%, 17rem), 1fr));
+  gap: 0.75rem;
+  margin: 0;
+  padding: 0;
+  border: 0;
+  min-inline-size: 0;
+}
+.lp-as-group {
+  margin: 0;
+  padding: 0.5rem 0.875rem 0.75rem;
+  border: 1px solid var(--lp-gray-200);
+  border-radius: 0.625rem;
+  min-inline-size: 0;
+}
+.lp-as-group > legend {
+  @apply text-sm font-semibold text-gray-800;
+  padding: 0 0.375rem;
+}
+.lp-as-group > legend code { @apply text-[11px] font-normal text-gray-500; margin-left: 0.25rem; }
+.lp-as-wide { grid-column: 1 / -1; }
+
+.lp-as-field {
+  display: flex;
+  flex-direction: column;
+  gap: 0.25rem;
+  padding: 0.375rem 0;
+}
+/* Checkbox fields: the box sits before the label text. */
+.lp-as-field-check {
+  display: grid;
+  grid-template-columns: auto 1fr;
+  column-gap: 0.5rem;
+  align-items: start;
+}
+.lp-as-field-check > .lp-as-check { grid-row: 1; grid-column: 1; margin-top: 0.125rem; }
+.lp-as-field-check > .lp-as-label { grid-row: 1; grid-column: 2; }
+.lp-as-field-check > .lp-as-hint { grid-row: 2; grid-column: 2; }
+
+.lp-as-label {
+  @apply text-xs font-medium text-gray-700;
+  display: inline-flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 0.375rem;
+}
+.lp-as-hint { @apply text-[11px] text-gray-500; }
+.lp-as-hint-inline { @apply text-xs text-gray-500; }
+.lp-as-badge {
+  @apply text-[10px] font-semibold uppercase tracking-wide text-blue-700 bg-blue-50 border border-blue-200;
+  padding: 0 0.375rem;
+  border-radius: 0.25rem;
+}
+
+.lp-as-input {
+  @apply text-sm text-gray-800 bg-white border border-gray-300 rounded-lg;
+  padding: 0.3rem 0.625rem;
+  max-width: 100%;
+}
+.lp-as-input:focus-visible { @apply outline-none ring-2 ring-blue-500/30 border-blue-500; }
+.lp-as-input::placeholder { @apply text-gray-400; }
+.lp-as-num { width: 8rem; }
+.lp-as-unit { display: inline-flex; align-items: center; gap: 0.375rem; @apply text-xs text-gray-500; }
+.lp-as-check { width: 1rem; height: 1rem; }
+.lp-as-group :disabled { cursor: not-allowed; opacity: 0.7; }
+
+/* Errors only after the user has interacted (:user-invalid), never on page load. AgentsSettings.tsx keeps
+   aria-invalid and the error link in step with the same state. */
+.lp-as-err { display: none; @apply text-xs text-red-700; }
+.lp-as-field:has(:user-invalid) .lp-as-err { display: block; }
+.lp-as-input:user-invalid { @apply border-red-600 ring-1 ring-inset ring-red-600; }
+
+.lp-as-radios { display: flex; flex-direction: column; gap: 0.375rem; padding: 0.25rem 0 0.5rem; @apply text-sm text-gray-700; }
+.lp-as-radios label { display: inline-flex; align-items: baseline; gap: 0.5rem; flex-wrap: wrap; }
+.lp-as-watch {
+  display: grid;
+  grid-template-columns: repeat(auto-fill, minmax(min(100%, 15rem), 1fr));
+  column-gap: 1rem;
+  border-top: 1px solid var(--lp-gray-100);
+  margin-top: 0.25rem;
+  padding-top: 0.25rem;
+}
+
+.lp-as-alert {
+  @apply text-sm text-red-700 bg-red-50 border border-red-200 rounded-lg;
+  margin: 0.75rem 0 0;
+  padding: 0.5rem 0.75rem;
+}
+.lp-as-actions {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 0.5rem;
+  margin-top: 1rem;
+}
+.lp-as-btn {
+  @apply inline-flex items-center gap-1.5 h-8 px-3 rounded-lg text-xs font-semibold border border-gray-300 text-gray-700 transition-colors;
+}
+.lp-as-btn:hover:not(:disabled) { @apply bg-gray-100; }
+.lp-as-btn:disabled { opacity: 0.45; cursor: not-allowed; }
+.lp-as-btn-primary { @apply bg-blue-600 text-white border-blue-600; }
+.lp-as-btn-primary:hover:not(:disabled) { @apply bg-blue-700; }

@@ -1,0 +1,16 @@
+# Shared settings. Values from the environment come from the Semaphore environment "Local-PVE"
+# (deploy-ansible.py fills them in for the host it deploys to); the defaults are the dev LAN's.
+lpve_domain: "{{ lookup('ansible.builtin.env', 'LPVE_DOMAIN') | default('home.lab', true) }}"
+lpve_dns_server: "{{ lookup('ansible.builtin.env', 'LPVE_DNS_SERVER') | default('10.0.0.101', true) }}"
+# The CA (step-ca) and its ACME directory.
+lpve_ca_url: "{{ lookup('ansible.builtin.env', 'LPVE_CA_URL') | default('https://10.0.0.101:9000', true) }}"
+lpve_acme_directory: "{{ lpve_ca_url }}/acme/acme/directory"
+lpve_dev_ca_file: "{{ playbook_dir }}/../files/lpve-dev-ca.crt"
+# The dev DNS records file on the tools host (dns-record.yml edits it; CoreDNS reloads it).
+lpve_dns_hosts_file: "{{ lookup('ansible.builtin.env', 'LPVE_DNS_HOSTS_FILE') | default('/opt/lpve-tools/dns/home.lab.hosts', true) }}"
+lpve_url: "{{ lookup('ansible.builtin.env', 'LPVE_URL') }}"
+# What new agents dial (defaults to LPVE_URL). Set LPVE_AGENT_SERVER when the agent reaches the
+# backend under another address than Semaphore does.
+lpve_agent_server: "{{ lookup('ansible.builtin.env', 'LPVE_AGENT_SERVER') | default(lpve_url, true) }}"
+# Silo speaks HTTPS with a certificate from the dev CA, for its domain name.
+silo_endpoint: "{{ lookup('ansible.builtin.env', 'AWS_ENDPOINT_URL') | default('https://silo.' ~ lpve_domain ~ ':9100', true) }}"

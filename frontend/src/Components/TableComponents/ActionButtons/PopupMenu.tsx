@@ -50,6 +50,13 @@ export interface PopupMenuItem {
   disabled?: boolean;
   /** Shown under a disabled item to say why. */
   hint?: string;
+  /**
+   * Unavailable but still focusable (aria-disabled), so arrow keys reach it and its hint is read
+   * (e.g. a "coming soon" item). Selecting it does nothing.
+   */
+  softDisabled?: boolean;
+  /** Tooltip. */
+  title?: string;
   tone?: 'default' | 'danger';
 }
 
@@ -203,17 +210,20 @@ const PopupMenu = ({
         style={{ positionAnchor: anchorName } as CSSProperties}
       >
         <div ref={groupRef} aria-labelledby={triggerId} onKeyDown={onMenuKeyDown} {...groupRoleProps}>
-          {items.map(({ key, label, icon: Icon, iconClassName = '', onSelect, disabled, hint, tone = 'default' }) => (
+          {items.map(({ key, label, icon: Icon, iconClassName = '', onSelect, disabled, hint, softDisabled, title, tone = 'default' }) => (
             <button
               key={key}
               type="button"
               {...itemRoleProps}
               disabled={disabled}
-              onClick={() => { close(false); onSelect(); }}
+              aria-disabled={softDisabled || undefined}
+              title={title}
+              onClick={() => { if (softDisabled) return; close(false); onSelect(); }}
               onPointerMove={e => { if (!e.currentTarget.disabled) e.currentTarget.focus({ preventScroll: true }); }}
               className={`flex w-full items-center gap-2 rounded-md px-2 py-1.5 text-left text-xs font-medium
                           transition-colors focus:outline-none disabled:cursor-not-allowed disabled:text-gray-400
-                          disabled:hover:bg-transparent
+                          disabled:hover:bg-transparent aria-disabled:cursor-not-allowed aria-disabled:text-gray-400
+                          aria-disabled:hover:bg-transparent
                           ${tone === 'danger'
                             ? 'text-red-600 hover:bg-red-50 focus:bg-red-50'
                             : 'text-gray-700 hover:bg-gray-100 focus:bg-gray-100'}`}
@@ -221,7 +231,7 @@ const PopupMenu = ({
               {Icon && <Icon size={14} strokeWidth={2} className={`flex-shrink-0 ${iconClassName}`} aria-hidden="true" />}
               <span className="flex min-w-0 flex-col">
                 <span className="whitespace-nowrap">{label}</span>
-                {disabled && hint && <span className="text-[11px] font-normal leading-tight text-gray-500">{hint}</span>}
+                {(disabled || softDisabled) && hint && <span className="text-[11px] font-normal leading-tight text-gray-500">{hint}</span>}
               </span>
             </button>
           ))}

@@ -1,5 +1,6 @@
 import { X, Settings2, Info, User, AlertTriangle, FileCode } from 'lucide-react';
 import CloudInitCard from './CloudInitCard';
+import type { useTemplateVars } from '../../../cloudInit/useTemplateVars';
 import PasswordCard from './PasswordCard';
 import SSHKeyCard from './SSHKeyCard';
 
@@ -26,6 +27,8 @@ interface Props {
   userDataEnabled: boolean;
   /** Server's reason when scripts are unavailable. */
   userDataNote?: string;
+  /** Variables of the chosen Cloud-Init template. */
+  templateVars?: ReturnType<typeof useTemplateVars>;
 }
 
 const AdvancedProvisioningModal = ({
@@ -46,6 +49,7 @@ const AdvancedProvisioningModal = ({
   isoMode,
   onSwitchToCloudImage,
   userDataEnabled,
+  templateVars,
   userDataNote,
 }: Props) => {
   const cloudInitApplies = isoMode === 'qcow2';
@@ -135,6 +139,7 @@ const AdvancedProvisioningModal = ({
                 onChange={setCiTemplateId} 
                 onNavigateToCloudInit={onNavigateToCloudInit} 
                 disabledReason={userDataEnabled ? undefined : `${userDataNote ?? 'Custom scripts are unavailable.'} The VM is created without one.`}
+                templateVars={templateVars}
               />
             </div>
             

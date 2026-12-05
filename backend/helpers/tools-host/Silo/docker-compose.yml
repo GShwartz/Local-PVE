@@ -1,0 +1,120 @@
+# Local-PVE dev object storage: Silo (pgsty/silo, the MinIO fork by Pigsty, AGPL-3.0), over HTTPS
+# with a certificate from the dev CA (ACME/ stack, step-ca).
+#
+# Provisioned BY PORTAINER: deploy-silo.py sends this file and its variables to Portainer's API,
+# which creates the stack "lpve-silo" and owns it (full control in the Portainer UI).
+# By hand instead: Portainer -> Stacks -> Add stack -> Web editor, paste this file, and set at
+# SILO_ROOT_USER and SILO_ROOT_PASSWORD (8+ characters; your own, nothing is made up) under
+# "Environment variables".
+#
+# Same S3 API, MINIO_* variables and on-disk format as MinIO, with the full web console.
+# Tags are release dates: pin one and read the release notes before upgrading.
+
+services:
+  # Gets and renews the certificate for SILO_DOMAIN from the dev CA (ACME HTTP-01 on port 80),
+  # into the silo-certs volume. Silo starts only once a valid certificate is there, and picks up
+  # renewed files without a restart (they are rewritten in place).
+  certs:
+    image: smallstep/step-cli:${STEP_CLI_TAG:-0.31.0}
+    container_name: ${SILO_CONTAINER:-lpve-silo}-certs
+    restart: unless-stopped
+    user: "0:0"   # writes the shared volume and listens on port 80 for the challenge
+    environment:
+      DOMAIN: ${SILO_DOMAIN:-silo.home.lab}
+      CA_URL: ${SILO_CA_URL:-https://10.0.0.101:9000}
+      CA_FINGERPRINT: ${SILO_CA_FINGERPRINT:-a66adc5ec7abf4dcb7fbe67a6dee818999c572a359211fc71167086e30b54c64}
+      # Any new value makes the next start order a fresh certificate (deploy-silo.py --renew-cert).
+      FORCE: ${SILO_CERT_FORCE:-}
+      STEPPATH: /certs/.step
+    ports:
+      # HTTP-01: the CA fetches http://SILO_DOMAIN/.well-known/acme-challenge/... from here.
+      # Nothing listens on it between orders.
+      - "${SILO_BIND_IP:-10.0.0.101}:80:80"
+    volumes:
+      - silo-certs:/certs
+    entrypoint: ["/bin/sh", "-c"]
+    command:
+      - |
+        set -u
+        ROOT=/certs/CAs/lpve-dev-root.crt
+        log() { echo "$$(date -u +%Y-%m-%dT%H:%M:%SZ) $$*"; }
+        mkdir -p /certs/CAs "$$STEPPATH"
+        # Download the CA root and check it against the pinned fingerprint.
+        until step ca bootstrap --ca-url "$$CA_URL" --fingerprint "$$CA_FINGERPRINT" --force >/dev/null; do
+          log "can't bootstrap from $$CA_URL (down, or the root doesn't match the fingerprint); retry in 30 s"
+          sleep 30
+        done
+        cp "$$STEPPATH/certs/root_ca.crt" "$$ROOT.tmp" && mv "$$ROOT.tmp" "$$ROOT"   # Silo trusts it too
+        needs_new() {
+          [ -s /certs/public.crt ] && [ -s /certs/private.key ] || return 0
+          [ "$$(cat /certs/.force 2>/dev/null)" = "$$FORCE" ] || return 0
+          step certificate verify /certs/public.crt --roots "$$ROOT" --host "$$DOMAIN" >/dev/null 2>&1 || return 0
+          step certificate needs-renewal /certs/public.crt >/dev/null 2>&1   # 0 = past 2/3 of its life
+          [ $$? -ne 1 ]
+        }
+        issue() {
+          rm -f /certs/new.crt /certs/new.key
+          log "ordering a certificate for $$DOMAIN"
+          step ca certificate "$$DOMAIN" /certs/new.crt /certs/new.key --provisioner acme \
+              --ca-url "$$CA_URL" --root "$$ROOT" --standalone --http-listen :80 --force || return 1
+          # Rewrite in place (same files), key first: Silo reloads both when they change.
+          cat /certs/new.key > /certs/private.key && chmod 600 /certs/private.key
+          cat /certs/new.crt > /certs/public.crt
+          rm -f /certs/new.crt /certs/new.key
+          printf '%s' "$$FORCE" > /certs/.force
+          log "installed: $$(step certificate inspect /certs/public.crt --short | tr -s ' \n' ' ')"
+        }
+        while :; do
+          if needs_new; then
+            issue || { log "order failed; retry in 5 min"; sleep 300; continue; }
+          fi
+          sleep 3600
+        done
+    healthcheck:
+      test: ["CMD-SHELL", "step certificate verify /certs/public.crt --roots /certs/CAs/lpve-dev-root.crt --host \"$$DOMAIN\""]
+      interval: 30s
+      timeout: 10s
+      retries: 3
+      start_period: 3m
+      start_interval: 3s
+    logging:
+      driver: json-file
+      options:
+        max-size: "10m"
+        max-file: "3"
+
+  silo:
+    image: pgsty/silo:${SILO_TAG:-RELEASE.2026-11-12T00-00-00Z}
+    container_name: ${SILO_CONTAINER:-lpve-silo}
+    restart: unless-stopped
+    # public.crt / private.key and CAs/ (the dev root) come from the certs service.
+    command: server /data --console-address ":9001" --certs-dir /certs
+    environment:
+      MINIO_ROOT_USER: ${SILO_ROOT_USER:?set SILO_ROOT_USER (3+ characters)}
+      MINIO_ROOT_PASSWORD: ${SILO_ROOT_PASSWORD:?set SILO_ROOT_PASSWORD (8+ characters)}
+      # The address clients use. The console calls the API through it, and the certificate only
+      # names SILO_DOMAIN, so it must be that name (extra_hosts below makes it resolve in here).
+      MINIO_SERVER_URL: https://${SILO_DOMAIN:-silo.home.lab}:${SILO_API_PORT:-9100}
+      MINIO_BROWSER_REDIRECT_URL: https://${SILO_DOMAIN:-silo.home.lab}:${SILO_CONSOLE_PORT:-9101}
+    extra_hosts:
+      - "${SILO_DOMAIN:-silo.home.lab}:${SILO_BIND_IP:-10.0.0.101}"
+    depends_on:
+      certs:
+        condition: service_healthy
+    ports:
+      # Host port 9000 on the Portainer VM belongs to the dev CA (step-ca), hence 9100/9101.
+      # Bound to the 10.0.0.x address only: the VM's second NIC (192.168.120.x) doesn't get it.
+      - "${SILO_BIND_IP:-10.0.0.101}:${SILO_API_PORT:-9100}:9000"       # S3 API (HTTPS)
+      - "${SILO_BIND_IP:-10.0.0.101}:${SILO_CONSOLE_PORT:-9101}:9001"   # web console (HTTPS)
+    volumes:
+      - silo-data:/data
+      - silo-certs:/certs:ro
+    logging:
+      driver: json-file
+      options:
+        max-size: "10m"
+        max-file: "3"
+
+volumes:
+  silo-data:
+  silo-certs:

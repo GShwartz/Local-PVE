@@ -1,5 +1,6 @@
 import { useState, useRef } from 'react';
-import { Plus, Trash2, Save, Copy, FileCode, AlertCircle, Upload } from 'lucide-react';
+import { Plus, Trash2, Save, Copy, FileCode, AlertCircle, Upload, CopyPlus } from 'lucide-react';
+import { APP_TEMPLATES } from '../../cloudInit/appTemplates';
 
 interface CIPhase {
   phase: number;
@@ -127,6 +128,29 @@ const CloudInitView = ({ addAlert }: CloudInitViewProps) => {
     saveTemplates(updated);
     setDirty(false);
     addAlert(`Template "${editing.name}" saved.`, 'success');
+  };
+
+  /** Copy a built-in app example into the user's templates and open it. */
+  const handleUseExample = (appId: string) => {
+    const ex = APP_TEMPLATES.find(t => t.appId === appId);
+    if (!ex) return;
+    const id = `ci-${Date.now()}`;
+    const tmpl: CITemplate = {
+      id,
+      name: ex.name,
+      description: ex.description,
+      targetOS: 'Linux',
+      deployMode: 'user_data',
+      phases: [{ phase: 1, label: 'Phase 1', userData: ex.text }],
+    };
+    const updated = [...templates, tmpl];
+    setTemplates(updated);
+    saveTemplates(updated);
+    setSelectedId(id);
+    setEditing({ ...tmpl, phases: tmpl.phases.map(p => ({ ...p })) });
+    setActivePhase(1);
+    setDirty(false);
+    addAlert(`Copied the ${ex.name} example to your templates.`, 'success');
   };
 
   const handleDeleteClick = (id: string, e: React.MouseEvent) => {
@@ -328,14 +352,15 @@ const CloudInitView = ({ addAlert }: CloudInitViewProps) => {
           onChange={handleImportFile}
         />
 
+        <div className="flex-1 overflow-y-auto">
         <div
-          className={`flex-1 overflow-y-auto p-4 gap-3
+          className={`p-4 gap-3
           ${isEditing ? 'flex flex-col' : 'grid sm:grid-cols-2 lg:grid-cols-3'}`}
         >
           {templates.length === 0 ? (
-            <div className="flex flex-col items-center justify-center text-gray-400 text-sm py-20">
-              <FileCode size={28} className="mb-2 opacity-30" />
-              No templates yet
+            <div className="col-span-full flex items-center gap-2 text-gray-400 text-sm py-3">
+              <FileCode size={18} className="opacity-40 flex-shrink-0" aria-hidden="true" />
+              No templates of your own yet. Start with New, or copy one of the examples below.
             </div>
           ) : (
             templates.map(t => (
@@ -377,6 +402,41 @@ const CloudInitView = ({ addAlert }: CloudInitViewProps) => {
               </div>
             ))
           )}
+        </div>
+
+        {/* Built-in examples: one per app in Deploy Application. Read-only here; a copy is editable. */}
+        <section aria-labelledby="ci-examples-title" className="px-4 pb-4">
+          <h4 id="ci-examples-title" className="text-xs font-semibold text-gray-500 uppercase tracking-wider">
+            Examples
+          </h4>
+          <p className="text-xs text-gray-500 mt-0.5 mb-3">
+            One ready script per app in Deploy Application. Only the values in its <code>@var</code> lines change:
+            Deploy Application and Create VM ask for them. Copy one to edit the script itself.
+          </p>
+          <ul className={`gap-3 ${isEditing ? 'flex flex-col' : 'grid sm:grid-cols-2 lg:grid-cols-3'}`}>
+            {APP_TEMPLATES.map(ex => (
+              <li key={ex.id} className="border border-dashed border-gray-300 rounded-xl p-4 flex flex-col gap-2">
+                <div className="flex items-center gap-2">
+                  <h5 className="text-sm font-semibold text-gray-900 truncate">{ex.name}</h5>
+                  <span className="text-[10px] font-semibold uppercase tracking-wide px-1.5 py-0.5 rounded border bg-gray-100 text-gray-500 border-gray-200">
+                    example
+                  </span>
+                </div>
+                <p className="text-xs text-gray-500">{ex.description}</p>
+                <p className="text-[10px] text-gray-400">
+                  {ex.meta.vars.length} variables: {ex.meta.vars.map(v => v.label).join(', ')}
+                </p>
+                <button
+                  type="button"
+                  onClick={() => handleUseExample(ex.appId)}
+                  className="self-start mt-auto flex items-center gap-1.5 px-2.5 py-1 bg-gray-100 hover:bg-gray-200 text-xs rounded-md"
+                >
+                  <CopyPlus size={13} aria-hidden="true" /> Copy to my templates
+                </button>
+              </li>
+            ))}
+          </ul>
+        </section>
         </div>
       </div>
 

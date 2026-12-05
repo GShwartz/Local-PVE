@@ -1,0 +1,120 @@
+/* ── Integrations → Portainer tools host (src/Components/Integrations/ToolsHost*.tsx) ──
+   Builds on agent-settings.css (.lp-as-* fields and buttons). Colours come from the palette (--lp-* variables or
+   @apply of palette classes), so light and dark both work without dark: variants. */
+
+.lp-th { max-width: 72rem; text-align: left; }
+.lp-th-top { display: flex; flex-wrap: wrap; align-items: flex-start; justify-content: space-between; gap: 0.75rem; margin-bottom: 1rem; }
+.lp-th-h2 { @apply text-sm font-semibold text-gray-800; margin: 0 0 0.25rem; }
+.lp-th-code { @apply text-[11px] text-gray-700; font-family: ui-monospace, SFMono-Regular, Menlo, Consolas, monospace; overflow-wrap: anywhere; }
+.lp-th-mono { font-family: ui-monospace, SFMono-Regular, Menlo, Consolas, monospace; font-size: 12px; }
+.lp-th-link {
+  @apply inline-flex items-center gap-1 text-xs font-medium text-blue-700;
+  background: none; border: 0; padding: 0 0.25rem; cursor: pointer;
+}
+.lp-th-link:hover { text-decoration: underline; }
+.lp-th-link:focus-visible, .lp-th-x:focus-visible, .lp-th-badge-run:focus-visible { outline: 2px solid #3b82f6; outline-offset: 2px; border-radius: 0.25rem; }
+
+.lp-th-empty {
+  @apply text-sm text-gray-500;
+  display: grid; gap: 0.25rem; padding: 1.25rem; max-width: 60ch;
+  border: 1px dashed var(--lp-gray-300); border-radius: 0.75rem;
+}
+
+/* ── host cards ── */
+.lp-th-grid { display: grid; grid-template-columns: repeat(auto-fill, minmax(min(100%, 26rem), 1fr)); gap: 0.875rem; }
+.lp-th-card {
+  border: 1px solid var(--lp-gray-200); border-radius: 0.75rem; background: var(--lp-surface);
+  box-shadow: 0 1px 2px rgb(0 0 0 / 0.05); padding: 0.875rem 1rem 1rem; min-width: 0;
+  container-type: inline-size;
+}
+.lp-th-cardhead { display: flex; flex-wrap: wrap; align-items: center; gap: 0.5rem; margin-bottom: 0.5rem; }
+.lp-th-cardhead h3 { @apply text-base font-semibold text-gray-900; margin: 0; }
+.lp-th-badge {
+  @apply text-[10px] font-semibold uppercase tracking-wide border;
+  padding: 0.0625rem 0.375rem; border-radius: 0.25rem;
+}
+.lp-th-badge-ok { @apply bg-green-50 text-green-700 border-green-200; }
+.lp-th-badge-bad { @apply bg-amber-50 text-amber-800 border-amber-200; }
+.lp-th-badge-off { @apply bg-gray-100 text-gray-500 border-gray-200; }
+.lp-th-badge-run { @apply bg-blue-50 text-blue-700 border-blue-200; cursor: pointer; }
+.lp-th-chips { display: flex; flex-wrap: wrap; gap: 0.25rem; margin: 0 0 0.5rem; }
+.lp-th-chip { @apply text-[11px] text-gray-700 bg-gray-100 border border-gray-200; padding: 0 0.375rem; border-radius: 999px; }
+.lp-th-links { list-style: none; margin: 0 0 0.5rem; padding: 0; display: grid; gap: 0.1875rem; @apply text-sm; }
+.lp-th-links a { @apply inline-flex items-center gap-1 font-medium text-blue-700; }
+.lp-th-links a:hover { text-decoration: underline; }
+.lp-th-links code { @apply text-[11px] text-gray-500; overflow-wrap: anywhere; }
+.lp-th-facts { display: grid; grid-template-columns: max-content minmax(0, 1fr); gap: 0.25rem 0.75rem; margin: 0; @apply text-xs; }
+.lp-th-facts dt { @apply font-medium text-gray-500; }
+.lp-th-facts dd { @apply text-gray-700; margin: 0; min-width: 0; overflow-wrap: anywhere; }
+.lp-th-keyrow { display: flex; align-items: flex-start; gap: 0.375rem; }
+@container (max-width: 30rem) { .lp-th-facts { grid-template-columns: minmax(0, 1fr); } }
+
+.lp-th-runs { margin-top: 1.25rem; }
+.lp-th-runs ul { list-style: none; padding: 0; margin: 0.5rem 0 0; display: grid; gap: 0.25rem; @apply text-sm text-gray-700; }
+.lp-th-runs li { display: flex; flex-wrap: wrap; align-items: center; gap: 0.5rem; }
+.lp-th-dot { width: 0.5rem; height: 0.5rem; border-radius: 999px; @apply bg-gray-400; }
+.lp-th-dot.lp-th-running { @apply bg-blue-500; }
+.lp-th-dot.lp-th-ok { @apply bg-green-500; }
+.lp-th-dot.lp-th-failed { @apply bg-red-500; }
+
+/* ── the dialog ── */
+.lp-th-dialog {
+  @apply text-gray-800 bg-white border border-gray-300 shadow-2xl;
+  width: min(60rem, calc(100% - 2rem));
+  max-height: calc(100dvh - 2rem);
+  padding: 0;
+  border-radius: 0.875rem;
+  text-align: left;
+}
+.lp-th-dialog:modal { overscroll-behavior: contain; }
+.lp-th-dialog::backdrop { background: rgb(0 0 0 / 0.45); overflow: hidden; overscroll-behavior: contain; }
+.lp-th-dhead {
+  position: sticky; top: 0; z-index: 1;
+  display: flex; align-items: center; justify-content: space-between; gap: 0.75rem;
+  padding: 0.75rem 1.25rem; border-bottom: 1px solid var(--lp-gray-200); background: var(--lp-gray-50);
+}
+.lp-th-dhead h1 { @apply text-base font-semibold text-gray-900; margin: 0; }
+.lp-th-x { @apply inline-flex items-center justify-center w-8 h-8 rounded-lg text-gray-500; background: none; border: 0; cursor: pointer; }
+.lp-th-x:hover { @apply bg-gray-100 text-gray-800; }
+.lp-th-form, .lp-th-run { padding: 1rem 1.25rem 1.25rem; }
+.lp-th-cols { display: grid; grid-template-columns: repeat(auto-fill, minmax(min(100%, 14rem), 1fr)); column-gap: 1rem; }
+.lp-th-row { flex-direction: row; flex-wrap: wrap; gap: 0.5rem 1.25rem; }
+.lp-th-tools { display: grid; grid-template-columns: repeat(auto-fill, minmax(min(100%, 22rem), 1fr)); gap: 0.375rem 1rem; padding: 0.5rem 0 0.25rem; }
+.lp-th-tool { display: flex; align-items: flex-start; gap: 0.5rem; @apply text-sm text-gray-700; }
+.lp-th-tool .lp-as-check { margin-top: 0.1875rem; }
+.lp-th-on { @apply text-[11px] not-italic font-semibold text-green-700; }
+.lp-th-logins { display: grid; grid-template-columns: repeat(auto-fill, minmax(min(100%, 15rem), 1fr)); gap: 0.5rem 1rem; padding: 0.5rem 0; }
+.lp-th-login { border-top: 1px solid var(--lp-gray-100); padding-top: 0.5rem; }
+.lp-th-adv > summary { @apply text-sm font-semibold text-gray-800; cursor: pointer; padding: 0.25rem 0; width: fit-content; }
+.lp-th-adv > summary:focus-visible { outline: 2px solid #3b82f6; outline-offset: 2px; border-radius: 0.25rem; }
+.lp-th-adv { padding-top: 0.25rem; }
+.lp-th-file { @apply text-blue-700 font-medium; cursor: pointer; }
+.lp-th-file:hover { text-decoration: underline; }
+.lp-th-file:focus-within { outline: 2px solid #3b82f6; outline-offset: 2px; border-radius: 0.25rem; }
+.lp-th-danger { @apply bg-red-600 text-white border-red-600; }
+.lp-th-danger:hover:not(:disabled) { @apply bg-red-700; }
+
+/* ── the run ── */
+.lp-th-runstate { display: flex; align-items: center; gap: 0.5rem; @apply text-sm font-medium; margin-bottom: 0.25rem; }
+.lp-th-runstate.lp-th-running { @apply text-blue-700; }
+.lp-th-runstate.lp-th-ok { @apply text-green-700; }
+.lp-th-runstate.lp-th-failed { @apply text-red-700; }
+.lp-th-runstate.lp-th-cancelled { @apply text-amber-800; }
+.lp-th-log {
+  margin: 0.75rem 0 0;
+  height: min(26rem, 50dvh);
+  overflow: auto;
+  padding: 0.625rem 0.75rem;
+  border-radius: 0.5rem;
+  /* the inverse surface (the palette flips it with the theme) */
+  @apply bg-gray-900 text-gray-50;
+  font: 12px/1.45 ui-monospace, SFMono-Regular, Menlo, Consolas, monospace;
+  white-space: pre-wrap;
+  overflow-wrap: anywhere;
+}
+.lp-th-log:focus-visible { outline: 2px solid #3b82f6; outline-offset: 2px; }
+.lp-th-result {
+  margin-top: 0.875rem; padding: 0.75rem 0.875rem;
+  border: 1px solid var(--lp-gray-200); border-radius: 0.625rem; background: var(--lp-gray-50);
+}
+.lp-th-key { display: grid; gap: 0.25rem; margin-top: 0.5rem; }

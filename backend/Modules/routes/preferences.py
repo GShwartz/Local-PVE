@@ -6,6 +6,7 @@ Auth: the usual `ticket` query param must be a live Proxmox ticket (checked with
 The user is the app `username` the client sends, as elsewhere in this API: app users all log
 in to Proxmox as PROXMOX_USER, so the ticket alone can't tell them apart. Anyone holding a
 valid ticket could therefore write another user's preferences; they are cosmetic (layout only).
+An app session token (`LPVE:`, agents-only sign-in) is accepted too, but only for its own username.
 """
 import json
 import os
@@ -55,6 +56,18 @@ def _check_ticket(ticket: str) -> None:
         raise HTTPException(status_code=502, detail=f"Proxmox returned {resp.status_code}")
 
 
+async def _check_caller(ticket: str, username: str) -> None:
+    """A live Proxmox ticket, or an app session whose user is `username`."""
+    from Modules.services.app_auth_pure import is_app_token
+    if is_app_token(ticket):
+        from Modules.services.pve_lookup import resolve_caller
+        caller = await resolve_caller(ticket)
+        if (caller.get("username") or "").lower() != username.lower():
+            raise HTTPException(status_code=403, detail="Not your preferences")
+        return
+    await run_in_threadpool(_check_ticket, ticket)
+
+
 def _check_username(username: str) -> str:
     if not USERNAME_RE.match(username or ""):
         raise HTTPException(status_code=400, detail="Invalid username")
@@ -67,7 +80,7 @@ async def get_preferences(
 ):
     """All of the user's preferences as {key: value}."""
     _check_username(username)
-    await run_in_threadpool(_check_ticket, ticket)
+    await _check_caller(ticket, username)
     rows = (await db.execute(
         select(UserPreference.key, UserPreference.value).where(UserPreference.username == username)
     )).all()
@@ -82,7 +95,7 @@ async def put_preference(
     _check_username(username)
     if not KEY_RE.match(key):
         raise HTTPException(status_code=400, detail="Invalid preference key")
-    await run_in_threadpool(_check_ticket, ticket)
+    await _check_caller(ticket, username)
 
     if body.value is None:
         await db.execute(delete(UserPreference).where(

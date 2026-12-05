@@ -1,0 +1,66 @@
+#cloud-config
+# Local-PVE app template: Pi-hole
+# @app         pihole
+# @name        Pi-hole
+# @description Pi-hole v6 installed unattended (pre-seeded pihole.toml), with your upstream DNS servers and web password.
+# @os          Debian 12, Ubuntu Server 24.04, Ubuntu Server 22.04
+#
+# Only the variables need changing. Deploy Application asks for each one and fills them in.
+# Using this file by hand: replace the values in the Variables block of setup.sh below.
+# It is delivered as Cloud-Init vendor data, so the login user, password and SSH key set in
+# Proxmox still apply. Progress log inside the VM: /var/log/lpve-app.log
+# The script deletes itself once done because it holds the password.
+# Give the VM a fixed address (a DHCP reservation) before pointing clients at it.
+#
+# @var PIHOLE_PASSWORD | secret | Web password  |                 | Password of the web interface at http://<vm>/admin (8+ characters, no spaces).
+# @var UPSTREAM_DNS    | list   | Upstream DNS  | 1.1.1.1,1.0.0.1 | Servers Pi-hole forwards to, comma-separated.
+
+package_update: true
+packages:
+  - qemu-guest-agent
+  - curl
+
+write_files:
+  - path: /root/lpve-app/setup.sh
+    permissions: '0700'
+    content: |
+      #!/bin/bash
+      # Local-PVE app setup: Pi-hole
+      set -euo pipefail
+      exec >>/var/log/lpve-app.log 2>&1
+      echo "== $(date -Is) pihole: setup starting"
+
+      # ── Variables ─────────────────────────────────────────────
+      PIHOLE_PASSWORD='${PIHOLE_PASSWORD}'
+      UPSTREAM_DNS='${UPSTREAM_DNS}'
+      # ──────────────────────────────────────────────────────────
+
+      # Pi-hole needs port 53, which systemd-resolved's stub listener holds on Ubuntu.
+      if systemctl is-active --quiet systemd-resolved; then
+        mkdir -p /etc/systemd/resolved.conf.d
+        printf '[Resolve]\nDNSStubListener=no\n' > /etc/systemd/resolved.conf.d/lpve-pihole.conf
+        systemctl restart systemd-resolved
+        ln -sf /run/systemd/resolve/resolv.conf /etc/resolv.conf
+      fi
+
+      # --unattended needs a pre-seeded config (Pi-hole v6).
+      upstreams=""
+      IFS=',' read -ra servers <<< "$UPSTREAM_DNS"
+      for s in "${servers[@]}"; do upstreams="$upstreams${upstreams:+, }\"$s\""; done
+      mkdir -p /etc/pihole
+      if [ ! -f /etc/pihole/pihole.toml ]; then
+        printf '[dns]\n  upstreams = [ %s ]\n' "$upstreams" > /etc/pihole/pihole.toml
+      fi
+
+      if ! command -v pihole >/dev/null; then
+        curl -sSL https://install.pi-hole.net -o /root/lpve-app/install-pihole.sh
+        PIHOLE_SKIP_OS_CHECK=true bash /root/lpve-app/install-pihole.sh --unattended
+      fi
+      pihole setpassword "$PIHOLE_PASSWORD"
+
+      echo "== $(date -Is) pihole: ready, web interface at http://$(hostname -I | cut -d' ' -f1)/admin"
+      rm -f -- "$0"
+
+runcmd:
+  - systemctl start qemu-guest-agent || true
+  - [bash, /root/lpve-app/setup.sh]

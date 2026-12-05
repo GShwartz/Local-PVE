@@ -1,0 +1,18 @@
+[Unit]
+Description=Local-PVE Agent
+Documentation=https://github.com/GShwartz/Local-PVE
+Wants=network-online.target
+After=network-online.target
+
+[Service]
+Type=simple
+User=root
+ExecStart=/opt/lpve-agent/venv/bin/python -m lpve_agent run
+Restart=always
+RestartSec=5
+# The agent re-execs nothing itself: agent.update swaps its files and asks systemd to restart it.
+KillMode=mixed
+TimeoutStopSec=20
+
+[Install]
+WantedBy=multi-user.target

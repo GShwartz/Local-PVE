@@ -4,7 +4,7 @@ import { Server, Settings2, ShieldCheck } from 'lucide-react';
 
 // API & Types
 import api from '../../../api';
-import { Auth, TaskStatus, VMCreate } from '../../../types';
+import { Auth, IsoOsInfo, TaskStatus, VMCreate } from '../../../types';
 
 // Sub-components & Hooks
 import { useVMFormState } from './useVMFormState';
@@ -15,6 +15,9 @@ import InstanceIdentityCard from './InstanceIdentityCard';
 import StorageCard from './StorageCard';
 import NetworkingCard from './NetworkingCard';
 import { useCloudImages } from './useNodeProvisioning';
+import { unattendedPayload, unattendedProblems } from './UnattendedCard';
+import { findCiTemplate, templateScript } from '../../../cloudInit/appTemplates';
+import { useTemplateVars } from '../../../cloudInit/useTemplateVars';
 
 // ── API helpers ──────────────────────────────────────────────────────────────
 
@@ -26,17 +29,6 @@ const createVM = async ({ node, vmCreate }: { node: string; vmCreate: VMCreate }
 const saveVMConfig = async (userDir: string, config: unknown) => {
   const { data } = await api.post<{ saved: string; path: string }>(`/user/${userDir}/vm-configs`, config);
   return data;
-};
-
-/** Cloud-Init templates are created on the Integrations page and kept in localStorage. */
-const loadCiTemplates = (): any[] => {
-  try {
-    const raw = localStorage.getItem('local-pve-ci-templates');
-    const parsed = raw ? JSON.parse(raw) : [];
-    return Array.isArray(parsed) ? parsed : [];
-  } catch {
-    return [];
-  }
 };
 
 /** Poll a Proxmox task until it stops; throws if it fails. */
@@ -132,6 +124,12 @@ const CreateVMModal = ({
   // Read by the Escape listener and backdrop, whose closures would otherwise see a stale value.
   const uploadingRef = useRef(false);
   uploadingRef.current = isUploading;
+  /** What the OS catalog makes of the chosen ISO (set by OsSourceSection). */
+  const [isoOs, setIsoOs] = useState<IsoOsInfo | null>(null);
+  const unattendedOn = state.isoMode === 'iso' && state.ua.enabled && !!isoOs?.unattended;
+  // The chosen Cloud-Init template (the user's own from Integrations, or a built-in example) and its variables.
+  const ciScript = useMemo(() => templateScript(findCiTemplate(state.ciTemplateId)), [state.ciTemplateId]);
+  const ciVars = useTemplateVars(ciScript);
 
   // Escape closes only the top-most dialog: the Advanced modal if it is open, otherwise the whole form.
   useEffect(() => {
@@ -152,8 +150,10 @@ const CreateVMModal = ({
       : !!state.isoFile || !!state.isoVolid;
     // Cloud-Init fields only matter for cloud images.
     const ciOk = state.isoMode === 'iso' || ((state.password === '' || state.isPasswordValid) && isValidCiUser(state.ciUser));
-    return hasValidName && hasSelectedImage && ciOk && !createVMMutation.isPending && !isUploading;
-  }, [state.vmName, state.isoMode, state.osVersion, state.isoFile, state.isoVolid, state.password, state.isPasswordValid, state.ciUser, createVMMutation.isPending, isUploading]);
+    // Unattended install: the installer's answers must be complete.
+    const uaOk = !unattendedOn || Object.keys(unattendedProblems(state.ua, isoOs)).length === 0;
+    return hasValidName && hasSelectedImage && ciOk && uaOk && !createVMMutation.isPending && !isUploading;
+  }, [state.vmName, state.isoMode, state.osVersion, state.isoFile, state.isoVolid, state.password, state.isPasswordValid, state.ciUser, createVMMutation.isPending, isUploading, unattendedOn, state.ua, isoOs]);
 
   const handleClose = () => {
     // Closing mid-upload would still create the VMs once the upload finishes, so wait for it.
@@ -171,9 +171,18 @@ const CreateVMModal = ({
 
     const isCloud = state.isoMode === 'qcow2';
     const node = state.selectedNode;
-    const chosenTemplate = isCloud && userDataEnabled && state.ciTemplateId
-      ? loadCiTemplates().find(t => t.id === state.ciTemplateId) : null;
-    const user_data: string | undefined = chosenTemplate ? (chosenTemplate.phases?.[0]?.userData ?? '') : undefined;
+    let user_data: string | undefined;
+    if (isCloud && userDataEnabled && ciScript.trim()) {
+      const filled = ciVars.fill();
+      if (filled === null) {
+        // The fields live in the Optional configuration dialog: open it on them.
+        addAlert('Fill in the Cloud-Init template settings under Optional configuration.', 'error');
+        state.setOptionalOpen(true);
+        window.setTimeout(() => ciVars.formRef.current?.requestSubmit(), 50);
+        return;
+      }
+      user_data = filled;
+    }
 
     // ISO picked from disk: upload it once, then every instance boots from it.
     let isoSource = state.isoVolid;
@@ -227,6 +236,8 @@ const CreateVMModal = ({
       osConfiguration: {
         installationMode: state.isoMode,
         imageSource,
+        // No secrets: which installer and user only.
+        unattended: unattendedOn && isoOs ? { installer: isoOs.installer, os: isoOs.name, user: state.ua.username || null } : null,
       },
       securityAndInit: {
         ciTemplateId: state.ciTemplateId || 'none',
@@ -261,6 +272,7 @@ const CreateVMModal = ({
         ssh_key: state.sshKey.trim() || undefined,
         ...(user_data ? { user_data } : {}),
       } : {}),
+      ...(unattendedOn && isoOs ? { unattended: unattendedPayload(state.ua, isoOs), start: true } : {}),
     }));
 
     // Results arrive per instance through the mutation callbacks (errors, then task outcome),
@@ -268,7 +280,9 @@ const CreateVMModal = ({
     addAlert(
       isCloud
         ? `Deploying ${payloads.length} instance(s) from the cloud image. This takes a minute while the disk is imported.`
-        : `Deploying ${payloads.length} instance(s)…`,
+        : unattendedOn
+          ? `Deploying ${payloads.length} instance(s) with an unattended ${isoOs?.name ?? ''} install. The VM starts now; open its console to watch (usually 5–20 minutes).`
+          : `Deploying ${payloads.length} instance(s)…`,
       'info',
     );
     handleClose();
@@ -326,6 +340,10 @@ const CreateVMModal = ({
                 isoVolid={state.isoVolid} setIsoVolid={state.setIsoVolid}
                 isoFileRef={isoFileRef} addAlert={addAlert}
                 node={state.selectedNode}
+                ua={state.ua} setUa={state.setUa}
+                vmName={state.vmName} instanceCount={state.instanceCount}
+                uefi={state.useUEFI} diskController={state.diskController}
+                onIsoOsChange={setIsoOs}
               />
 
               <div className="grid grid-cols-1 xl:grid-cols-2 gap-4">
@@ -397,6 +415,7 @@ const CreateVMModal = ({
         onSwitchToCloudImage={() => state.setIsoMode('qcow2')}
         userDataEnabled={userDataEnabled}
         userDataNote={userDataNote}
+        templateVars={ciVars}
       />
     </div>
   );

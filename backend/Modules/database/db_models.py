@@ -1,3 +1,4 @@
+import uuid
 from datetime import datetime
 from typing import Optional
 from sqlalchemy import (
@@ -6,6 +7,7 @@ from sqlalchemy import (
 )
 from sqlalchemy.orm import Mapped, mapped_column, relationship
 from sqlalchemy.dialects.postgresql import JSONB
+from sqlalchemy import Uuid
 from Modules.database.connection import Base
 
 
@@ -200,6 +202,183 @@ class UserPreference(Base):
     __table_args__ = (
         UniqueConstraint("username", "key", name="uq_user_preferences_username_key"),
     )
+
+
+# ── 7. agents ────────────────────────────────────────────────────────────────
+class LpveAgent(Base):
+    """
+    A Local-PVE agent (agent/lpve_agent) enrolled on a machine; docs/AGENTS_DESIGN.md §4.1.
+    Not the QEMU guest agent. Live state (online, jobs) is in memory (services/agent_hub.py);
+    this row keeps identity, the hashed secret and the last `hello`.
+    """
+    __tablename__ = "agents"
+
+    id: Mapped[uuid.UUID] = mapped_column(Uuid, primary_key=True, default=uuid.uuid4)
+    name: Mapped[str] = mapped_column(String(128), nullable=False, comment="defaults to the hostname")
+    hostname: Mapped[Optional[str]] = mapped_column(String(255), nullable=True)
+    os: Mapped[Optional[str]] = mapped_column(String(16), nullable=True, comment="windows | linux")
+    os_name: Mapped[Optional[str]] = mapped_column(String(128), nullable=True)
+    os_version: Mapped[Optional[str]] = mapped_column(String(64), nullable=True)
+    agent_version: Mapped[Optional[str]] = mapped_column(String(32), nullable=True)
+    secret_hash: Mapped[str] = mapped_column(String(64), nullable=False, comment="sha256 hex of the agent secret")
+    macs: Mapped[Optional[list]] = mapped_column(JSONB, nullable=True)
+    ips: Mapped[Optional[list]] = mapped_column(JSONB, nullable=True)
+    current_user: Mapped[Optional[str]] = mapped_column(String(128), nullable=True)
+    boot_time: Mapped[Optional[datetime]] = mapped_column(DateTime(timezone=True), nullable=True)
+    capabilities: Mapped[Optional[list]] = mapped_column(JSONB, nullable=True)
+    info: Mapped[Optional[dict]] = mapped_column(JSONB, nullable=True, comment="last hello")
+    config: Mapped[Optional[dict]] = mapped_column(JSONB, nullable=True, comment="per-agent action config, pushed to the agent")
+    enabled: Mapped[bool] = mapped_column(Boolean, nullable=False, default=True)
+    created_at: Mapped[datetime] = mapped_column(
+        DateTime(timezone=True), nullable=False, server_default=func.now()
+    )
+    last_seen: Mapped[Optional[datetime]] = mapped_column(DateTime(timezone=True), nullable=True)
+    enrolled_by: Mapped[Optional[str]] = mapped_column(String(128), nullable=True)
+
+
+# ── 8. agent_enrollment_tokens ───────────────────────────────────────────────
+class AgentEnrollmentToken(Base):
+    """One-time (or N-use) tokens an installer trades for agent credentials. Stored hashed."""
+    __tablename__ = "agent_enrollment_tokens"
+
+    id: Mapped[uuid.UUID] = mapped_column(Uuid, primary_key=True, default=uuid.uuid4)
+    token_hash: Mapped[str] = mapped_column(String(64), unique=True, nullable=False)
+    note: Mapped[Optional[str]] = mapped_column(String(200), nullable=True)
+    created_by: Mapped[Optional[str]] = mapped_column(String(128), nullable=True)
+    created_at: Mapped[datetime] = mapped_column(
+        DateTime(timezone=True), nullable=False, server_default=func.now()
+    )
+    expires_at: Mapped[datetime] = mapped_column(DateTime(timezone=True), nullable=False)
+    max_uses: Mapped[int] = mapped_column(Integer, nullable=False, default=1)
+    uses: Mapped[int] = mapped_column(Integer, nullable=False, default=0)
+    revoked: Mapped[bool] = mapped_column(Boolean, nullable=False, default=False)
+
+
+# ── 9. agent_settings ────────────────────────────────────────────────────────
+class AgentSetting(Base):
+    """Agents settings (Phase 4): action defaults. scope 'global' = every agent; scope '<agent id>' = a sparse
+    per-agent override. Validated by services/agent_settings_pure.py. A new table, so create_all adds it."""
+    __tablename__ = "agent_settings"
+
+    scope: Mapped[str] = mapped_column(String(64), primary_key=True)
+    value: Mapped[Optional[dict]] = mapped_column(JSONB, nullable=True)
+    updated_at: Mapped[datetime] = mapped_column(
+        DateTime(timezone=True), nullable=False, server_default=func.now(), onupdate=func.now()
+    )
+    updated_by: Mapped[Optional[str]] = mapped_column(String(128), nullable=True)
+
+
+# ── 10. remembered_logins ────────────────────────────────────────────────────
+class RememberedLogin(Base):
+    """The last good Proxmox sign-in per Proxmox userid, for agents-only sign-in while Proxmox is unreachable
+    (services/app_auth_pure.py). password_hash is salted scrypt, never the plaintext."""
+    __tablename__ = "remembered_logins"
+
+    userid: Mapped[str] = mapped_column(String(128), primary_key=True, comment="Proxmox user@realm")
+    username: Mapped[str] = mapped_column(String(128), nullable=False, comment="display name (gil, root@pam)")
+    password_hash: Mapped[str] = mapped_column(String(256), nullable=False)
+    role: Mapped[str] = mapped_column(String(16), nullable=False, comment="last known app role")
+    last_success_at: Mapped[datetime] = mapped_column(DateTime(timezone=True), nullable=False)
+
+
+# ── 11. local_accounts ───────────────────────────────────────────────────────
+class LocalAccount(Base):
+    """Agent-only app accounts created by an admin; they sign in to Agent mode with or without Proxmox.
+    Not the legacy app_users (those act through PROXMOX_USER). password_hash is salted scrypt."""
+    __tablename__ = "local_accounts"
+
+    id: Mapped[int] = mapped_column(Integer, primary_key=True, autoincrement=True)
+    username: Mapped[str] = mapped_column(String(64), unique=True, nullable=False, index=True)
+    password_hash: Mapped[str] = mapped_column(String(256), nullable=False)
+    role: Mapped[str] = mapped_column(String(16), nullable=False, default="viewer", comment="viewer | operator | admin")
+    enabled: Mapped[bool] = mapped_column(Boolean, nullable=False, default=True)
+    created_at: Mapped[datetime] = mapped_column(DateTime(timezone=True), nullable=False, server_default=func.now())
+    created_by: Mapped[Optional[str]] = mapped_column(String(128), nullable=True)
+    last_login: Mapped[Optional[datetime]] = mapped_column(DateTime(timezone=True), nullable=True)
+
+
+# ── 12. app_sessions ─────────────────────────────────────────────────────────
+class AppSession(Base):
+    """App-issued sessions for sign-ins without a Proxmox ticket (local accounts, remembered logins while
+    Proxmox is down). Agents-only. The client holds `LPVE:<random>`; only its sha256 is stored."""
+    __tablename__ = "app_sessions"
+
+    token_hash: Mapped[str] = mapped_column(String(64), primary_key=True)
+    username: Mapped[str] = mapped_column(String(128), nullable=False, index=True)
+    userid: Mapped[Optional[str]] = mapped_column(String(128), nullable=True, comment="Proxmox user@realm (offline kind)")
+    role: Mapped[str] = mapped_column(String(16), nullable=False)
+    kind: Mapped[str] = mapped_column(String(16), nullable=False, comment="local | offline")
+    created_at: Mapped[datetime] = mapped_column(DateTime(timezone=True), nullable=False)
+    last_used_at: Mapped[datetime] = mapped_column(DateTime(timezone=True), nullable=False)
+    revoked: Mapped[bool] = mapped_column(Boolean, nullable=False, default=False)
+
+
+# ── 13. rdp_cert_pins ────────────────────────────────────────────────────────
+class RdpCertPin(Base):
+    """Remote Desktop certificate pins (docs/REMOTE_DESKTOP_DESIGN.md §16.5.7): the target's RDP leaf certificate
+    SHA-256, pinned on first use; a different certificate later is refused until an admin trusts it.
+    A new table, so create_all adds it."""
+    __tablename__ = "rdp_cert_pins"
+
+    target_key: Mapped[str] = mapped_column(String(160), primary_key=True, comment="agent:<uuid> | vm:<node>/<vmid>")
+    sha256: Mapped[str] = mapped_column(String(64), nullable=False, comment="lower-case hex of the leaf DER")
+    subject: Mapped[Optional[str]] = mapped_column(String(256), nullable=True, comment="leaf subject CN")
+    first_seen: Mapped[datetime] = mapped_column(DateTime(timezone=True), nullable=False, server_default=func.now())
+    last_seen: Mapped[Optional[datetime]] = mapped_column(DateTime(timezone=True), nullable=True)
+    trusted_by: Mapped[Optional[str]] = mapped_column(String(128), nullable=True, comment="null = first use")
+    trusted_at: Mapped[Optional[datetime]] = mapped_column(DateTime(timezone=True), nullable=True)
+
+
+# ── 14. legacy_sessions ──────────────────────────────────────────────────────
+class LegacySession(Base):
+    """Which shared-account (PROXMOX_USER) tickets belong to a legacy `app_users` sign-in. Legacy accounts act
+    through the shared Proxmox account, so the ticket alone says nothing about who signed in; this row lets
+    the backend's own checks (agents, remote desktop, agent settings) see the account and its role. Only the
+    ticket's sha256 is stored. /auth/renew carries a row over to the new ticket; logout deletes it."""
+    __tablename__ = "legacy_sessions"
+
+    ticket_hash: Mapped[str] = mapped_column(String(64), primary_key=True)
+    username: Mapped[str] = mapped_column(String(64), nullable=False, index=True, comment="app_users.username")
+    created_at: Mapped[datetime] = mapped_column(DateTime(timezone=True), nullable=False)
+    expires_at: Mapped[datetime] = mapped_column(DateTime(timezone=True), nullable=False, index=True)
+
+
+# ── 15. user_permissions ─────────────────────────────────────────────────────
+class UserPermission(Base):
+    """Per-user feature permissions an admin gives an operator (services/permissions_pure.py). Keyed by the
+    display name in lower case ('gil', 'root@pam'), like user_preferences: no FK, Proxmox users have no row
+    elsewhere. No row = the default operator permissions. Admins and viewers ignore it."""
+    __tablename__ = "user_permissions"
+
+    username: Mapped[str] = mapped_column(String(128), primary_key=True)
+    permissions: Mapped[Optional[list]] = mapped_column(JSONB, nullable=True)
+    updated_at: Mapped[datetime] = mapped_column(
+        DateTime(timezone=True), nullable=False, server_default=func.now(), onupdate=func.now()
+    )
+    updated_by: Mapped[Optional[str]] = mapped_column(String(128), nullable=True)
+
+
+# ── 16. tools_hosts ──────────────────────────────────────────────────────────
+class ToolsHost(Base):
+    """Integrations → Portainer tools host: a host bootstrap.sh set up (services/tools_host_pure.py).
+    Never a password: `info` is bootstrap's result line (user names, ports, the CA's public root),
+    `access` how the app reached it (SSH host/port/user, or an agent id), `settings` the flags used."""
+    __tablename__ = "tools_hosts"
+
+    id: Mapped[str] = mapped_column(String(36), primary_key=True)
+    host: Mapped[str] = mapped_column(String(255), nullable=False, index=True)
+    state_dir: Mapped[str] = mapped_column(String(255), nullable=False, default="/opt/lpve-tools")
+    status: Mapped[str] = mapped_column(String(16), nullable=False, default="failed",
+                                        comment="deployed | failed | removed")
+    info: Mapped[Optional[dict]] = mapped_column(JSONB, nullable=True)
+    access: Mapped[Optional[dict]] = mapped_column(JSONB, nullable=True)
+    settings: Mapped[Optional[dict]] = mapped_column(JSONB, nullable=True)
+    last_run: Mapped[Optional[dict]] = mapped_column(JSONB, nullable=True)
+    created_at: Mapped[datetime] = mapped_column(DateTime(timezone=True), nullable=False, server_default=func.now())
+    updated_at: Mapped[datetime] = mapped_column(
+        DateTime(timezone=True), nullable=False, server_default=func.now(), onupdate=func.now()
+    )
+    updated_by: Mapped[Optional[str]] = mapped_column(String(128), nullable=True)
 
 
 # ── Future owned-entity template ──────────────────────────────────────────────

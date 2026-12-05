@@ -1,0 +1,59 @@
+#cloud-config
+# Local-PVE app template: Redis
+# @app         redis
+# @name        Redis
+# @description Redis from the distribution with a password, a memory cap and network access.
+# @os          Ubuntu Server 24.04, Ubuntu Server 22.04, Debian 12
+#
+# Only the variables need changing. Deploy Application asks for each one and fills them in.
+# Using this file by hand: replace the values in the Variables block of setup.sh below.
+# It is delivered as Cloud-Init vendor data, so the login user, password and SSH key set in
+# Proxmox still apply. Progress log inside the VM: /var/log/lpve-app.log
+# The script deletes itself once done because it holds the password.
+#
+# @var REDIS_PASSWORD | secret | Password       |         | Clients send it with AUTH (8+ characters, no spaces).
+# @var BIND_ADDRESS   | host   | Listen address | 0.0.0.0 | 0.0.0.0 = every network, 127.0.0.1 = this VM only.
+# @var MAX_MEMORY     | size   | Memory cap     | 256mb   | Redis evicts the least recently used keys above this, such as 256mb or 1gb.
+
+package_update: true
+packages:
+  - qemu-guest-agent
+  - redis-server
+
+write_files:
+  - path: /root/lpve-app/setup.sh
+    permissions: '0700'
+    content: |
+      #!/bin/bash
+      # Local-PVE app setup: Redis
+      set -euo pipefail
+      exec >>/var/log/lpve-app.log 2>&1
+      echo "== $(date -Is) redis: setup starting"
+
+      # ── Variables ─────────────────────────────────────────────
+      REDIS_PASSWORD='${REDIS_PASSWORD}'
+      BIND_ADDRESS='${BIND_ADDRESS}'
+      MAX_MEMORY='${MAX_MEMORY}'
+      # ──────────────────────────────────────────────────────────
+
+      conf=/etc/redis/redis.conf
+      # Later lines win in redis.conf; replace our block on a re-run.
+      sed -i '/^# >>> Local-PVE/,/^# <<< Local-PVE/d' "$conf"
+      cat >> "$conf" <<EOF
+      # >>> Local-PVE
+      bind $BIND_ADDRESS
+      requirepass $REDIS_PASSWORD
+      maxmemory $MAX_MEMORY
+      maxmemory-policy allkeys-lru
+      # <<< Local-PVE
+      EOF
+      chmod 640 "$conf"
+      systemctl enable redis-server
+      systemctl restart redis-server
+
+      echo "== $(date -Is) redis: ready on $BIND_ADDRESS:6379"
+      rm -f -- "$0"
+
+runcmd:
+  - systemctl start qemu-guest-agent || true
+  - [bash, /root/lpve-app/setup.sh]

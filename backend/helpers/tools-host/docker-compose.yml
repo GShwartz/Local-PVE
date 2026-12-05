@@ -1,0 +1,41 @@
+# Local-PVE in-house tools: Portainer, the hub of a fresh tools host.
+#
+# Don't start this by hand: bootstrap.sh (next to it) runs it as the Compose project
+# "lpve-portainer", sets up Portainer's admin (the user and password the operator gives it;
+# nothing is made up) and an API token, then creates every tool as a
+# stack that Portainer owns:
+#
+#   lpve-dns      DNS/       CoreDNS for the dev domain (records file on the host)
+#   lpve-acme     ACME/      step-ca, a private ACME CA for the dev domain
+#   lpve-silo     Silo/      S3 storage over HTTPS, certificate from the CA
+#   lpve-ansible  Ansible/   Semaphore UI + Gitea + ARA + PostgreSQL
+#
+# Portainer itself is the one stack Portainer can't fully control (it can't redeploy itself).
+
+services:
+  portainer:
+    image: portainer/portainer-ce:${PORTAINER_TAG:-2.45.4}
+    container_name: ${PORTAINER_CONTAINER:-portainer}
+    restart: unless-stopped
+    # -H: Portainer adds this Docker host as its environment "primary" at first start.
+    # --admin-password-file: at first start Portainer creates the admin ("admin") with the
+    # password the operator gave bootstrap.sh; bootstrap.sh then renames it to the operator's
+    # user name. Once an admin exists, Portainer ignores the file. (Portainer's setup API would
+    # refuse passwords under 12 characters; this path doesn't.)
+    command: ["-H", "unix:///var/run/docker.sock", "--admin-password-file", "/run/lpve/admin-password"]
+    ports:
+      - "${PORTAINER_BIND_IP:-0.0.0.0}:${PORTAINER_PORT:-9443}:9443"
+    volumes:
+      - /var/run/docker.sock:/var/run/docker.sock
+      - portainer-data:/data
+      - ${PORTAINER_ADMIN_PASSWORD_FILE:?written by bootstrap.sh}:/run/lpve/admin-password:ro
+    labels:
+      lpve.bootstrap: "true"
+    logging:
+      driver: json-file
+      options:
+        max-size: "10m"
+        max-file: "3"
+
+volumes:
+  portainer-data:
