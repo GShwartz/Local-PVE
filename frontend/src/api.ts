@@ -59,7 +59,8 @@ api.interceptors.response.use(
 // Proxmox tickets expire 2 hours after they were issued. Trading a still-valid ticket for a fresh one
 // (POST /auth/renew) keeps the session alive without stored admin credentials, the same way the
 // Proxmox web UI does. Renew on start, every RENEW_EVERY_MS, and when the tab becomes visible again
-// after a while (background timers can be throttled).
+// after a while (background timers can be throttled). An agents-only app session token (`LPVE:`, same
+// `ticket` slot) is renewed by the same call: the backend keeps it alive and returns it unchanged.
 
 const RENEW_EVERY_MS = 25 * 60 * 1000;
 

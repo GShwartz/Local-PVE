@@ -1,15 +1,21 @@
 import { useCallback, useId, useState } from 'react';
-import { Bot, Monitor } from 'lucide-react';
+import { Bot, LayoutGrid, Monitor } from 'lucide-react';
 
-export type DashboardView = 'vms' | 'agents';
+/** 'all' shows the VM table and the agents table together (Admin mode only: both sides visible). */
+export type DashboardView = 'vms' | 'agents' | 'all';
 
 const STORAGE_KEY = 'lpve-dashboard-view';
 
 const read = (): DashboardView => {
-  try { return localStorage.getItem(STORAGE_KEY) === 'agents' ? 'agents' : 'vms'; } catch { return 'vms'; }
+  try {
+    const v = localStorage.getItem(STORAGE_KEY);
+    return v === 'agents' || v === 'all' ? v : 'vms';
+  } catch {
+    return 'vms';
+  }
 };
 
-/** The dashboard's view ("Virtual machines" | "Agents"), persisted in localStorage. */
+/** The dashboard's view ("Virtual machines" | "Agents" | "All"), persisted in localStorage. */
 export const useDashboardView = () => {
   const [view, setViewState] = useState<DashboardView>(read);
   const setView = useCallback((v: DashboardView) => {
@@ -29,6 +35,7 @@ const DashboardViewSwitch = ({ value, onChange }: { value: DashboardView; onChan
   const options: { id: DashboardView; label: string; icon: typeof Monitor }[] = [
     { id: 'vms', label: 'Virtual machines', icon: Monitor },
     { id: 'agents', label: 'Agents', icon: Bot },
+    { id: 'all', label: 'All', icon: LayoutGrid },
   ];
   return (
     <fieldset className="lp-seg">

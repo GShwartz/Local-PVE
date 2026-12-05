@@ -1,6 +1,6 @@
 import { useState, useRef, useEffect, useId, type ChangeEvent } from 'react';
 import { FiBell, FiLogOut, FiCheckCircle, FiTrash2, FiUser } from 'react-icons/fi';
-import { Menu, PanelLeftClose, Server, Sun, Moon } from 'lucide-react';
+import { Menu, PanelLeftClose, Server, Sun, Moon, WifiOff, Bot, RefreshCw } from 'lucide-react';
 import { toggleScheme, useColorScheme } from '../../theme';
 import { Alert } from '../Alerts';
 import AlertStatusLine from './AlertStatusLine';
@@ -14,6 +14,8 @@ interface NavbarProps {
   mode?: LoginMode;
   modes?: { id: LoginMode; label: string; short: string }[];
   onModeChange?: (mode: LoginMode) => void;
+  /** Why this session is agents only (no Proxmox ticket), shown next to the user name. */
+  sessionNote?: { text: string; tone: 'warning' | 'info' | 'neutral' };
   onLogout: () => void;
   alertHistory: Alert[];
   /** Alerts currently showing (each is removed after a few seconds). */
@@ -26,7 +28,7 @@ interface NavbarProps {
   onNavigateDashboard?: () => void;
 }
 
-const Navbar = ({ username, mode, modes = [], onModeChange, onLogout, alertHistory, liveAlerts = [], dismissAlert, markAsRead, markAllAsRead, sidebarOpen = true, onToggleSidebar, onNavigateDashboard }: NavbarProps) => {
+const Navbar = ({ username, mode, modes = [], onModeChange, sessionNote, onLogout, alertHistory, liveAlerts = [], dismissAlert, markAsRead, markAllAsRead, sidebarOpen = true, onToggleSidebar, onNavigateDashboard }: NavbarProps) => {
   const modeSelectId = useId();
   const [showHistory, setShowHistory] = useState(false);
   const [order, setOrder] = useState<'newToOld' | 'oldToNew'>('newToOld');
@@ -188,6 +190,14 @@ const Navbar = ({ username, mode, modes = [], onModeChange, onLogout, alertHisto
                 {modes.map(m => <option key={m.id} value={m.id}>{m.short}</option>)}
               </select>
             </>
+          )}
+          {sessionNote && (
+            <span className="lp-session-note" data-tone={sessionNote.tone} title={sessionNote.text}>
+              {sessionNote.tone === 'warning' ? <WifiOff size={14} aria-hidden="true" />
+                : sessionNote.tone === 'info' ? <RefreshCw size={14} aria-hidden="true" />
+                : <Bot size={14} aria-hidden="true" />}
+              <span className="lp-session-note-text">{sessionNote.text}</span>
+            </span>
           )}
           {username && (
             <div className={styles['username-badge']}>

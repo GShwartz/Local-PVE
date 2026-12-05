@@ -21,7 +21,14 @@ import AgentsTable from './src/Components/Agents/AgentsTable';
 import DashboardViewSwitch, { useDashboardView } from './src/Components/Agents/DashboardViewSwitch';
 import './src/CSS/agents.css';
 import { Auth, VM } from './src/types';
-import { LOGIN_MODES, modeFor, setLoginMode, showsAgents, showsPve, useStoredMode } from './src/mode';
+import { isAgentsOnly, LOGIN_MODES, LoginMode, modeFor, rememberModeFor, SESSION_KEY, sessionKind, setLoginMode, showsAgents, showsPve, useStoredMode } from './src/mode';
+import './src/CSS/offline-login.css';
+
+/** Sign out on the server too: an app session token (agents-only sign-in) is revoked; Proxmox tickets can't be. */
+const revokeSession = () => {
+  if (localStorage.getItem('ticket')?.startsWith('LPVE:')) void api.post('/auth/logout').catch(() => undefined);
+};
+const AUTH_KEYS = ['ticket', 'csrf_token', 'username', 'role', 'user_dir', SESSION_KEY];
 
 // Pages that belong to one side of the app; the login mode hides the other side's pages.
 const PVE_PAGES: Page[] = ['firewall', 'integrations'];
@@ -71,6 +78,10 @@ function App() {
   const [activePage, setActivePage] = useState<Page>('dashboard');
   const [dashboardView, setDashboardView] = useDashboardView();
   const [isNarrow, setIsNarrow] = useState(isNarrowNow);
+  // Agents-only session (local account, or a remembered login while Proxmox was down): no Proxmox ticket.
+  const [session, setSession] = useState(sessionKind);
+  const agentsOnly = isAgentsOnly(session);
+  const [proxmoxBack, setProxmoxBack] = useState(false);
   const [sidebarOpen, setSidebarOpen] = useState(() => !isNarrowNow());
 
   // Crossing the breakpoint (e.g. dragging the window edge) collapses or restores the sidebar.
@@ -107,7 +118,8 @@ function App() {
   // Listen for auth events from the API interceptor
   useEffect(() => {
     const onLogout = (e: Event) => {
-      ['ticket', 'csrf_token', 'username', 'role', 'user_dir'].forEach(k => localStorage.removeItem(k));
+      revokeSession();
+      AUTH_KEYS.forEach(k => localStorage.removeItem(k));
       clearActivity();
       setAuth(null);
       const idle = (e as CustomEvent).detail?.reason === 'idle';
@@ -136,9 +148,20 @@ function App() {
     ? startIdleLogout(() => window.dispatchEvent(new CustomEvent('auth:logout', { detail: { reason: 'idle' } })))
     : undefined), [isLoggedIn]);
 
+  // An offline session (Proxmox was down at sign-in): notice when Proxmox answers again.
+  useEffect(() => {
+    if (!isLoggedIn || session !== 'offline') { setProxmoxBack(false); return; }
+    const probe = () => api.get<{ proxmox: string }>('/auth/status')
+      .then(({ data }) => setProxmoxBack(data.proxmox === 'up')).catch(() => undefined);
+    void probe();
+    const timer = window.setInterval(probe, 60_000);
+    return () => window.clearInterval(timer);
+  }, [isLoggedIn, session]);
+
   const role = auth?.role ?? 'admin';
-  // Login mode (PVE management / Agent management / Admin). Admin mode needs the admin role.
-  const mode = modeFor(useStoredMode(), auth?.role);
+  // Login mode (PVE management / Agent management / Admin). Admin mode needs the admin role;
+  // agents-only sessions are always in Agent mode.
+  const mode = modeFor(useStoredMode(), auth?.role, agentsOnly);
   const pve = showsPve(mode);
   const agents = showsAgents(mode);
 
@@ -151,10 +174,35 @@ function App() {
     if (restricted.includes(activePage)) setActivePage('dashboard');
   }, [role, activePage, pve, agents]);
 
-  // The modes this user can switch to without signing out (Admin needs the admin role).
-  const availableModes = LOGIN_MODES.filter(m => m.id !== 'admin' || role === 'admin');
-  // PVE mode shows the VMs, Agent mode the agents; Admin mode lets the dashboard switch pick.
+  // The modes this user can switch to without signing out (Admin needs the admin role; agents-only: none).
+  const availableModes = agentsOnly ? LOGIN_MODES.filter(m => m.id === 'agent')
+    : LOGIN_MODES.filter(m => m.id !== 'admin' || role === 'admin');
+  // PVE mode shows the VMs, Agent mode the agents; Admin mode lets the dashboard switch pick (or All).
   const effectiveDashboardView = !agents ? 'vms' : !pve ? 'agents' : dashboardView;
+  const showVms = effectiveDashboardView === 'vms' || effectiveDashboardView === 'all';
+  const showAgentsTable = effectiveDashboardView === 'agents' || effectiveDashboardView === 'all';
+  const allView = effectiveDashboardView === 'all';
+
+  // The navbar mode switch: the backend records it (audit `mode_switch`) before the UI changes.
+  const switchMode = async (to: LoginMode) => {
+    const from = mode;
+    if (to === from) return;
+    try {
+      await api.post('/auth/mode-switch', { from, to });
+    } catch (err: any) {
+      addAlert(err?.response?.data?.detail || 'Couldn’t switch modes. Try again.', 'error');
+      return;
+    }
+    setLoginMode(to);
+    rememberModeFor([auth?.username], to);
+    addAlert(`Switched to ${LOGIN_MODES.find(x => x.id === to)?.label ?? to}.`, 'info');
+  };
+
+  const sessionNote = session === 'offline'
+    ? (proxmoxBack
+      ? { text: 'Proxmox is back — sign in again for PVE', tone: 'info' as const }
+      : { text: 'Proxmox is unreachable — agents only', tone: 'warning' as const })
+    : session === 'local' ? { text: 'Agent-only account', tone: 'neutral' as const } : undefined;
 
   const addAlert = (message: string, type: string): void => {
     const id = `${Date.now()}-${Math.random()}`;
@@ -188,6 +236,7 @@ function App() {
     return (
       <Login notice={logoutNotice} onLoginSuccess={authData => {
         setLogoutNotice(null);
+        setSession(sessionKind());
         setAuth(authData);
       }} />
     );
@@ -214,9 +263,11 @@ function App() {
           username={auth.username}
           mode={mode}
           modes={availableModes}
-          onModeChange={m => { setLoginMode(m); addAlert(`Switched to ${LOGIN_MODES.find(x => x.id === m)?.label ?? m}.`, 'info'); }}
+          onModeChange={m => { void switchMode(m); }}
+          sessionNote={sessionNote}
           onLogout={() => {
-            ['ticket', 'csrf_token', 'username', 'role', 'user_dir'].forEach(k => localStorage.removeItem(k));
+            revokeSession();
+            AUTH_KEYS.forEach(k => localStorage.removeItem(k));
             clearActivity();
             setAuth(null);
           }}
@@ -263,14 +314,9 @@ function App() {
               </div>
             )}
 
-            {activePage === 'dashboard' && effectiveDashboardView === 'agents' && (
-              <div className="animate-fade-in-up">
-                <AgentsTable addAlert={addAlert} onOpenAgentsPage={() => setActivePage('agents')} />
-              </div>
-            )}
-
-            {activePage === 'dashboard' && effectiveDashboardView === 'vms' && (
-              <>
+            {activePage === 'dashboard' && showVms && (
+              <section className="lp-dash-section" aria-labelledby={allView ? 'dash-vms-title' : undefined}>
+                {allView && <h2 id="dash-vms-title" className="lp-dash-heading">Virtual machines</h2>}
                 {vmsError && (
                   <div className="mb-4 p-4 rounded-xl border border-red-200 bg-red-50 text-red-600 text-sm">
                     Error fetching machines: {vmsError.message}
@@ -298,11 +344,18 @@ function App() {
                     />
                   </div>
                 )}
-              </>
+              </section>
+            )}
+
+            {activePage === 'dashboard' && showAgentsTable && (
+              <section className="lp-dash-section animate-fade-in-up" aria-labelledby={allView ? 'dash-agents-title' : undefined}>
+                {allView && <h2 id="dash-agents-title" className="lp-dash-heading">Agents</h2>}
+                <AgentsTable addAlert={addAlert} onOpenAgentsPage={() => setActivePage('agents')} />
+              </section>
             )}
 
             {activePage === 'users' && role === 'admin' && (
-              <UserManagementView addAlert={addAlert} />
+              <UserManagementView addAlert={addAlert} agentsOnly={agentsOnly} />
             )}
 
             {activePage === 'audit' && role === 'admin' && (

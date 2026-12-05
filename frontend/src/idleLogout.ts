@@ -3,6 +3,8 @@
 // The last-activity time is kept in localStorage, so activity in any open tab keeps all tabs signed in,
 // and reopening the app after a long break logs out straight away. This is client-side only: the
 // Proxmox ticket itself stays valid until it expires (at most 2 hours after the last renewal).
+// Agents-only app sessions (`LPVE:` tokens) also expire on the server after 30 minutes without a
+// request, and logout revokes them there (App.tsx revokeSession).
 
 export const IDLE_LIMIT_MS = 30 * 60 * 1000;
 const LAST_ACTIVITY_KEY = 'lpve-last-activity';

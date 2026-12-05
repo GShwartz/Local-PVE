@@ -63,6 +63,21 @@ async def _audit(db: AsyncSession, action: str, ticket: str, details: dict) -> N
         logger.warning(f"Audit log failed for {action}: {e}")
 
 
+async def _forget_offline(username: str) -> None:
+    """A role, enabled or password change (or a delete) makes the remembered login stale: drop it and end
+    the user's agents-only offline sessions (services/app_auth_pure.py). Never fails the request."""
+    try:
+        from Modules.services.app_auth_store import forget_cached, get_app_auth_store
+        store = get_app_auth_store()
+        userid = f"{username}@{default_realm()}"
+        await store.delete_remembered(userid)
+        await store.revoke_user_sessions(display_name(userid), kind="offline")
+        forget_cached()
+    except Exception as e:
+        from main import logger
+        logger.warning(f"Couldn't drop the remembered login of {username}: {type(e).__name__}")
+
+
 @router.get("/proxmox-users")
 async def list_pve_users(
     csrf_token: str, ticket: str,
@@ -121,6 +136,8 @@ async def update_pve_user(
 ):
     await run_in_threadpool(svc.update_user, username, body.role, body.enabled, body.comment, csrf_token, ticket)
     await _audit(db, "user_update", ticket, {"user": username, **body.model_dump(exclude_none=True)})
+    if body.role is not None or body.enabled is not None:
+        await _forget_offline(username)
     return {"ok": True}
 
 
@@ -131,6 +148,7 @@ async def set_pve_user_password(
 ):
     await run_in_threadpool(svc.set_password, username, body.password, body.confirmation, csrf_token, ticket)
     await _audit(db, "user_password", ticket, {"user": username})
+    await _forget_offline(username)
     return {"ok": True}
 
 
@@ -141,3 +159,4 @@ async def delete_pve_user(
 ):
     await run_in_threadpool(svc.delete_user, username, csrf_token, ticket)
     await _audit(db, "user_delete", ticket, {"user": username})
+    await _forget_offline(username)

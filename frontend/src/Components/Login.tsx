@@ -1,10 +1,17 @@
 import { useEffect, useRef, useState } from 'react';
-import { AlertCircle, ArrowRight, Eye, EyeOff, Info, Loader2, Server } from 'lucide-react';
+import { AlertCircle, ArrowRight, Eye, EyeOff, Info, Loader2, Server, WifiOff } from 'lucide-react';
 import api from '../api';
 import { markActive } from '../idleLogout';
-import { isLoginMode, LOGIN_MODES, LoginMode, setLoginMode, storedMode } from '../mode';
+import { isLoginMode, LOGIN_MODES, LoginMode, modeForUser, rememberModeFor, SESSION_KEY, SessionKind, setLoginMode } from '../mode';
 import { Auth } from '../types';
 import '../CSS/login-mode.css';
+import '../CSS/offline-login.css';
+
+/** What /login answers besides the ticket (agents-only sign-in: app session, no Proxmox ticket). */
+type LoginAnswer = Auth & { mode?: string; session?: SessionKind; agents_only?: boolean; proxmox?: 'up' | 'down' };
+
+/** How often the login page asks whether Proxmox answers (GET /auth/status). */
+const STATUS_EVERY_MS = 20_000;
 
 const ADMIN_MODE_REFUSED =
   'Admin mode needs an administrator account. Choose PVE management or Agent management.';
@@ -98,8 +105,10 @@ function useUserInvalid(form: React.RefObject<HTMLFormElement>, announcer: React
 
 function errorMessage(error: any): string {
   if (!error?.response) return "Can't reach the Local-PVE server. Check that the backend is running, then try again.";
-  if (error.response.status === 401) return 'The user name or password is wrong.';
   const detail = error.response.data?.detail;
+  // Proxmox is down and no agents-only sign-in matched: the backend explains what still works.
+  if (error.response.status === 401 && typeof detail === 'string' && detail.includes('unreachable')) return detail;
+  if (error.response.status === 401) return 'The user name or password is wrong.';
   return typeof detail === 'string' && detail ? detail : 'Sign-in failed. Try again.';
 }
 
@@ -118,9 +127,37 @@ const Login = ({ onLoginSuccess, notice }: LoginProps) => {
   const [error, setError] = useState<string | null>(null);
   const [showPassword, setShowPassword] = useState(false);
   const [capsLock, setCapsLock] = useState(false);
-  // The last mode signed in with (kept after logout), else PVE management.
-  const [mode, setMode] = useState<LoginMode>(() => storedMode() ?? 'pve');
+  // The mode this user last signed in with (per user name, set as the name is typed), else PVE management.
+  const [mode, setMode] = useState<LoginMode>('pve');
   const modeGroupRef = useRef<HTMLFieldSetElement>(null);
+  // Proxmox reachability: while it's down only Agent management can be signed in to.
+  const [proxmox, setProxmox] = useState<'up' | 'down' | null>(null);
+  const [offlineDays, setOfflineDays] = useState(30);
+  const proxmoxDown = proxmox === 'down';
+  const effectiveMode: LoginMode = proxmoxDown ? 'agent' : mode;
+
+  useEffect(() => {
+    let alive = true;
+    const probe = async () => {
+      try {
+        const { data } = await api.get<{ proxmox: 'up' | 'down'; offline_login_days?: number }>('/auth/status');
+        if (!alive) return;
+        setProxmox(data.proxmox);
+        if (typeof data.offline_login_days === 'number') setOfflineDays(data.offline_login_days);
+      } catch {
+        // Backend unreachable: sign-in will say so.
+      }
+    };
+    void probe();
+    const timer = window.setInterval(probe, STATUS_EVERY_MS);
+    return () => { alive = false; window.clearInterval(timer); };
+  }, []);
+
+  // Preselect the mode this user last used here; a name never used here gets PVE management.
+  const onUsernameInput = (e: React.FormEvent<HTMLInputElement>) => {
+    setMode(modeForUser(e.currentTarget.value) ?? 'pve');
+    if (error === ADMIN_MODE_REFUSED) setError(null);
+  };
 
   const describedBy = (field: Field, extra: (string | false)[] = []) =>
     [...extra, invalid[field] && id(field, 'error')].filter(Boolean).join(' ') || undefined;
@@ -135,12 +172,18 @@ const Login = ({ onLoginSuccess, notice }: LoginProps) => {
     setIsLoading(true);
     setError(null);
     try {
-      const { data: auth } = await api.post<Auth & { mode?: string }>('/login', { username, password, mode });
+      const { data: auth } = await api.post<LoginAnswer>('/login', { username, password, mode: effectiveMode });
       // A backend from before login modes ignores `mode`: refuse Admin mode here as well.
-      if (mode === 'admin' && auth.role !== 'admin') {
+      if (effectiveMode === 'admin' && auth.role !== 'admin') {
         throw { response: { status: 403, data: { detail: ADMIN_MODE_REFUSED } } };
       }
-      setLoginMode(isLoginMode(auth.mode) ? auth.mode : mode);
+      const signedMode = isLoginMode(auth.mode) ? auth.mode : effectiveMode;
+      setLoginMode(signedMode);
+      const kind: SessionKind = auth.session === 'local' || auth.session === 'offline' ? auth.session : 'proxmox';
+      localStorage.setItem(SESSION_KEY, kind);
+      // Remember the choice for this user, unless the outage forced Agent mode on a Proxmox account.
+      if (kind !== 'offline') rememberModeFor([username, auth.username], signedMode);
+      if (auth.proxmox) setProxmox(auth.proxmox);
 
       document.cookie = `PVEAuthCookie=${auth.ticket}; path=/; SameSite=Strict; Secure`;
       document.cookie = `CSRFPreventionToken=${auth.csrf_token}; path=/; SameSite=Strict; Secure`;
@@ -162,7 +205,9 @@ const Login = ({ onLoginSuccess, notice }: LoginProps) => {
       if (err?.response?.status === 401 && passwordRef.current) {
         passwordRef.current.focus();
         passwordRef.current.select();
-      } else if (err?.response?.status === 403 && mode === 'admin') {
+        // The sign-in found Proxmox down before the status check did.
+        if (String(err?.response?.data?.detail ?? '').includes('unreachable')) setProxmox('down');
+      } else if (err?.response?.status === 403 && effectiveMode === 'admin') {
         // Admin mode refused: put the user on the mode choice so they can pick another.
         modeGroupRef.current?.querySelector<HTMLInputElement>('input:checked')?.focus();
       }
@@ -192,10 +237,24 @@ const Login = ({ onLoginSuccess, notice }: LoginProps) => {
             <Server size={24} strokeWidth={2} aria-hidden="true" />
           </div>
           <h1 className="text-2xl font-bold text-gray-900">Sign in to Local-PVE</h1>
-          <p className="text-gray-600 text-sm mt-1">Use your Proxmox VE account.</p>
+          <p className="text-gray-600 text-sm mt-1">Use your Proxmox VE account, or a local agent account.</p>
         </header>
 
         <div className="bg-white rounded-2xl shadow-xl shadow-gray-900/5 border border-gray-200 p-6 sm:p-8">
+          {proxmoxDown && (
+            <div role="status" className="mb-5 flex gap-2.5 rounded-lg border border-amber-200 bg-amber-50 px-3.5 py-3 text-sm text-amber-900">
+              <WifiOff size={18} className="mt-0.5 shrink-0" aria-hidden="true" />
+              <div>
+                <p className="font-semibold">Proxmox is unreachable — agents only</p>
+                <p className="mt-0.5">
+                  Sign in with a local agent account, or with your Proxmox account if you signed in here
+                  {offlineDays > 0 ? ` within the last ${offlineDays} days` : ''}. PVE management and Admin come back
+                  when Proxmox answers again.
+                </p>
+              </div>
+            </div>
+          )}
+
           {notice && !error && (
             <div role="status" className="mb-5 flex gap-2.5 rounded-lg border border-blue-200 bg-blue-50 px-3.5 py-3 text-sm text-blue-900">
               <Info size={18} className="mt-0.5 shrink-0" aria-hidden="true" />
@@ -232,6 +291,7 @@ const Login = ({ onLoginSuccess, notice }: LoginProps) => {
                 aria-invalid={invalid.username}
                 aria-describedby={describedBy('username', [id('username', 'hint')])}
                 onInvalid={onInvalidField('username')}
+                onInput={onUsernameInput}
                 className={inputClass}
               />
               <p id={id('username', 'hint')} className="mt-1.5 text-xs text-gray-600">
@@ -296,22 +356,28 @@ const Login = ({ onLoginSuccess, notice }: LoginProps) => {
             <fieldset ref={modeGroupRef} className="lp-mode-group">
               <legend className="block text-sm font-medium text-gray-800 mb-1.5">Sign in for</legend>
               <div className="lp-mode-options">
-                {LOGIN_MODES.map(m => (
-                  <label key={m.id} className="lp-mode-option">
-                    <input
-                      type="radio"
-                      name="mode"
-                      value={m.id}
-                      checked={mode === m.id}
-                      onChange={() => { setMode(m.id); if (error === ADMIN_MODE_REFUSED) setError(null); }}
-                      aria-describedby={`login-mode-${m.id}-desc`}
-                    />
-                    <span>
-                      <span className="lp-mode-title">{m.label}</span>
-                      <span id={`login-mode-${m.id}-desc`} className="lp-mode-desc">{m.description}</span>
-                    </span>
-                  </label>
-                ))}
+                {LOGIN_MODES.map(m => {
+                  const unavailable = proxmoxDown && m.id !== 'agent';
+                  return (
+                    <label key={m.id} className="lp-mode-option">
+                      <input
+                        type="radio"
+                        name="mode"
+                        value={m.id}
+                        checked={effectiveMode === m.id}
+                        disabled={unavailable}
+                        onChange={() => { setMode(m.id); if (error === ADMIN_MODE_REFUSED) setError(null); }}
+                        aria-describedby={`login-mode-${m.id}-desc`}
+                      />
+                      <span>
+                        <span className="lp-mode-title">{m.label}</span>
+                        <span id={`login-mode-${m.id}-desc`} className="lp-mode-desc">
+                          {unavailable ? 'Unavailable: Proxmox is unreachable.' : m.description}
+                        </span>
+                      </span>
+                    </label>
+                  );
+                })}
               </div>
             </fieldset>
 

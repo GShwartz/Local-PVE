@@ -268,6 +268,51 @@ class AgentSetting(Base):
     updated_by: Mapped[Optional[str]] = mapped_column(String(128), nullable=True)
 
 
+# ── 10. remembered_logins ────────────────────────────────────────────────────
+class RememberedLogin(Base):
+    """The last good Proxmox sign-in per Proxmox userid, for agents-only sign-in while Proxmox is unreachable
+    (services/app_auth_pure.py). password_hash is salted scrypt, never the plaintext."""
+    __tablename__ = "remembered_logins"
+
+    userid: Mapped[str] = mapped_column(String(128), primary_key=True, comment="Proxmox user@realm")
+    username: Mapped[str] = mapped_column(String(128), nullable=False, comment="display name (gil, root@pam)")
+    password_hash: Mapped[str] = mapped_column(String(256), nullable=False)
+    role: Mapped[str] = mapped_column(String(16), nullable=False, comment="last known app role")
+    last_success_at: Mapped[datetime] = mapped_column(DateTime(timezone=True), nullable=False)
+
+
+# ── 11. local_accounts ───────────────────────────────────────────────────────
+class LocalAccount(Base):
+    """Agent-only app accounts created by an admin; they sign in to Agent mode with or without Proxmox.
+    Not the legacy app_users (those act through PROXMOX_USER). password_hash is salted scrypt."""
+    __tablename__ = "local_accounts"
+
+    id: Mapped[int] = mapped_column(Integer, primary_key=True, autoincrement=True)
+    username: Mapped[str] = mapped_column(String(64), unique=True, nullable=False, index=True)
+    password_hash: Mapped[str] = mapped_column(String(256), nullable=False)
+    role: Mapped[str] = mapped_column(String(16), nullable=False, default="viewer", comment="viewer | operator | admin")
+    enabled: Mapped[bool] = mapped_column(Boolean, nullable=False, default=True)
+    created_at: Mapped[datetime] = mapped_column(DateTime(timezone=True), nullable=False, server_default=func.now())
+    created_by: Mapped[Optional[str]] = mapped_column(String(128), nullable=True)
+    last_login: Mapped[Optional[datetime]] = mapped_column(DateTime(timezone=True), nullable=True)
+
+
+# ── 12. app_sessions ─────────────────────────────────────────────────────────
+class AppSession(Base):
+    """App-issued sessions for sign-ins without a Proxmox ticket (local accounts, remembered logins while
+    Proxmox is down). Agents-only. The client holds `LPVE:<random>`; only its sha256 is stored."""
+    __tablename__ = "app_sessions"
+
+    token_hash: Mapped[str] = mapped_column(String(64), primary_key=True)
+    username: Mapped[str] = mapped_column(String(128), nullable=False, index=True)
+    userid: Mapped[Optional[str]] = mapped_column(String(128), nullable=True, comment="Proxmox user@realm (offline kind)")
+    role: Mapped[str] = mapped_column(String(16), nullable=False)
+    kind: Mapped[str] = mapped_column(String(16), nullable=False, comment="local | offline")
+    created_at: Mapped[datetime] = mapped_column(DateTime(timezone=True), nullable=False)
+    last_used_at: Mapped[datetime] = mapped_column(DateTime(timezone=True), nullable=False)
+    revoked: Mapped[bool] = mapped_column(Boolean, nullable=False, default=False)
+
+
 # ── Future owned-entity template ──────────────────────────────────────────────
 # To add a new user-owned feature (e.g. apps, containers, networks):
 #

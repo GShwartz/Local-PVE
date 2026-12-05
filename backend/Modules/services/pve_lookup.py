@@ -6,6 +6,11 @@ Async Proxmox lookups for the agents and SSH routes, all with the caller's own t
   Proxmox user (for agent <-> VM matching).
 - `guest_ipv4s(node, vmid, ticket, csrf_token)`: the VM's IPv4s from the QEMU guest agent.
 
+App sessions (sign-in without Proxmox: local agent-only accounts, remembered logins while Proxmox
+is down; services/app_auth_pure.py): an `LPVE:` token in the ticket slot resolves to its app session
+(`session: local|offline`), never reaches Proxmox, and the VM lookups below return nothing for it.
+Proxmox-ticket callers carry `session: proxmox`.
+
 httpx async (no blocking calls on the event loop); the sync role lookup runs in a thread.
 """
 from __future__ import annotations
@@ -22,6 +27,7 @@ import httpx
 from fastapi import HTTPException
 
 from Modules.services.agents_pure import vm_config_macs
+from Modules.services.app_auth_pure import is_app_token
 from Modules.services.pve_users import display_name, userid_from_ticket
 
 PROXMOX_BASE_URL = (
@@ -58,9 +64,12 @@ _callers: Dict[str, Tuple[float, Dict[str, Any]]] = {}
 
 
 async def check_ticket(ticket: str) -> None:
-    """401 unless the ticket is live (GET /version)."""
+    """401 unless the ticket is live (GET /version), or a live app session token."""
     if not ticket:
         raise HTTPException(status_code=401, detail="Missing ticket")
+    if is_app_token(ticket):
+        await _resolve_app(ticket)
+        return
     try:
         async with _client() as c:
             resp = await c.get(f"{PROXMOX_BASE_URL}/version", cookies={"PVEAuthCookie": ticket})
@@ -78,8 +87,18 @@ def _role_for_ticket(ticket: str) -> str:
     return UserAdminService(log_file=log_file).role_for_ticket(ticket)
 
 
+async def _resolve_app(ticket: str) -> Dict[str, Any]:
+    from Modules.services.app_auth_store import resolve_app_session
+    row = await resolve_app_session(ticket)
+    if row is None:
+        raise HTTPException(status_code=401, detail="Session expired or signed out")
+    return {"userid": row.get("userid"), "username": row["username"], "role": row["role"], "session": row["kind"]}
+
+
 async def resolve_caller(ticket: str) -> Dict[str, Any]:
-    """{userid, username, role} for a live ticket, cached 60 s. Raises 401 / 502."""
+    """{userid, username, role, session} for a live ticket (cached 60 s) or app session token. Raises 401 / 502."""
+    if is_app_token(ticket):
+        return await _resolve_app(ticket)
     key = _key(ticket)
     hit = _callers.get(key)
     if hit and hit[0] > time.monotonic():
@@ -87,7 +106,8 @@ async def resolve_caller(ticket: str) -> Dict[str, Any]:
     await check_ticket(ticket)
     role = await asyncio.to_thread(_role_for_ticket, ticket)
     userid = userid_from_ticket(ticket)
-    caller = {"userid": userid, "username": display_name(userid) if userid else None, "role": role}
+    caller = {"userid": userid, "username": display_name(userid) if userid else None, "role": role,
+              "session": "proxmox"}
     _callers[key] = (time.monotonic() + CACHE_TTL_S, caller)
     _prune(_callers)
     return caller
@@ -123,7 +143,9 @@ async def _fetch_vm_macs(ticket: str) -> List[Dict[str, Any]]:
 
 
 async def vm_mac_index(ticket: str) -> List[Dict[str, Any]]:
-    """[{node, vmid, name, macs}] for the caller's visible VMs; [] when Proxmox can't be read."""
+    """[{node, vmid, name, macs}] for the caller's visible VMs; [] when Proxmox can't be read (or for an app session)."""
+    if is_app_token(ticket):
+        return []
     key = userid_from_ticket(ticket) or _key(ticket)
     hit = _vm_index.get(key)
     if hit and hit[0] > time.monotonic():
@@ -160,7 +182,9 @@ def usable_ipv4s(interfaces: Any) -> List[str]:
 
 
 async def guest_ipv4s(node: str, vmid: int, ticket: str, csrf_token: Optional[str]) -> List[str]:
-    """The VM's guest-agent IPv4s ([] if the agent isn't running). 401 on a bad ticket."""
+    """The VM's guest-agent IPv4s ([] if the agent isn't running). 401 on a bad ticket, 403 for an app session."""
+    if is_app_token(ticket):
+        raise HTTPException(status_code=403, detail="This needs a Proxmox sign-in.")
     base = f"{PROXMOX_BASE_URL}/nodes/{quote(str(node), safe='')}/qemu/{int(vmid)}/agent"
     cookies = {"PVEAuthCookie": ticket}
     try:
