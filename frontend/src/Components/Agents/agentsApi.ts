@@ -151,6 +151,18 @@ export interface WinUpdateRunResult {
   reboot_required: boolean;
 }
 
+/** A signed-in Windows session from `rdp.status` (agent 2.6.0; design §16.4.3). */
+export interface RdpSession {
+  id: number;
+  user: string;
+  state: 'active' | 'disconnected' | 'other';
+  protocol: 'console' | 'rdp' | 'other';
+  client_name: string | null;
+  client_addr: string | null;
+  locked: boolean | null;
+  ours: boolean;
+}
+
 export interface RdpStatus {
   enabled: boolean;
   nla: boolean;
@@ -159,6 +171,13 @@ export interface RdpStatus {
   rdp_users: string[];
   current_user: string | null;
   current_user_allowed: boolean;
+  // Agent 2.6.0 and later (older agents leave these out).
+  edition?: string | null;
+  installation_type?: string | null;
+  build?: string | null;
+  can_host?: boolean;
+  listening?: boolean;
+  sessions?: RdpSession[];
 }
 
 export type StartupLocation = 'HKLM_Run' | 'HKCU_Run' | 'HKLM_Run32' | 'Startup_User' | 'Startup_Common';

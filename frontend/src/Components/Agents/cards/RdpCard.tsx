@@ -1,22 +1,40 @@
 import { useId, useState } from 'react';
 import { useQueryClient } from '@tanstack/react-query';
 import { FiMonitor } from 'react-icons/fi';
+import { MonitorSmartphone } from 'lucide-react';
+import { openDesktop } from '../../Desktop/openDesktop';
 import ConfirmActionDialog from '../../TableComponents/ActionButtons/ConfirmActionDialog';
 import { Switch } from '../../TableComponents/ExpandedRow/Firewall/FirewallControls';
-import { agentActionKey, runActionResult, type RdpStatus } from '../agentsApi';
+import { agentActionKey, runActionResult, type RdpSession, type RdpStatus } from '../agentsApi';
+import { agentLabel, hasCap } from '../agentUtils';
 import { useAgentRunner } from '../useAgentJob';
 import { useAgentDefaults, useDefaulted } from '../agentSettingsApi';
 import {
-  CardHead, ErrorNote, InfoLine, Loading, OfflineNote, ReloadButton, readError, useAgentRead, type AgentCardProps,
+  CardButton, CardHead, ErrorNote, InfoLine, Loading, OfflineNote, ReloadButton, readError, useAgentRead, type AgentCardProps,
 } from './common';
 
 const YesNo = ({ on, yes = 'Yes', no = 'No' }: { on: boolean; yes?: string; no?: string }) => (
   <span className={on ? 'text-emerald-700 font-medium' : 'text-gray-600'}>{on ? yes : no}</span>
 );
 
+const SESSION_STATE: Record<RdpSession['state'], string> = { active: 'Active', disconnected: 'Disconnected', other: 'Other' };
+const PROTOCOL: Record<RdpSession['protocol'], string> = { console: 'console', rdp: 'RDP', other: 'other' };
+
+/** "gil · Active · RDP from LPVE-WEB (127.0.0.1) · locked" */
+const sessionText = (x: RdpSession) => [
+  x.user,
+  SESSION_STATE[x.state] ?? x.state,
+  x.protocol === 'rdp'
+    ? `RDP${x.client_name ? ` from ${x.client_name}` : ''}${x.client_addr ? ` (${x.client_addr})` : ''}`
+    : PROTOCOL[x.protocol] ?? x.protocol,
+  x.ours ? 'our viewer' : null,
+  x.locked ? 'locked' : null,
+].filter(Boolean).join(' · ');
+
 /*
- * Remote Desktop: `rdp.status`, and a switch that runs `rdp.enable` / `rdp.disable` (both return
- * the new status, which replaces the card's data). Turning it off asks first.
+ * Windows RDP settings: `rdp.status`, and a switch that runs `rdp.enable` / `rdp.disable` (both return
+ * the new status, which replaces the card's data). Turning it off asks first. "Open remote desktop"
+ * opens the browser viewer (docs/REMOTE_DESKTOP_DESIGN.md) for admins when the agent can tunnel.
  */
 const RdpCard = ({ agent, isAdmin, addAlert }: AgentCardProps) => {
   const uid = useId();
@@ -31,6 +49,7 @@ const RdpCard = ({ agent, isAdmin, addAlert }: AgentCardProps) => {
   const titleId = `ag-rdp-${agent.id}`;
   const s = status.data;
   const canWrite = can && agent.capabilities.includes('rdp.enable') && agent.capabilities.includes('rdp.disable');
+  const canOpen = can && hasCap(agent, 'rdp.tunnel');
 
   const setEnabled = (on: boolean) =>
     run('rdp', async () => {
@@ -42,7 +61,7 @@ const RdpCard = ({ agent, isAdmin, addAlert }: AgentCardProps) => {
 
   return (
     <section aria-labelledby={titleId} className="w-full text-left">
-      <CardHead id={titleId} title="Remote Desktop"
+      <CardHead id={titleId} title="Windows RDP settings"
         badge={s && (
           <span className={`px-2 py-0.5 rounded-full text-xs font-semibold ${s.enabled ? 'bg-emerald-100 text-emerald-800' : 'bg-gray-200 text-gray-700'}`}>
             {s.enabled ? 'On' : 'Off'}
@@ -51,6 +70,13 @@ const RdpCard = ({ agent, isAdmin, addAlert }: AgentCardProps) => {
         {can && <ReloadButton label="Reload Remote Desktop status" onClick={() => status.refetch()} spinning={status.isFetching} disabled={status.isFetching || busy.has('rdp')} />}
       </CardHead>
 
+      {canOpen && (
+        <div className="mb-3">
+          <CardButton onClick={() => openDesktop({ kind: 'agent', agent_id: agent.id, name: agentLabel(agent) })}>
+            <MonitorSmartphone size={14} aria-hidden="true" /> Open remote desktop
+          </CardButton>
+        </div>
+      )}
       {!agent.online && <OfflineNote what="Remote Desktop status and changes" />}
       {can && status.isLoading && <Loading>Reading Remote Desktop settings…</Loading>}
       {can && status.error && <ErrorNote>Couldn't read Remote Desktop: {readError(status.error)}</ErrorNote>}
@@ -75,11 +101,32 @@ const RdpCard = ({ agent, isAdmin, addAlert }: AgentCardProps) => {
             <InfoLine label="Network Level Auth"><YesNo on={s.nla} yes="Required" no="Not required" /></InfoLine>
             <InfoLine label="Firewall rule"><YesNo on={s.firewall_enabled} yes="Open" no="Closed" /></InfoLine>
             <InfoLine label="Allowed users">{s.rdp_users.length ? s.rdp_users.join(', ') : <span className="text-gray-500">Administrators only</span>}</InfoLine>
+            {s.edition !== undefined && (
+              <InfoLine label="Edition">
+                {s.edition ?? <span className="text-gray-500">Unknown</span>}
+                {s.build && <span className="text-gray-500"> · build {s.build}</span>}
+                {s.can_host === false && <span className="text-amber-700"> · can't host Remote Desktop</span>}
+              </InfoLine>
+            )}
+            {s.listening !== undefined && (
+              <InfoLine label="Listening"><YesNo on={s.listening} yes={`Yes, on port ${s.port}`} no="No" /></InfoLine>
+            )}
             <InfoLine label="Signed-in user">
               {s.current_user
                 ? <>{s.current_user} <span className="text-gray-500">({s.current_user_allowed ? 'may connect' : 'may not connect'})</span></>
                 : <span className="text-gray-500">No one</span>}
             </InfoLine>
+            {s.sessions !== undefined && (
+              <InfoLine label="Sessions">
+                {s.sessions.length === 0
+                  ? <span className="text-gray-500">No one signed in</span>
+                  : (
+                    <ul className="m-0 p-0 list-none grid gap-0.5">
+                      {s.sessions.map((x) => <li key={`${x.id}-${x.user}`}>{sessionText(x)}</li>)}
+                    </ul>
+                  )}
+              </InfoLine>
+            )}
           </dl>
         </>
       )}

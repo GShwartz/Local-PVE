@@ -1,8 +1,9 @@
 import { Fragment, useMemo, useState } from 'react';
 import { useQuery } from '@tanstack/react-query';
 import {
-  ArrowDown, ArrowUp, ChevronDown, ChevronUp, MoreVertical, Pencil, Power, RotateCw, Trash2,
+  ArrowDown, ArrowUp, ChevronDown, ChevronUp, MonitorSmartphone, MoreVertical, Pencil, Power, RotateCw, Trash2,
 } from 'lucide-react';
+import { openDesktop } from '../Desktop/openDesktop';
 import PopupMenu, { type PopupMenuItem } from '../TableComponents/ActionButtons/PopupMenu';
 import { agentsKey, fetchAgents, type Agent } from './agentsApi';
 import {
@@ -110,7 +111,18 @@ const AgentsTable = ({
     );
   }
 
+  // Remote desktop (admins, Windows agents): needs the agent online with rdp.tunnel (2.6.0, not Home).
+  const desktopItem = (a: Agent): PopupMenuItem[] => (a.os !== 'windows' ? [] : [{
+    key: 'desktop',
+    label: 'Remote desktop…',
+    icon: MonitorSmartphone,
+    disabled: !a.online || !hasCap(a, 'rdp.tunnel'),
+    hint: !a.online ? 'Agent offline' : !hasCap(a, 'rdp.tunnel') ? 'Needs agent 2.6.0 on Windows Pro or later' : undefined,
+    onSelect: () => openDesktop({ kind: 'agent', agent_id: a.id, name: agentLabel(a) }),
+  }]);
+
   const menuItems = (a: Agent): PopupMenuItem[] => [
+    ...desktopItem(a),
     {
       key: 'reboot', label: 'Reboot…', icon: RotateCw, tone: 'danger',
       disabled: !a.online || !hasCap(a, 'power.reboot') || admin.busy.has(`reboot-${a.id}`),

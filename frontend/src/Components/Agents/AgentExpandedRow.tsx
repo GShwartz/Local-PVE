@@ -50,7 +50,7 @@ const AgentExpandedRow = ({
     { id: 'shell', title: 'Command shell', fullWidth: true, visible: isAdmin && cap('shell.run'), content: <ShellCard {...p} /> },
     { id: 'processes', title: 'Processes', fullWidth: true, visible: isAdmin && cap('processes.list'), content: <ProcessesCard {...p} /> },
     { id: 'winupdate', title: 'Windows Update', visible: isAdmin && cap('winupdate.status'), content: <WinUpdateCard {...p} /> },
-    { id: 'rdp', title: 'Remote Desktop', visible: isAdmin && cap('rdp.status'), content: <RdpCard {...p} /> },
+    { id: 'rdp', title: 'Windows RDP settings', visible: isAdmin && cap('rdp.status'), content: <RdpCard {...p} /> },
     { id: 'startup', title: 'Startup apps', visible: isAdmin && cap('startup.list'), content: <StartupCard {...p} /> },
     { id: 'screenshot', title: 'Screenshot', visible: isAdmin && cap('screenshot'), content: <ScreenshotCard {...p} /> },
     { id: 'files', title: 'Files', fullWidth: true, visible: isAdmin && cap('fs.list'), content: <FilesCard {...p} /> },

@@ -4,11 +4,18 @@ import RemoveConfirmModal from './RemoveConfirmModal';
 import type { VM } from '../../../types';
 import { openSshTerminal } from '../../Terminal/terminalStore';
 import { vmIpv4s } from '../../Terminal/sshProtocol';
+import { openDesktop } from '../../Desktop/openDesktop';
+import { openProxmoxConsole } from './openProxmoxConsole';
 
 /**
  * "⋮" overflow menu at the end of a VM's action row: Remote SSH (Linux) or Remote Desktop
- * (Windows, not built yet: docs/AGENTS_DESIGN.md §6), then Remove.
+ * (Windows, admins only: docs/REMOTE_DESKTOP_DESIGN.md §16.6.8), then Remove.
+ * Remote Desktop on a running VM opens the desktop tab (its pre-flight picks the agent tunnel, the
+ * direct LAN path or the console fallback); on a stopped or paused VM it opens the console directly.
  */
+
+// UI role check like the console's power controls; the backend checks too.
+const isAdminRole = () => (localStorage.getItem('role') ?? 'admin') === 'admin';
 
 interface MoreActionsMenuProps {
   vm: Pick<VM, 'vmid' | 'name' | 'os' | 'status' | 'qmpstatus' | 'ip_address'>;
@@ -39,15 +46,20 @@ const MoreActionsMenu = ({
       hint: paused ? 'Resume the VM first' : 'Start the VM first',
       onSelect: () => openSshTerminal({ node, vmid: vm.vmid, name: vm.name, ips: vmIpv4s(vm.ip_address) }),
     });
-  } else if (vm.os === 'Windows') {
-    remote.push({
+  } else if (vm.os === 'Windows' && isAdminRole()) {
+    remote.push(running ? {
       key: 'rdp',
       label: 'Remote Desktop',
       icon: MonitorSmartphone,
-      softDisabled: true,
-      hint: 'Coming soon',
-      title: 'Remote Desktop is coming soon',
-      onSelect: () => {},
+      title: 'Open a remote desktop in a new tab',
+      onSelect: () => openDesktop({ kind: 'vm', node, vmid: vm.vmid, name: vm.name }),
+    } : {
+      key: 'rdp',
+      label: 'Remote Desktop',
+      icon: MonitorSmartphone,
+      // PopupMenu shows hints under disabled items only, so this one is the tooltip.
+      title: 'VM is not running: opens the console',
+      onSelect: () => openProxmoxConsole(node, vm.vmid, vm.name),
     });
   }
 

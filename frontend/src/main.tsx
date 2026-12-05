@@ -15,6 +15,19 @@ const consoleTarget = Number.isInteger(consoleVmid) && consoleVmid > 0
   ? { vmid: consoleVmid, node: pageParams.get('node') || 'pve', name: pageParams.get('name') || undefined }
   : null;
 
+// `/?desktop=agent&agent=<id>&name=` or `/?desktop=vm&node=&vmid=&name=` opens only the Remote Desktop
+// viewer (see openDesktop). Lazy, so it isn't in the main bundle; IronRDP loads later still, on Connect.
+const DesktopPage = lazy(() => import('./Components/Desktop/DesktopPage'));
+const desktopKind = pageParams.get('desktop');
+const desktopAgent = pageParams.get('agent') ?? '';
+const desktopVmid = Number(pageParams.get('vmid'));
+const desktopName = pageParams.get('name') || undefined;
+const desktopTarget = desktopKind === 'agent' && /^[A-Za-z0-9_-]{1,64}$/.test(desktopAgent)
+  ? { kind: 'agent' as const, agentId: desktopAgent, name: desktopName }
+  : desktopKind === 'vm' && Number.isInteger(desktopVmid) && desktopVmid > 0 && pageParams.get('node')
+    ? { kind: 'vm' as const, node: pageParams.get('node')!, vmid: desktopVmid, name: desktopName }
+    : null;
+
 // Keep the CSS custom property --vh in sync with the actual visible viewport height.
 // This ensures the layout recalculates when DevTools open, the browser chrome
 // shows/hides on mobile, or the window is resized.
@@ -76,6 +89,10 @@ ReactDOM.createRoot(document.getElementById('root')!).render(
       {consoleTarget ? (
         <Suspense fallback={null}>
           <ConsolePage {...consoleTarget} />
+        </Suspense>
+      ) : desktopTarget ? (
+        <Suspense fallback={null}>
+          <DesktopPage target={desktopTarget} />
         </Suspense>
       ) : (
         <QueryClientProvider client={queryClient}>
