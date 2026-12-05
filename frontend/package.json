@@ -10,6 +10,7 @@
     "build": "vite build",
     "wiki:sync": "node scripts/sync-wiki.mjs",
     "wiki:check": "node scripts/sync-wiki.mjs --check",
+    "wiki:publish": "node scripts/publish-wiki.mjs",
     "lint": "eslint . --ext js,jsx --report-unused-disable-directives --max-warnings 0",
     "preview": "vite preview"
   },
