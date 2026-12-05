@@ -1458,4 +1458,8 @@ async def list_storage(
 
 
 if __name__ == "__main__":
-    uvicorn.run(app, host="0.0.0.0", port=8000)
+    # timeout_graceful_shutdown: without it Ctrl+C can hang forever at "Shutting down" (seen on Windows,
+    # 2026-12-05): uvicorn waits for open connections and then for asyncio's Server.wait_closed(), which on
+    # the Proactor loop may never return, and a second Ctrl+C doesn't interrupt it. The timeout bounds both
+    # waits (uvicorn 0.55 wraps them in one asyncio.timeout); leftover requests are cancelled after 5 s.
+    uvicorn.run(app, host="0.0.0.0", port=8000, timeout_graceful_shutdown=5)
