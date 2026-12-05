@@ -107,14 +107,19 @@ python -m lpve_agent tray [--log-file PATH] [--debug]  (Windows; the service sta
 - Windows service (session 0): `screenshot` and `anydesk.launch` run in the active console session through
   `WTSQueryUserToken` + `CreateProcessAsUser` (`python -m lpve_agent.session_helper`). No one logged on →
   `no_user_session`.
-- **Tray icon (Windows, 2.5.0):** the service starts `lpve-agent.exe tray` (or `pythonw -m lpve_agent tray`) in every
+- **Tray icon (Windows, 2.5.0; update policy + audit 2.5.1):** the service starts `lpve-agent.exe tray` (or `pythonw -m lpve_agent tray`) in every
   Active user session, console or RDP, with that user's token, and restarts it if it dies. The icon's dot shows the
   state (green connected, amber not connected, grey service not running); the menu has **About** (version, agent
   name and id, server, connection status), **Help** (a short text, then the server's page in the browser) and
   **Check for updates**. The tray only reads `C:\ProgramData\LocalPVE-Agent\tray-status.json` (the service writes
   it; users may read that one file, nothing else in the folder) and leaves requests in
   `C:\Users\Public\LocalPVE-Agent`; the **service** asks the server for the version and, on "Update now", runs the
-  same update as `agent.update`. The tray never sees the agent secret and never touches the exe. It quits when the
+  same update as `agent.update`. **2.5.1:** "Update now" is offered, and run, only when the server allows it for this
+  agent (Settings → Agents, `tray.allow_update`, off by default; pushed with the config, enforced by the service);
+  otherwise the tray says an update is available and to ask an administrator. Every tray-started update (done,
+  failed or refused) is reported to the backend as an `event` frame and audited as `agent_tray_update` with the
+  Windows user; unacknowledged events wait in `C:\ProgramData\LocalPVE-Agent\pending-events.json` and are re-sent
+  after a reconnect (`docs/AGENTS_DESIGN.md` §3.7). The tray never sees the agent secret and never touches the exe. It quits when the
   service stops, and after an update the service starts the new version's tray. Its log:
   `%LOCALAPPDATA%\LocalPVE-Agent\tray.log`. Details: `docs/AGENTS_DESIGN.md` §13.
 

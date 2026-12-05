@@ -117,10 +117,15 @@ async def apply_defaults(agent: Dict[str, Any], action: str, params: Any) -> Any
     return S.apply_action_defaults(action, params, agent.get("os"), eff)
 
 
-async def config_for_push(agent_config: Any) -> Dict[str, Any]:
-    """What to push to an agent: its own config + the global watcher when it has none."""
+async def config_for_push(agent_config: Any, agent_id: Optional[str] = None) -> Dict[str, Any]:
+    """What to push to an agent: its own config + the global watcher when it has none + the effective tray policy
+    (with the agent's own override when `agent_id` is given). On a DB error: built-ins (tray updates off)."""
     try:
         g = await load_global()
     except Exception:
         g = None
-    return S.effective_agent_config(agent_config, g)
+    try:
+        o = await load_overrides(agent_id) if agent_id else None
+    except Exception:
+        o = None
+    return S.pushed_config(agent_config, g, o)

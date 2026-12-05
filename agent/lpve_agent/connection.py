@@ -16,6 +16,7 @@ from websockets.exceptions import ConnectionClosed, InvalidHandshake, InvalidSta
 from . import __version__, protocol
 from .config import Config, ws_url
 from .dispatcher import Dispatcher
+from .events import EVENTS_FEATURE, EventQueue
 
 log = logging.getLogger(__name__)
 
@@ -94,6 +95,7 @@ class AgentConnection:
         sleep: Callable[[float], Awaitable[None]] | None = None,
         url: str | None = None,
         on_config: Callable[[dict[str, Any]], None] | None = None,
+        events: EventQueue | None = None,
     ) -> None:
         self.cfg = cfg
         self.url = url or ws_url(cfg.server_url)
@@ -113,6 +115,13 @@ class AgentConnection:
         self.agent_name: str | None = None
         self.connected_since: float | None = None
         self.last_error: str | None = None
+        # Events (§3.7): queued until the backend acks them; sent only when this connection's welcome says the
+        # backend takes them. `_events_sent` = ids already sent on this connection (resent after a reconnect).
+        self.events = events if events is not None else EventQueue(None)
+        self.events_supported = False
+        self._events_sent: set[str] = set()
+        self._event_acked = asyncio.Event()
+        self._bg: set[asyncio.Task[None]] = set()
 
     # --- sending -----------------------------------------------------------------------------------------
     async def send(self, msg: dict[str, Any]) -> None:
@@ -120,6 +129,51 @@ class AgentConnection:
         if ws is None:
             raise ConnectionError("not connected")
         await ws.send(protocol.encode(msg))
+
+    # --- events (§3.7) -------------------------------------------------------------------------------------
+    def report_event(self, event: dict[str, Any]) -> None:
+        """Queue an event (kept on disk until acked) and send it now if the connection takes events."""
+        self.events.add(event)
+        log.info("event %s queued (%s)", event.get("kind"), event.get("outcome"))
+        if self._ws is not None and self.events_supported:
+            task = asyncio.get_running_loop().create_task(self._flush_events_quietly())
+            self._bg.add(task)
+            task.add_done_callback(self._bg.discard)
+
+    async def flush_events(self) -> int:
+        """Send every queued event not yet sent on this connection. Returns how many were sent."""
+        if self._ws is None or not self.events_supported:
+            return 0
+        sent = 0
+        for event in self.events.pending():
+            eid = event.get("event_id")
+            if eid in self._events_sent:
+                continue
+            await self.send(event)
+            self._events_sent.add(eid)
+            sent += 1
+        return sent
+
+    async def _flush_events_quietly(self) -> None:
+        try:
+            await self.flush_events()
+        except Exception as exc:
+            log.debug("events not sent: %s", exc)
+
+    async def wait_event_acked(self, event_id: str, timeout: float) -> bool:
+        """Wait (at most ``timeout`` s) until the backend acked ``event_id``. Used before a restart."""
+        loop = asyncio.get_running_loop()
+        end = loop.time() + timeout
+        while event_id in self.events:
+            left = end - loop.time()
+            if left <= 0:
+                return False
+            self._event_acked.clear()
+            try:
+                await asyncio.wait_for(self._event_acked.wait(), timeout=min(left, 0.25))
+            except TimeoutError:
+                pass
+        return True
 
     async def send_hello(self) -> None:
         info = await asyncio.to_thread(self._hello_info, self.dispatcher.capabilities)
@@ -194,6 +248,8 @@ class AgentConnection:
             self.last_error = "cannot reach the server"
         finally:
             self._ws = None
+            self.events_supported = False
+            self._events_sent.clear()
             self.connected.clear()
             self.connected_since = None
             await self.dispatcher.cancel_all("cancelled")
@@ -235,6 +291,14 @@ class AgentConnection:
                 name = msg.get("name")
                 self.agent_name = name if isinstance(name, str) and name else None
                 log.info("welcome: agent %s (%s)", msg.get("agent_id"), msg.get("name"))
+                features = msg.get("features")
+                self.events_supported = isinstance(features, list) and EVENTS_FEATURE in features
+                if self.events_supported and len(self.events):
+                    await self._flush_events_quietly()  # queued while offline, or before the last restart
+            elif kind == "event_ack":
+                if self.events.ack(msg.get("event_id")):
+                    log.info("event %s acknowledged", msg.get("event_id"))
+                self._event_acked.set()
             elif kind == "config":
                 if self._on_config is not None:
                     cfg = msg.get("config")

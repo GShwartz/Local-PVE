@@ -3,7 +3,10 @@
 The service runs as LocalSystem in session 0, which has no desktop, so the icon is a separate per-user process. Once
 a second this manager:
   - rewrites the **status file** the trays read (every ``STATUS_INTERVAL_S``, or at once when something changed);
-  - picks up **requests** the trays leave ("check" / "update") and answers them in the status file;
+  - picks up **requests** the trays leave ("check" / "update") and answers them in the status file. "update" runs
+    only when the server allows it (``tray.allow_update`` in the pushed config, Settings -> Agents; off by default):
+    the tray is never trusted for that. Every tray-started update that runs, fails or is refused is reported to the
+    backend as an ``event`` (``events.py``) and lands in the audit log with the Windows user who asked;
   - every ``SUPERVISE_INTERVAL_S``, starts a tray in every Active user session (console and RDP) that has no live
     heartbeat, through WTS like the screenshot watcher (``win_session.run_in_session``). Polling covers logon,
     unlock, RDP connect and a crashed tray alike, without session-change notifications.
@@ -24,7 +27,7 @@ import time
 from pathlib import Path
 from typing import Any, Callable
 
-from . import __version__, tray_shared as T
+from . import __version__, events as E, tray_shared as T
 from .config import data_dir, default_log_path, shared_dir
 from .protocol import ActionError
 from .runtime import PACKAGING, Runtime, running_exe
@@ -34,6 +37,7 @@ log = logging.getLogger(__name__)
 IS_WINDOWS = sys.platform == "win32"
 TICK_S = 1.0
 RESTART_DELAY_S = 1.0
+EVENT_ACK_WAIT_S = 3.0  # before restarting after an update: give the "updated" event a moment to reach the backend
 SUPERVISE_INTERVAL_S = 5.0
 AUTHENTICATED_USERS_SID = "S-1-5-11"
 FILE_ATTRIBUTE_REPARSE_POINT = 0x400
@@ -51,6 +55,20 @@ def grant_read_to_users(path: Path) -> None:
     dacl.AddAccessAllowedAce(win32security.ACL_REVISION, con.FILE_GENERIC_READ, sid)
     sd.SetSecurityDescriptorDacl(1, dacl, 0)
     win32security.SetFileSecurity(str(path), win32security.DACL_SECURITY_INFORMATION, sd)
+
+
+def file_owner(path: Path) -> str | None:
+    """``DOMAIN\\user`` owning ``path`` (Windows): who really wrote a request file, whatever session it names."""
+    if not IS_WINDOWS:
+        return None
+    import win32security
+
+    try:
+        sd = win32security.GetFileSecurity(str(path), win32security.OWNER_SECURITY_INFORMATION)
+        name, domain, _type = win32security.LookupAccountSid(None, sd.GetSecurityDescriptorOwner())
+    except Exception:
+        return None
+    return f"{domain}\\{name}" if domain else name
 
 
 def _is_reparse(path: Path) -> bool:
@@ -79,6 +97,9 @@ class TrayManager:
         grant: Callable[[Path], None] | None = None,
         clock: Callable[[], float] = time.time,
         packaging: str = PACKAGING,
+        allowed: Callable[[], bool] | None = None,
+        report: Callable[[dict[str, Any]], None] | None = None,
+        owner_of: Callable[[Path], str | None] | None = None,
     ) -> None:
         self.conn = conn
         self.runtime = runtime
@@ -93,6 +114,13 @@ class TrayManager:
         self._grant = grant if grant is not None else (grant_read_to_users if IS_WINDOWS else (lambda p: None))
         self.clock = clock
         self.packaging = packaging
+        # The server's tray.allow_update (pushed with the config; agent.py keeps it on the connection). Fail closed.
+        self._allowed = allowed or (lambda: getattr(conn, "tray_allow_update", False) is True)
+        self._report = report if report is not None else getattr(conn, "report_event", None)
+        self._owner_of = owner_of or file_owner
+        self._sessions_seen: dict[int, str] = {}
+        self._last_refused_event = float("-inf")
+        self._refused_suppressed = 0
         self.planner = T.TrayPlanner()
         self.replies: dict[str, dict[str, Any]] = {}
         self._last_written: tuple[Any, ...] | None = None
@@ -169,8 +197,15 @@ class TrayManager:
             log_path=str(default_log_path()),
             replies=self.replies,
             state=state,
+            update_allowed=self.update_allowed(),
             now=self.clock(),
         )
+
+    def update_allowed(self) -> bool:
+        try:
+            return bool(self._allowed())
+        except Exception:
+            return False
 
     def write_status(self, *, state: str = "running", force: bool = False) -> None:
         data = self.status(state)
@@ -202,6 +237,13 @@ class TrayManager:
                 req = None  # never follow a link someone planted in the shared folder
             else:
                 req = T.parse_request(T.read_json(path, T.REQUEST_MAX_BYTES))
+                if req is not None:
+                    # For the audit: the session the file names, and who really wrote it (the file's owner).
+                    req["session"] = T.request_session(path)
+                    try:
+                        req["owner"] = self._owner_of(path)
+                    except Exception:
+                        req["owner"] = None
             try:
                 path.unlink()
             except OSError:
@@ -221,7 +263,7 @@ class TrayManager:
         if action == "check":
             self._answer(rid, await self.check())
         elif action == "update":
-            self._answer(rid, await self.start_update())
+            self._answer(rid, await self.start_update(req))
 
     def _target(self, info: dict[str, Any]) -> dict[str, str] | None:
         return T.pick_update(info, self.packaging)
@@ -231,7 +273,10 @@ class TrayManager:
         if self._updating:
             return T.reply("check", "busy", current=__version__, now=now)
         if self._last_check is not None and now - self._last_check[0] < T.CHECK_CACHE_S:
-            return dict(self._last_check[1], ts=now)
+            cached = dict(self._last_check[1], ts=now)
+            if cached.get("state") == "available":
+                cached.update(self._offer())  # the policy may have changed since
+            return cached
         r, _target = await self._ask_server(now)
         self._last_check = (now, r)
         return r
@@ -263,12 +308,50 @@ class TrayManager:
                            message=f"the server reports a bad version '{target['version']}'")
         if not newer:
             return T.reply("check", "up_to_date", current=__version__, latest=target["version"], now=now)
-        return T.reply("check", "available", current=__version__, latest=target["version"],
-                       can_update=self.runtime.can_self_update, now=now)
+        return T.reply("check", "available", current=__version__, latest=target["version"], now=now,
+                       **self._offer())
 
-    async def start_update(self) -> dict[str, Any]:
-        """Re-check with the server (never trust the tray for what to install), then update in the background."""
+    def _offer(self) -> dict[str, bool]:
+        """Whether the tray may offer "Update now": the server allows it and this install can update itself."""
+        allowed = self.update_allowed()
+        return {"can_update": bool(allowed and self.runtime.can_self_update), "allowed": allowed}
+
+    # ── who asked (for the audit) ──
+    async def _who(self, req: dict[str, Any]) -> dict[str, Any]:
+        sid = req.get("session")
+        user = self._sessions_seen.get(sid) if isinstance(sid, int) else None
+        if user is None and isinstance(sid, int):
+            try:
+                user = (await asyncio.to_thread(self._sessions)).get(sid)
+            except Exception:
+                user = None
+        return {"session_id": sid if isinstance(sid, int) else None, "session_user": user,
+                "requested_by": req.get("owner")}
+
+    def _event(self, outcome: str, who: dict[str, Any], *, to_version: str | None, message: str | None = None,
+               suppressed: int = 0) -> dict[str, Any] | None:
+        """Report a tray-started update to the backend (queued until acked). Returns the event, or None."""
+        if self._report is None:
+            return None
+        event = E.tray_update_event(outcome, from_version=__version__, to_version=to_version, message=message,
+                                    suppressed=suppressed, now=self.clock(), **who)
+        try:
+            self._report(event)
+        except Exception as exc:
+            log.warning("could not report the tray update event: %s", exc)
+            return None
+        return event
+
+    async def start_update(self, req: dict[str, Any] | None = None) -> dict[str, Any]:
+        """Re-check with the server (never trust the tray for what to install), then update in the background.
+        Refused unless the server allows tray updates for this agent (the tray is never trusted for that either)."""
         now = self.clock()
+        req = req or {}
+        if not self.update_allowed():
+            log.warning("tray asked for an update, but tray updates are turned off for this agent")
+            self._refused(await self._who(req), now)
+            return T.reply("update", "refused", current=__version__, now=now, allowed=False,
+                           message=T.NOT_ALLOWED_TEXT)
         if self._updating:
             return T.reply("update", "busy", current=__version__, now=now)
         if not self.runtime.can_self_update:
@@ -283,16 +366,29 @@ class TrayManager:
             return dict(checked, action="update")
         self._updating = True
         self._last_update_ts = now
-        self._spawn(self._do_update(target))
+        self._spawn(self._do_update(target, await self._who(req)))
         return T.reply("update", "updating", current=__version__, latest=target["version"], now=now)
 
-    async def _do_update(self, target: dict[str, str]) -> None:
-        log.warning("tray asked for an update to %s", target["version"])
+    def _refused(self, who: dict[str, Any], now: float) -> None:
+        """One "refused" event a minute at most; the ones in between are counted in the next one."""
+        if now - self._last_refused_event < T.REFUSED_EVENT_MIN_INTERVAL_S:
+            self._refused_suppressed += 1
+            return
+        self._last_refused_event = now
+        suppressed, self._refused_suppressed = self._refused_suppressed, 0
+        self._event("refused", who, to_version=None, message="tray updates are turned off for this agent",
+                    suppressed=suppressed)
+
+    async def _do_update(self, target: dict[str, str], who: dict[str, Any] | None = None) -> None:
+        who = who or {"session_id": None, "session_user": None, "requested_by": None}
+        log.warning("tray asked for an update to %s (session %s, %s)", target["version"], who.get("session_id"),
+                    who.get("session_user") or who.get("requested_by") or "unknown user")
         try:
             await asyncio.to_thread(self._apply_update, target)
         except Exception as exc:
             message = exc.message if isinstance(exc, ActionError) else str(exc)
             log.warning("tray-started update failed: %s", message)
+            self._event("failed", who, to_version=target["version"], message=message)
             self._updating = False
             self._last_check = None
             # The tray shows the last reply for its request; this one has no request id, so post it as a notice.
@@ -300,6 +396,14 @@ class TrayManager:
                          T.reply("update", "error", current=__version__, message=message, now=self.clock()))
             return
         log.warning("updated to %s from the tray; restarting", target["version"])
+        event = self._event("updated", who, to_version=target["version"])
+        wait = getattr(self.conn, "wait_event_acked", None)
+        if event is not None and wait is not None:
+            # It is on disk already (the new version sends it if this one can't); a short wait usually saves that.
+            try:
+                await wait(event["event_id"], EVENT_ACK_WAIT_S)
+            except Exception:
+                pass
         restart = self._restart
         if restart is None:
             from .update import restart_service as restart
@@ -331,6 +435,7 @@ class TrayManager:
         except Exception as exc:
             log.debug("session list failed: %s", exc)
             return
+        self._sessions_seen = dict(sessions)
         fresh: set[int] = set()
         for sid in sessions:
             beat = T.read_json(T.alive_path(self.shared, sid), 4096)

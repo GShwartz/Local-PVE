@@ -36,6 +36,7 @@ from pydantic import BaseModel, Field
 
 from Modules.services import pve_lookup
 from Modules.services import agent_settings_store
+from Modules.services import agent_events
 from Modules.services.agent_hub import AgentOffline, hub
 from Modules.services.agent_store import get_agent_store
 from Modules.services.agent_transfers import MAX_TRANSFER_BYTES, get_transfer_store
@@ -361,6 +362,38 @@ async def _apply_hello(store, agent: Dict[str, Any], hello: Dict[str, Any], raw_
     await store.update_agent(agent["id"], **fields)
 
 
+async def _handle_agent_event(store, agent: Dict[str, Any], conn, frame: Dict[str, Any]) -> None:
+    """An `event` frame (§3.7): store it as an audit entry, then ack it so the agent drops it from its queue.
+    Duplicates (a re-send after a lost ack) are acked without a second entry; a malformed id is ignored; an
+    unknown kind is acked and dropped (logged); over the rate limit, or when the audit write fails, no ack (the
+    agent sends it again after its next reconnect)."""
+    eid = agent_events.event_id(frame)
+    if eid is None:
+        return
+    agent_id = agent["id"]
+    if not agent_events.guard.seen(agent_id, eid):
+        if not agent_events.guard.allow(agent_id):
+            return
+        ev = agent_events.parse_tray_update(frame)
+        if ev is None:
+            _log().info(f"Agent {agent_id}: ignored an event of kind {str(frame.get('kind'))[:40]!r}")
+        else:
+            a = agent_events.tray_update_audit(agent, ev)
+            try:
+                await asyncio.wait_for(store.audit(a["action"], a["username"], a["details"], status=a["status"],
+                                                   error_message=a["error"]), timeout=10)
+            except Exception as e:
+                _log().warning(f"Agent {agent_id}: could not audit a tray update event: {e}")
+                return
+            _log().info(f"Agent {agent_id}: tray update {ev['outcome']} ({ev.get('from_version')} -> "
+                        f"{ev.get('to_version')}) asked by {a['username'] or 'an unknown user'}")
+        agent_events.guard.remember(agent_id, eid)
+    try:
+        await conn.send({"type": "event_ack", "event_id": eid})
+    except Exception:
+        pass
+
+
 @router.websocket("/ws/agent")
 async def agent_socket(ws: WebSocket, store=Depends(get_agent_store)):
     auth_header = ws.headers.get("authorization")
@@ -398,11 +431,15 @@ async def agent_socket(ws: WebSocket, store=Depends(get_agent_store)):
     last_write = last_hello = time.monotonic()
     _log().info(f"Agent connected: {agent_id}")
     try:
+        # `features`: what this backend takes beyond the base protocol (agents ignore unknown fields).
         await conn.send({"type": "welcome", "agent_id": agent_id,
-                         "name": agent.get("name") or hello.get("hostname") or agent_id})
+                         "name": agent.get("name") or hello.get("hostname") or agent_id,
+                         "features": [agent_events.EVENTS_FEATURE]})
         # Push the stored per-agent config so watchers resume after a restart (Phase 1); the global screenshot
-        # watcher (Agents settings, Phase 4) fills in when the agent has none of its own.
-        await conn.send({"type": "config", "config": await agent_settings_store.config_for_push(agent.get("config"))})
+        # watcher (Agents settings, Phase 4) fills in when the agent has none of its own; plus the effective
+        # tray policy (tray.allow_update, agent 2.5.1).
+        await conn.send({"type": "config",
+                         "config": await agent_settings_store.config_for_push(agent.get("config"), agent_id)})
         while not conn.closed:
             msg = await ws.receive()
             if msg.get("type") == "websocket.disconnect":
@@ -429,6 +466,9 @@ async def agent_socket(ws: WebSocket, store=Depends(get_agent_store)):
                         await _apply_hello(store, agent, frame, len(text))
                     except Exception as e:
                         _log().warning(f"Agent {agent_id}: could not store hello: {e}")
+            elif frame.get("type") == "event":
+                conn.touch()
+                await _handle_agent_event(store, agent, conn, frame)
             else:
                 hub.handle_frame(conn, frame)
             if time.monotonic() - last_write >= LAST_SEEN_WRITE_S:
@@ -838,7 +878,7 @@ async def put_agent_config(agent_id: str, body: ConfigBody, caller=Depends(requi
     except ParamError as e:
         raise HTTPException(status_code=400, detail=str(e))
     updated = await store.update_agent(agent_id, config=clean)
-    pushed = await hub.push_config(agent_id, await agent_settings_store.config_for_push(clean))
+    pushed = await hub.push_config(agent_id, await agent_settings_store.config_for_push(clean, agent_id))
     await _audit(store, "agent_config", caller.get("username"), {"agent_id": agent_id, "config": clean})
     return {"config": (updated or {}).get("config") or {}, "pushed": pushed}
 

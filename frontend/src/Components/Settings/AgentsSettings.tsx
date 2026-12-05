@@ -112,6 +112,12 @@ const GROUPS: GroupDef[] = [
       { key: 'include_current_user', label: 'Also allow the signed-in user', kind: 'bool' },
     ],
   },
+  {
+    id: 'tray', title: 'Tray icon updates', action: 'Update now', windowsOnly: true, fields: [
+      { key: 'allow_update', label: 'Users may update the agent from the tray icon', kind: 'bool',
+        hint: 'Off by default: anyone signed in to the machine could start it. When off, “Check for updates” still reports a new version and tells the user to ask an administrator. Tray updates and refusals go to the audit log. Agent 2.5.1+.' },
+    ],
+  },
 ];
 
 type Draft = Record<string, string>;
@@ -347,15 +353,15 @@ const SettingsForm = ({ agent, global, builtin, agentData, readOnly, addAlert }:
         if (w.use) body.screenshot_watcher = watcherFromDraft(w);
         const res = await putGlobalAgentSettings(body);
         addAlert(res.pushed
-          ? `Agents settings saved; the screenshot watcher was sent to ${res.pushed} online agent${res.pushed === 1 ? '' : 's'}.`
+          ? `Agents settings saved and sent to ${res.pushed} online agent${res.pushed === 1 ? '' : 's'}.`
           : 'Agents settings saved.', 'success');
       } else {
-        if (draftDirty) await putAgentOverrides(agent.id, fromDraft(draft, true) as AgentOverrides);
+        const res = draftDirty ? await putAgentOverrides(agent.id, fromDraft(draft, true) as AgentOverrides) : null;
         if (watcherDirty) {
           await putAgentConfig(agent.id, w.use ? { screenshot_watcher: watcherFromDraft(w) } : {});
           void qc.invalidateQueries({ queryKey: agentConfigKey(agent.id) });
         }
-        addAlert(`Settings for ${agent.name} saved.`, 'success');
+        addAlert(`Settings for ${agent.name} saved${res?.pushed ? ' and sent to the agent' : ''}.`, 'success');
       }
       await qc.invalidateQueries({ queryKey: agentSettingsKey });
     } catch (err) {
@@ -514,8 +520,9 @@ const AgentsSettings = ({ addAlert }: { addAlert: (msg: string, type: string) =>
       </div>
       <div className="lp-as-body">
         <p className="lp-as-intro">
-          Defaults for the agents' actions. An action sent without a value uses these, and the agent cards start with
-          them. Pick one agent to override them for that machine only.
+          Defaults for the agents' actions, and whether users may update an agent from its tray icon. An action sent
+          without a value uses these, and the agent cards start with them. Pick one agent to override them for that
+          machine only.
         </p>
         <div className="lp-as-scope">
           <label htmlFor={`${uid}-scope`} className="lp-as-label">Settings for</label>

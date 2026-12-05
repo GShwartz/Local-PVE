@@ -10,8 +10,13 @@ Where they take effect:
 - `apply_action_defaults` fills a parameter the UI left out when an action is sent (POST /agents/{id}/actions);
   explicit parameters always win.
 - The agent cards pre-fill their controls from the effective settings (GET /agent-settings/agents/{id}).
-- `effective_agent_config` is what gets pushed to an agent: its own `agents.config`, plus the global screenshot
-  watcher when the agent has none of its own.
+- `effective_agent_config` is the agent's watcher view: its own `agents.config`, plus the global screenshot
+  watcher when the agent has none of its own. `pushed_config` adds the effective `tray` policy: that is what gets
+  pushed to an agent (on connect, and when a save changes it).
+
+Not an action default: `tray.allow_update` (agent 2.5.1, Windows): may a logged-on user update the agent from the
+tray icon? Off by default (any user signed in to the machine could start it). The agent's service enforces it and
+reports every tray-started update (done, failed, refused) as an audit event.
 """
 from __future__ import annotations
 
@@ -63,6 +68,9 @@ SPEC: Dict[str, Dict[str, Tuple[str, Any, Any]]] = {
     },
     "rdp": {
         "include_current_user": ("bool", True, None),
+    },
+    "tray": {
+        "allow_update": ("bool", False, None),
     },
 }
 WATCHER_KEY = "screenshot_watcher"
@@ -275,3 +283,17 @@ def watcher_source(agent_config: Any, global_settings: Any) -> str:
     if isinstance(agent_config, dict) and agent_config.get(WATCHER_KEY) is not None:
         return "agent"
     return "global" if normalize_global(global_settings).get(WATCHER_KEY) is not None else "none"
+
+
+def tray_policy(settings: Any) -> Dict[str, Any]:
+    """The `tray` slice an agent gets pushed, from effective (merged) settings."""
+    t = settings.get("tray") if isinstance(settings, dict) else None
+    return {"allow_update": bool(isinstance(t, dict) and t.get("allow_update") is True)}
+
+
+def pushed_config(agent_config: Any, global_settings: Any, overrides: Any = None) -> Dict[str, Any]:
+    """Everything pushed to an agent in a `config` frame: its own config, the global watcher when it has none, and
+    the effective tray policy (global <- per-agent override). Agents before 2.5.1 ignore `tray`."""
+    out = effective_agent_config(agent_config, global_settings)
+    out["tray"] = tray_policy(merge_settings(global_settings, overrides))
+    return out

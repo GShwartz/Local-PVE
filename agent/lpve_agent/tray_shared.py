@@ -9,6 +9,11 @@ Files (see ``docs/AGENTS_DESIGN.md`` §13):
   - **request** ``C:\\Users\\Public\\LocalPVE-Agent\\tray-request-<session>.json``: written by the tray ("check" or
     "update"), read and deleted by the service. The answer comes back in the status file's ``replies`` by request id.
     The file can carry nothing but an action name: the service decides the URL, hash and version itself.
+
+Whether "update" is allowed at all is the server's call (Settings -> Agents, ``tray.allow_update``, off by default),
+pushed to the service with the agent config; the service enforces it and reports every tray-started update (done,
+failed or refused) to the backend's audit log (``events.py``). The status file only mirrors it (``update_allowed``) so
+the tray can word its answers.
 """
 
 from __future__ import annotations
@@ -33,9 +38,11 @@ REPLY_TIMEOUT_S = 45.0  # the tray gives up waiting for an answer after this lon
 MAX_REPLIES = 8
 CHECK_CACHE_S = 10.0  # a second "check" within this window reuses the last answer
 UPDATE_MIN_INTERVAL_S = 600.0  # at most one tray-started update per 10 minutes
+REFUSED_EVENT_MIN_INTERVAL_S = 60.0  # at most one "refused" audit event a minute (the rest are counted)
 
 ACTIONS = ("check", "update")
 _REQ_ID = re.compile(r"^[A-Za-z0-9-]{1,64}$")
+_REQ_NAME = re.compile(r"^" + re.escape(REQUEST_PREFIX) + r"(\d{1,5})\.json$")
 
 # Icon / connection states.
 CONNECTED = "connected"
@@ -54,6 +61,12 @@ def alive_path(shared: Path, session_id: int) -> Path:
 
 def request_path(shared: Path, session_id: int) -> Path:
     return shared / f"{REQUEST_PREFIX}{int(session_id)}.json"
+
+
+def request_session(path: Path) -> int | None:
+    """The session a request file names (``tray-request-<session>.json``), or None."""
+    m = _REQ_NAME.match(path.name)
+    return int(m.group(1)) if m else None
 
 
 # ── JSON files ──
@@ -96,6 +109,7 @@ def build_status(
     log_path: str,
     replies: dict[str, dict[str, Any]],
     state: str = "running",
+    update_allowed: bool = False,
     now: float | None = None,
 ) -> dict[str, Any]:
     """What the tray may know. Deliberately no secret, no bearer, no config path contents."""
@@ -111,6 +125,7 @@ def build_status(
         "last_error": last_error,
         "packaging": packaging,
         "can_update": bool(can_update),
+        "update_allowed": bool(update_allowed),
         "log_path": log_path,
         "replies": replies,
     }
@@ -209,7 +224,8 @@ HELP_TEXT = (
     "It runs as the Windows service \"Local-PVE Agent\" (LPVEAgent). This icon only shows its status; closing it "
     "does not stop the agent.\n\n"
     "About: version, agent name, server and connection status.\n"
-    "Check for updates: asks the server for a newer agent version.\n"
+    "Check for updates: asks the server for a newer agent version. Whether you may install it from here is up "
+    "to the administrators; otherwise ask them to update the agent.\n"
 )
 
 
@@ -254,9 +270,18 @@ def pick_update(info: dict[str, Any] | None, packaging: str) -> dict[str, str] |
 
 
 def reply(action: str, state: str, *, current: str, latest: str | None = None, message: str = "",
-          can_update: bool = False, now: float | None = None) -> dict[str, Any]:
-    return {"action": action, "state": state, "current": current, "latest": latest, "message": message,
-            "can_update": bool(can_update), "ts": time.time() if now is None else now}
+          can_update: bool = False, allowed: bool | None = None, now: float | None = None) -> dict[str, Any]:
+    """``can_update``: the tray may offer "Update now" (installable **and** allowed). ``allowed``: the server's
+    ``tray.allow_update`` (None = not said)."""
+    r = {"action": action, "state": state, "current": current, "latest": latest, "message": message,
+         "can_update": bool(can_update), "ts": time.time() if now is None else now}
+    if allowed is not None:
+        r["allowed"] = bool(allowed)
+    return r
+
+
+NOT_ALLOWED_TEXT = ("Updating the agent from this icon is turned off for this computer. "
+                    "Ask an administrator to update it.")
 
 
 def describe_reply(r: dict[str, Any]) -> tuple[str, bool]:
@@ -270,12 +295,17 @@ def describe_reply(r: dict[str, Any]) -> tuple[str, bool]:
             return (f"Version {latest} is available (this computer has {current}).\n\n"
                     "Update now? The agent restarts for a few seconds; nothing else on this computer is "
                     "affected."), True
+        if r.get("allowed") is False:
+            return (f"An update is available: version {latest} (this computer has {current}).\n\n"
+                    + NOT_ALLOWED_TEXT), False
         return (f"Version {latest} is available (this computer has {current}).\n\n"
                 "This installation can't update itself; ask your administrator."), False
     if state == "updating":
         return f"Updating the agent to version {latest}. It restarts in a few seconds.", False
     if state == "busy":
         return "An update is already running.", False
+    if state == "refused":
+        return msg or NOT_ALLOWED_TEXT, False
     if state == "unavailable":
         return msg or "The server has no agent build to compare with.", False
     return f"The update check failed: {msg or 'unknown error'}", False

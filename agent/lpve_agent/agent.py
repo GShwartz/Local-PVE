@@ -10,13 +10,23 @@ from typing import Any
 
 from . import __version__, hostinfo
 from .actions import build_actions
-from .config import Config, check_transport
+from .config import Config, check_transport, data_dir
 from .connection import AgentConnection
 from .dispatcher import ActionSpec, Dispatcher
+from .events import EventQueue
 from .logsetup import register_secret
 from .runtime import PACKAGING, InstallLayout, Runtime, running_exe
 
 log = logging.getLogger(__name__)
+
+PENDING_EVENTS_NAME = "pending-events.json"
+
+
+def tray_allows_update(config: dict[str, Any]) -> bool:
+    """The pushed ``tray.allow_update`` (Settings -> Agents). Anything but an explicit ``true`` means no: a backend
+    that doesn't know the setting never pushes it, so tray updates stay off."""
+    tray = (config or {}).get("tray")
+    return isinstance(tray, dict) and tray.get("allow_update") is True
 
 
 def make_connection(
@@ -37,14 +47,23 @@ def make_connection(
         # `packaging` tells the backend which update to offer (the exe or the source package).
         return hostinfo.hello_info(capabilities, __version__) | {"packaging": PACKAGING}
 
+    def apply_config(config: dict[str, Any]) -> None:
+        conn.tray_allow_update = tray_allows_update(config)  # read by the tray manager (service side)
+        manager.apply(config)
+
+    # Events (a tray-started update) wait on disk until the backend acks them: they survive the restart an update
+    # causes. A hand-started agent keeps them in memory only.
+    events = EventQueue(None if foreground else data_dir() / PENDING_EVENTS_NAME)
     conn = AgentConnection(
         cfg,
         lambda send: Dispatcher(table, send),
         hello_info,
         hostinfo.dynamic_state,
         url=url,
-        on_config=manager.apply,
+        on_config=apply_config,
+        events=events,
     )
+    conn.tray_allow_update = False  # until the server says otherwise (every connect pushes the config)
     conn.watcher_manager = manager
     conn.runtime = runtime
     return conn

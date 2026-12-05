@@ -138,6 +138,25 @@ Backend: one live socket per agent id (a new one closes the old with 4409). Fram
 `GET /agents/package/info`. `agent.update` downloads it with its own credentials (Bearer header), verifies the hash,
 unpacks next to the current install, swaps directories and restarts the service. Same-or-older version → `bad_params`.
 
+### 3.7 Events (agent 2.5.1+, backend from 2026-12-05)
+Things the agent reports on its own, not as a reply to a request. Today one kind: `tray_update`.
+- backend → agent: `welcome` gains `"features": ["events"]`. The agent sends events **only** on a connection whose
+  welcome lists it, so an older backend never gets one (it would ignore the unknown type anyway).
+- agent → backend: `{ "type": "event", "event_id": "<32 lower-case hex>", "kind": "tray_update", "ts": <epoch s>,
+  "outcome": "updated|failed|refused", "from_version", "to_version" (null when refused), "session_id",
+  "session_user" (the WTS user of the session the request file names, `DOMAIN\user`), "requested_by" (the owner of
+  the request file), "message" (≤ 500 chars, null when updated), "suppressed" (refusals not reported separately) }`.
+- backend → agent: `{ "type": "event_ack", "event_id" }` once stored (audit `agent_tray_update`: username = the Windows
+  user, details = agent id/name/hostname, outcome, versions, session, event id; status `success` for `updated`, else
+  `failure` with the message). Duplicates (same id, a re-send after a lost ack) are acked without a second entry; an
+  unknown kind is acked and dropped; a malformed id is ignored; over 20 events/min per agent, or when the audit write
+  fails, there is no ack.
+- Until acked, the agent keeps each event in a bounded queue (50, oldest dropped) that is also on disk
+  (`C:\ProgramData\LocalPVE-Agent\pending-events.json`, admin-only; memory only for `run --foreground`), and sends it
+  again after every reconnect. So an event survives a lost connection and the restart after an update; before that
+  restart the service waits up to 3 s for the ack.
+- `config` (§9) gains `tray: {allow_update: bool}` (§14). Older agents ignore it.
+
 ## 4. Backend
 New files: `Modules/routes/agents.py` (REST + agent WS), `Modules/services/agent_hub.py` (in-memory connections and jobs),
 `Modules/services/agents_pure.py` (pure helpers: token/secret hashing, MAC normalising, VM matching, param validation),
@@ -451,16 +470,31 @@ The user asked for a tray icon on Windows agents with **About**, **Help** and **
   / `available` (+ `can_update`) / `unavailable` / `error`; answers are cached 10 s. **Update now** sends an `update`
   request; the service re-asks the server (the tray never says what to install), then runs the same
   `apply_exe_update` / `apply_update` + `restart_service` as `agent.update`. A lock in `update.py` keeps a tray update
-  and a backend `agent.update` from running at once; at most one tray-started update per 10 minutes. Not audited by
-  the backend (it sees the new version in the next `hello`). Any logged-on user may trigger it, but only towards the
-  server's own newer build.
+  and a backend `agent.update` from running at once; at most one tray-started update per 10 minutes. ~~Not audited
+  by the backend; any logged-on user may trigger it~~ — **changed in 2.5.1:**
+  - **Gated per agent:** `tray.allow_update` (Settings → Agents, global default **off** + per-agent override, §14),
+    pushed in the `config` frame. The **service** enforces it: an `update` request is refused (`state: "refused"`,
+    nothing fetched or installed) unless the last pushed config said `true`; until a config arrives (fresh start) it
+    counts as off. The status file mirrors it as `update_allowed`. "Check for updates" still reports a new version;
+    when not allowed the reply has `allowed: false, can_update: false` and the tray says "ask an administrator"
+    instead of asking "Update now?".
+  - **Audited:** every tray-started update that runs (`updated`), fails (`failed`) or is refused (`refused`, at most
+    one event a minute; the rest are counted in `suppressed`) is sent to the backend as an `event` (§3.7) → audit
+    `agent_tray_update` with the agent and the Windows user (the session's WTS user and the request file's owner).
+    A check is not audited.
 - **Stop / update:** on stop the service writes `state: "stopped"` and the trays quit. After an update the new service
   reports another version; the old trays quit (leaving a notice the new tray shows as a balloon), and the manager
   starts the new exe's tray and then deletes `lpve-agent.exe.old`. `install` / `uninstall` also end every tray
   process (they hold the exe open) and `uninstall` removes the tray files.
 - **Help:** a short text, then offers to open the server's landing page (`GET /`, §12) in the browser.
-- **No backend change.**
-- **Verified:** agent pytest 168 (33 tray tests with fakes: file formats, planner, manager check/update/supervise,
+- **Backend:** none in 2.5.0; 2.5.1 adds the `tray` setting and the `event` frame (§3.7, §14).
+- **Verified (2.5.1, offline):** agent pytest 191 (21 new in `test_tray_policy.py`: texts, request names, event
+  shape, the persistent queue, refused/updated/failed events with who asked, the refusal rate limit, the config
+  wiring, events over a real local WebSocket: not sent to a backend without the feature, acked, re-sent after a
+  reconnect); `check_agent_settings.py` 166 (54 new); the real agent connection + TrayManager (fakes for WTS and the
+  update itself) against the real agents router on a throwaway 127.0.0.1:8001 backend: config pushed `allow_update`,
+  update → `updated` audited and acked (queue emptied), policy off → `refused` audited.
+- **Verified (2.5.0):** agent pytest 168 (33 tray tests with fakes: file formats, planner, manager check/update/supervise,
   controller flows); on the dev workstation the real tray process (source and the built exe) against a fake status
   file, 11/11: window + icon, heartbeat, second instance exits, About text, Check → request → answer box, menu items,
   quits on `stopped`. The ACL trick was checked in a scratch folder (read by path works, listing and writing refused).
@@ -483,7 +517,13 @@ and Agent login modes). Two levels: **global defaults** and sparse **per-agent o
   `PUT /agent-settings/agents/{id}` (admin; `{}` clears). Writes audited (`agent_settings`, `agent_settings_agent`).
 - **Settings:** shell (Windows/Linux shell, timeout), script.run (interpreters, timeout), message.show (title, buttons,
   auto-close), files (start folders, overwrite on upload), power.reboot delay, screenshot monitor, net.scan
-  resolve_names, apps.execute on the user's desktop, rdp.enable also for the signed-in user, global screenshot watcher.
+  resolve_names, apps.execute on the user's desktop, rdp.enable also for the signed-in user, global screenshot watcher,
+  and (2026-12-05, agent 2.5.1) **`tray.allow_update`**: may a signed-in user update the agent from its tray icon
+  (Windows; built-in **off**, because any user of the machine could start it; not an action default). It is pushed
+  as `config.tray` (`pushed_config` = own config + global watcher fallback + effective tray policy) on connect, on
+  `PUT /agents/{id}/config` (with the agent's own override), on a global save to every online agent whose pushed
+  config changed, and on a per-agent save to that agent when online (`pushed` in the reply). A DB error → built-ins
+  (off).
 - **Effect:** `run_action` fills missing params with `apply_defaults` before `validate_action` (explicit params win);
   cards pre-fill through `useAgentDefaults`/`useDefaulted` (`Agents/agentSettingsApi.ts`); agents without their own
   watcher get the global one (on connect, and pushed to online agents when the global settings are saved).

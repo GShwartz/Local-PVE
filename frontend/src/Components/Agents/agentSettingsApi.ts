@@ -21,6 +21,9 @@ export interface AgentActionSettings {
   netscan: { resolve_names: boolean };
   apps: { execute_in_user_session: boolean };
   rdp: { include_current_user: boolean };
+  /** Not an action default: may a signed-in user update the agent from its tray icon (Windows, agent 2.5.1+)?
+   *  Pushed to the agent with its config; the agent's service enforces it and audits every tray update. */
+  tray: { allow_update: boolean };
 }
 
 export type SectionId = keyof AgentActionSettings;
@@ -40,6 +43,8 @@ export interface GlobalSettingsReply {
 
 export interface AgentSettingsReply {
   agent_id: string;
+  /** Only in the reply to a save: the agent was online and got its changed config. */
+  pushed?: boolean;
   overrides: AgentOverrides;
   effective: GlobalAgentSettings;
   /** Where the agent's screenshot watcher comes from: its own config, the global default, or nowhere. */

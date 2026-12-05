@@ -173,7 +173,7 @@ def test_ico_file():
 # ── the service side ─────────────────────────────────────────────────────────────────────────────────────────────
 class Harness:
     def __init__(self, tmp_path: Path, *, can_update: bool = True, info: dict | None = None,
-                 sessions: dict | None = None) -> None:
+                 sessions: dict | None = None, allowed: bool = True) -> None:
         self.clock = Clock()
         self.status_file = tmp_path / "data" / "tray-status.json"
         self.status_file.parent.mkdir(parents=True)
@@ -192,6 +192,8 @@ class Harness:
         self.sessions = sessions if sessions is not None else {2: "VM\\gil", 3: "VM\\other"}
         self.conn = SimpleNamespace(agent_name="vm-win11", connected=asyncio.Event(), connected_since=None,
                                     last_error="cannot reach the server")
+        self.allowed = allowed
+        self.events: list[dict] = []
         runtime = SimpleNamespace(config=CFG, can_self_update=can_update, layout=None)
         self.m = tray_manager.TrayManager(
             self.conn, runtime, status_file=self.status_file, shared=self.shared,
@@ -199,6 +201,7 @@ class Harness:
             kill_stale=lambda pid, sid: self.killed.append((pid, sid)),
             fetch_info=self._fetch, apply_update=self._apply, restart=self._restart,
             grant=self.granted.append, clock=self.clock, packaging="exe",
+            allowed=lambda: self.allowed, report=self.events.append, owner_of=lambda p: "VM\\owner",
         )
 
     def _fetch(self):
@@ -254,7 +257,7 @@ def test_requests_collected_and_deleted(tmp_path):
     (h.shared / "tray-request-3.json").write_text('{"action": "shell", "id": "r2"}', encoding="utf-8")
     (h.shared / "tray-request-4.json").write_bytes(b"x" * 10000)
     reqs = h.m.collect_requests()
-    assert reqs == [{"id": "r1", "action": "check"}]
+    assert reqs == [{"id": "r1", "action": "check", "session": 2, "owner": "VM\\owner"}]
     assert not list(h.shared.glob("tray-request-*"))
 
 
