@@ -2,7 +2,7 @@
 
 **Create VM** (sidebar → VM Management) opens the **Deploy New Instance** form. It creates one or more VMs on the node, either from a **cloud image** (ready-made disk, ready in a minute) or from an **ISO** (an installer you run in the console, or that runs by itself as an [unattended install](#unattended-installs)).
 
-Available in PVE management and Admin modes, to operators and admins. Proxmox checks that your account may create VMs.
+Available to admins, and to operators with the **Create VMs** [permission](Users-and-Roles.md#operator-permissions), in a session with Proxmox. Proxmox also checks that your account may create VMs.
 
 ![The Deploy New Instance form](images/create-vm.png)
 

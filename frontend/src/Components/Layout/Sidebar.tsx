@@ -1,5 +1,5 @@
 import { useState } from 'react';
-import { showsAgents, showsPve, type LoginMode } from '../../mode';
+import { useAccess } from '../../access';
 import { LayoutDashboard, Users, ClipboardList, Settings, Plus, Github, Linkedin, Globe, ChevronDown, Monitor, Box, Layers, Plug, Rocket, ShieldCheck, Bot, BookOpen, type LucideIcon } from 'lucide-react';
 
 export type Page = 'dashboard' | 'users' | 'audit' | 'settings' | 'integrations' | 'firewall' | 'agents' | 'docs';
@@ -16,32 +16,29 @@ interface SidebarProps {
   /** Narrow window: the sidebar floats over the content instead of taking space from it. */
   overlay?: boolean;
   pageTitle: string;
-  role?: Role;
-  /** Login mode: PVE mode hides agent pages, Agent mode hides PVE pages and VM Management. */
-  mode?: LoginMode;
+  /** Agents-only session (no Proxmox ticket): pages and VM Management that need Proxmox are hidden. */
+  agentsOnly?: boolean;
 }
 
-// area: which login modes show the item (pve: PVE + Admin, agent: Agent + Admin, any: all).
-const allNavItems: { page: Page; label: string; icon: LucideIcon; minRole: Role; area: 'pve' | 'agent' | 'any' }[] = [
-  { page: 'users',        label: 'User Management', icon: Users,           minRole: 'admin', area: 'any'   },
-  { page: 'audit',        label: 'Audit Log',        icon: ClipboardList,   minRole: 'admin', area: 'any'   },
-  { page: 'firewall',     label: 'Firewall',         icon: ShieldCheck,     minRole: 'admin', area: 'pve'   },
-  { page: 'agents',       label: 'Agents',           icon: Bot,             minRole: 'admin', area: 'agent' },
-  { page: 'integrations', label: 'Integrations',     icon: Plug,            minRole: 'admin', area: 'pve'   },
-  { page: 'settings',     label: 'Settings',         icon: Settings,        minRole: 'admin', area: 'any'   },
-  { page: 'docs',         label: 'Documentation',    icon: BookOpen,        minRole: 'viewer', area: 'any'  },
+// User Management and the Audit log are admin-only; every other page is open to every role (read-only where the
+// role can't act). `pve`: needs Proxmox, so hidden in an agents-only session.
+const allNavItems: { page: Page; label: string; icon: LucideIcon; adminOnly?: boolean; pve?: boolean }[] = [
+  { page: 'users',        label: 'User Management', icon: Users,           adminOnly: true },
+  { page: 'audit',        label: 'Audit Log',        icon: ClipboardList,   adminOnly: true },
+  { page: 'firewall',     label: 'Firewall',         icon: ShieldCheck,     pve: true       },
+  { page: 'agents',       label: 'Agents',           icon: Bot                              },
+  { page: 'integrations', label: 'Integrations',     icon: Plug,            pve: true       },
+  { page: 'settings',     label: 'Settings',         icon: Settings                         },
+  { page: 'docs',         label: 'Documentation',    icon: BookOpen                         },
 ];
 
-const roleRank: Record<Role, number> = { viewer: 0, operator: 1, admin: 2 };
-const canAccess = (role: Role, minRole: Role) => roleRank[role] >= roleRank[minRole];
-
-const Sidebar = ({ activePage, onNavigate, onCreateClick, onCreateLXCClick, onCreateK8sClick, onDeployAppClick, isOpen, overlay = false, role = 'admin', mode = 'admin' }: SidebarProps) => {
+const Sidebar = ({ activePage, onNavigate, onCreateClick, onCreateLXCClick, onCreateK8sClick, onDeployAppClick, isOpen, overlay = false, agentsOnly = false }: SidebarProps) => {
   const [vmMenuOpen, setVmMenuOpen] = useState(true);
+  const { isAdmin, can } = useAccess();
 
-  const inMode = (area: 'pve' | 'agent' | 'any') =>
-    area === 'any' || (area === 'pve' ? showsPve(mode) : showsAgents(mode));
-  const visibleNavItems = allNavItems.filter(item => canAccess(role, item.minRole) && inMode(item.area));
-  const showVmManagement = role !== 'viewer' && showsPve(mode);
+  const visibleNavItems = allNavItems.filter(item => (isAdmin || !item.adminOnly) && (!agentsOnly || !item.pve));
+  // Everything in VM Management creates VMs or apps on Proxmox.
+  const showVmManagement = can('vm.create') && !agentsOnly;
 
   return (
     <aside

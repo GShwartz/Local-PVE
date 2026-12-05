@@ -13,8 +13,8 @@ interface AppsResult { apps: InstalledApp[]; count: number }
  * Applications (info.txt): list installed apps, install by winget id, uninstall, and run a program. apps.list reads
  * the uninstall registry keys; install/uninstall stream winget output. Admin only.
  */
-const AppsCard = ({ agent, isAdmin }: AgentCardProps) => {
-  const q = useAgentRead<AppsResult>(agent, 'apps.list', isAdmin && agent.online, { waitS: 25 });
+const AppsCard = ({ agent, canAct, canRead = canAct }: AgentCardProps) => {
+  const q = useAgentRead<AppsResult>(agent, 'apps.list', canRead && agent.online, { waitS: 25 });
   const job = useAgentJob<{ id?: string; exit_code?: number; ok?: boolean }>(agent.id);
   const execJob = useAgentJob<ShellResult>(agent.id);
   const [filter, setFilter] = useState('');
@@ -22,7 +22,7 @@ const AppsCard = ({ agent, isAdmin }: AgentCardProps) => {
   const [execPath, setExecPath] = useState('');
   const [execArgs, setExecArgs] = useState('');
   const titleId = `ag-apps-${agent.id}`;
-  const can = isAdmin && agent.online;
+  const can = canAct && agent.online;
   const busy = job.running;
 
   const apps = useMemo(() => {
@@ -61,7 +61,7 @@ const AppsCard = ({ agent, isAdmin }: AgentCardProps) => {
           ]} />
         </>}
         badge={q.data && <span className="text-xs text-gray-500">{q.data.count} installed</span>}>
-        {can && <ReloadButton label="Reload apps" onClick={() => q.refetch()} spinning={q.isFetching} />}
+        {canRead && agent.online && <ReloadButton label="Reload apps" onClick={() => q.refetch()} spinning={q.isFetching} />}
       </CardHead>
       {!agent.online && <div className="mb-3"><OfflineNote what="Applications" /></div>}
 

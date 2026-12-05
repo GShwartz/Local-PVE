@@ -7,13 +7,13 @@ import { useAgentDefaults, useDefaulted, withValue } from '../agentSettingsApi';
 const DELAYS = [5, 30, 60, 300];
 
 /** Power: reboot the machine (`power.reboot`), after a confirmation. */
-const PowerCard = ({ agent, isAdmin, admin }: AgentCardProps & { admin: ReturnType<typeof useAgentAdmin> }) => {
+const PowerCard = ({ agent, canAct, admin }: AgentCardProps & { admin: ReturnType<typeof useAgentAdmin> }) => {
   const uid = useId();
-  const { defaults } = useAgentDefaults(agent.id, isAdmin); // Settings → Agents
+  const { defaults } = useAgentDefaults(agent.id, canAct); // Settings → Agents
   const [delay, setDelay] = useDefaulted<number>(defaults?.power.reboot_delay_s, 5);
   const titleId = `ag-power-${agent.id}`;
   const busy = admin.busy.has(`reboot-${agent.id}`);
-  const can = isAdmin && agent.online;
+  const can = canAct && agent.online;
 
   return (
     <section aria-labelledby={titleId} className="w-full text-left">
@@ -31,7 +31,7 @@ const PowerCard = ({ agent, isAdmin, admin }: AgentCardProps & { admin: ReturnTy
           <HelpP>Default delay: Settings → Agents.</HelpP>
         </>} />
       {!agent.online && <div className="mb-3"><OfflineNote what="Power actions" /></div>}
-      {isAdmin ? (
+      {canAct ? (
         <div className="flex flex-wrap items-end gap-3">
           <label htmlFor={`${uid}-d`} className="flex flex-col gap-1 text-xs font-semibold text-gray-600"
             title="How long to wait before the restart">
@@ -47,7 +47,7 @@ const PowerCard = ({ agent, isAdmin, admin }: AgentCardProps & { admin: ReturnTy
           </CardButton>
         </div>
       ) : (
-        <p className="text-sm text-gray-500">Only admins can reboot the machine.</p>
+        <p className="text-sm text-gray-500">You don't have the Reboot permission.</p>
       )}
       <p className="mt-3 text-xs text-gray-500">The agent goes offline during the restart and reconnects by itself.</p>
     </section>

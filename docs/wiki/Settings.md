@@ -1,6 +1,6 @@
 # Settings
 
-**Settings** (sidebar, admins only) holds the app's own preferences, the database settings and the defaults for agents. What you see depends on the login mode: Agent management mode hides the Proxmox sections, PVE mode hides the Agents section.
+**Settings** (sidebar) holds the app's own preferences, the database settings and the defaults for agents. Everyone can open it: **Appearance** is yours to change; the other sections are read only for operators and viewers, and **Database** is shown to admins only. A session without Proxmox hides the Proxmox sections.
 
 ![Settings](images/settings.png)
 

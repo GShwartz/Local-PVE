@@ -1,6 +1,9 @@
 import { useState } from 'react';
 import { Plug, Cloud, ArrowLeft, Box, HardDrive, Terminal } from 'lucide-react';
 import CloudInitView from './CloudInitView';
+import { useAccess } from '../../access';
+import Locked from '../common/Locked';
+import ReadOnlyNote from '../common/ReadOnlyNote';
 
 interface IntegrationsViewProps {
   addAlert: (message: string, type: string) => void;
@@ -50,6 +53,8 @@ const IntegrationCard = ({
 type SubView = 'list' | 'cloud-init';
 
 const IntegrationsView = ({ addAlert }: IntegrationsViewProps) => {
+  // Cloud-Init templates feed Create VM, so editing them follows that permission (src/access.ts).
+  const canEdit = useAccess().can('vm.create');
   const [subView, setSubView] = useState<SubView>('list');
 
   if (subView === 'cloud-init') {
@@ -61,7 +66,10 @@ const IntegrationsView = ({ addAlert }: IntegrationsViewProps) => {
         >
           <ArrowLeft size={13} /> Back to Integrations
         </button>
-        <CloudInitView addAlert={addAlert} />
+        {!canEdit && <ReadOnlyNote>Read-only: changing Cloud-Init templates needs the Create VMs permission.</ReadOnlyNote>}
+        <Locked locked={!canEdit} reason="Needs the Create VMs permission.">
+          <CloudInitView addAlert={addAlert} />
+        </Locked>
       </div>
     );
   }

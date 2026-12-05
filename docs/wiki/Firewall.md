@@ -104,7 +104,7 @@ Every change is sent together with a fingerprint of what you last loaded. If som
 
 ## The Firewall page (admins)
 
-**Firewall** in the sidebar (PVE and Admin modes, admins only) manages the levels above the VMs. It has a tab for the **Datacenter**, one for **Security groups** and one for **each node**.
+**Firewall** in the sidebar manages the levels above the VMs. Everyone with a Proxmox session can open it; only admins can change it. It has a tab for the **Datacenter**, one for **Security groups** and one for **each node**.
 
 ![The Firewall page, Datacenter tab](images/firewall-admin.png)
 

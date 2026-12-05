@@ -30,13 +30,13 @@ const PLACEHOLDER: Record<Interp, string> = {
  * optional flags, streamed. The file goes through the backend (uploadAgentFile), then `script.run` downloads and
  * executes it elevated, and deletes it. Output follows the job.
  */
-const ScriptCard = ({ agent, isAdmin }: AgentCardProps) => {
+const ScriptCard = ({ agent, canAct }: AgentCardProps) => {
   const uid = useId();
   const mac = agent.os === 'macos';
   const interps = INTERPRETERS[agent.os === 'windows' ? 'windows' : mac ? 'macos' : 'linux'];
   // Pre-filled from Settings → Agents (per-agent override, else global). A Mac starts in zsh (Settings has no macOS
   // field; it would give the Linux default, bash).
-  const { defaults } = useAgentDefaults(agent.id, isAdmin);
+  const { defaults } = useAgentDefaults(agent.id, canAct);
   const [interp, setInterp] = useDefaulted<Interp>(
     mac ? undefined : defaults?.script[agent.os === 'windows' ? 'windows_interpreter' : 'linux_interpreter'], interps[0].id);
   const [body, setBody] = useState('');
@@ -48,7 +48,7 @@ const ScriptCard = ({ agent, isAdmin }: AgentCardProps) => {
   const { state, running } = job;
   const outRef = useRef<HTMLPreElement>(null);
   const titleId = `ag-script-${agent.id}`;
-  const can = isAdmin && agent.online;
+  const can = canAct && agent.online;
   const busy = running || uploading;
   const win = agent.os === 'windows';
   const runsAs = win ? 'SYSTEM' : 'root';

@@ -1,13 +1,13 @@
 # Getting started
 
-This page covers signing in, the three login modes, the layout of the app, and how sessions, themes and notifications work. If Local-PVE isn't installed yet, start with [Installation](Installation.md).
+This page covers signing in, what your role lets you see and do, the layout of the app, and how sessions, themes and notifications work. If Local-PVE isn't installed yet, start with [Installation](Installation.md).
 
 **Contents**
 
 - [Signing in](#signing-in)
   - [The very first sign-in](#the-very-first-sign-in)
   - [When Proxmox is unreachable](#when-proxmox-is-unreachable)
-- [Login modes](#login-modes)
+- [What you can see and do](#what-you-can-see-and-do)
 - [The screen](#the-screen)
 - [Light and dark themes](#light-and-dark-themes)
 - [Sessions and signing out](#sessions-and-signing-out)
@@ -15,7 +15,7 @@ This page covers signing in, the three login modes, the layout of the app, and h
 
 ## Signing in
 
-Open the address your administrator gave you (for example `http://lpve.example.lan/`). The sign-in page asks for three things:
+Open the address your administrator gave you (for example `http://lpve.example.lan/`). The sign-in page asks for two things:
 
 ![The sign-in page](images/login.png)
 
@@ -24,11 +24,10 @@ Open the address your administrator gave you (for example `http://lpve.example.l
    - `root` on its own means `root@pam`;
    - a name with a realm (`dana@ldap`) is used as typed.
 2. **Password.** Your Proxmox password (or the password of a [local agent account](Users-and-Roles.md#local-agent-accounts)). The eye button shows what you typed.
-3. **Sign in for.** The [login mode](#login-modes) for this session.
 
 Click **Sign in**. If something is wrong, the reason appears in a box above the button; a field you left empty is marked when you leave it.
 
-Your role (admin, operator or viewer) comes from your rights in Proxmox, not from a setting in the app. See [Users and roles](Users-and-Roles.md).
+Your role (admin, operator or viewer) comes from your rights in Proxmox, not from a choice at sign-in. See [What you can see and do](#what-you-can-see-and-do) and [Users and roles](Users-and-Roles.md).
 
 ### The very first sign-in
 
@@ -41,31 +40,35 @@ If the backend can't reach Proxmox, the sign-in page says **Proxmox is unreachab
 - a **local agent account** (an app account that never needs Proxmox), or
 - your **Proxmox user name and the last password that worked**, if you signed in successfully within the last 30 days (your administrator can change or turn off that period).
 
-These sessions always open in Agent management mode. The navbar shows a note, and when Proxmox answers again it says **Proxmox is back — sign in again for PVE**. Details: [Sign-in during a Proxmox outage](Users-and-Roles.md#sign-in-during-a-proxmox-outage).
+These sessions show the agents only: the VM pages are hidden, and the app loads no Proxmox data. The navbar shows a note, and when Proxmox answers again it says **Proxmox is back — sign in again for PVE**. Details: [Sign-in during a Proxmox outage](Users-and-Roles.md#sign-in-during-a-proxmox-outage).
 
-## Login modes
+## What you can see and do
 
-| Mode | Shows | Who |
+What the app offers depends on your **role**, which comes from your rights in Proxmox:
+
+| Role | Pages | Actions |
 |---|---|---|
-| **PVE management** | Virtual machines, the VM firewall, the Firewall and Integrations pages, Create VM | Everyone |
-| **Agent management** | The agents only. The app doesn't load any Proxmox data in this mode. | Everyone |
-| **Admin** | Everything, and the dashboard can show VMs and agents together (**All**) | Admin role only |
+| **Admin** | Every page | Everything |
+| **Operator** | Every page except User Management and the Audit Log | What an admin allowed for you ([operator permissions](Users-and-Roles.md#operator-permissions)); the rest is read only |
+| **Viewer** | Every page except User Management and the Audit Log | None: you can look at everything, and buttons that would change something are greyed out |
 
-Pages that belong to the other mode are hidden in the sidebar. User Management, Audit Log, Settings and Documentation are shown in every mode (the first three to admins only).
+The navbar shows **Operator** or **Viewer** next to your name; hover over it for a reminder. Settings pages that only admins change are shown read only, with a note.
 
-To change mode without signing out, use the **mode menu** in the navbar (it shows the current mode, for example **Admin**). The switch is recorded in the [audit log](Audit-Log.md). The app remembers the last mode you used for each user name and preselects it at the next sign-in.
+Everyone, viewers included, can see the agents' status: system information, the process list, pending updates, startup apps, firewall and privacy settings, installed apps. The actions on them need a permission.
 
-Choosing **Admin** with an account that isn't an administrator is refused with "Admin mode needs an administrator account".
+A session signed in without Proxmox (a [local agent account](Users-and-Roles.md#local-agent-accounts), or during a [Proxmox outage](#when-proxmox-is-unreachable)) shows the agents only.
+
+When an admin changes your permissions, they apply on the server at once; reload the page to see the buttons change.
 
 ## The screen
 
 ![The dashboard in light mode](images/dashboard-vms.png)
 
-- **Navbar (top):** the sidebar button, the Local-PVE logo (click it to return to the dashboard), the mode menu, your user name, the light/dark switch, the notification bell and **Logout**. Messages from the app ("Snapshot created", "Switched to Admin") appear as one line in the middle of the navbar; click it to open the history.
+- **Navbar (top):** the sidebar button, the Local-PVE logo (click it to return to the dashboard), your user name and role, the light/dark switch, the notification bell and **Logout**. Messages from the app ("Snapshot created", "Permissions saved for sam") appear as one line in the middle of the navbar; click it to open the history.
 - **Sidebar (left):**
   - **Dashboard**.
-  - **VM Management** (PVE and Admin modes, not for viewers): **Create VM**, **Deploy App**, **Create LXC Container** (coming soon) and **Create K8s Cluster**.
-  - **Navigate:** **User Management**, **Audit Log**, **Firewall**, **Agents**, **Integrations**, **Settings** (admins) and **Documentation** (everyone).
+  - **VM Management** (with Proxmox, for admins and operators allowed to create VMs): **Create VM**, **Deploy App**, **Create LXC Container** (coming soon) and **Create K8s Cluster**.
+  - **Navigate:** **User Management** and **Audit Log** (admins), **Firewall**, **Agents**, **Integrations**, **Settings** and **Documentation** (everyone; Firewall and Integrations need a Proxmox session).
 - **Main area:** the page you picked.
 
 On a window narrower than about 1000 pixels the sidebar starts closed and opens over the page; **Esc**, a click outside it or picking a page closes it. On a phone-sized screen the navbar shows icons only and tables turn into stacked cards, so nothing scrolls sideways.

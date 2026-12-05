@@ -2,13 +2,14 @@
 
 People sign in to Local-PVE with their own **Proxmox user**, so Proxmox itself enforces what each of them may do. Admins manage these users on the **User Management** page, together with **local agent accounts** (for agent management only) and the list of users who may sign in while Proxmox is down.
 
-**User Management** is in the sidebar for admins, in every login mode.
+**User Management** is in the sidebar for admins only.
 
 ![User Management](images/users.png)
 
 **Contents**
 
 - [Roles](#roles)
+- [Operator permissions](#operator-permissions)
 - [First-time setup](#first-time-setup)
 - [Managing Proxmox users](#managing-proxmox-users)
   - [Add a user](#add-a-user)
@@ -24,13 +25,59 @@ People sign in to Local-PVE with their own **Proxmox user**, so Proxmox itself e
 
 | Role | In Proxmox | In Local-PVE |
 |---|---|---|
-| **Admin** | Administrator on the whole datacenter (group `lpve-admin`) | Everything: users, firewalls, settings, the audit log, every agent action, remote desktop, the console's power menu |
-| **Operator** | The `LocalPVEOperator` role (group `lpve-operator`): create, configure, start, stop and snapshot VMs, use storage and networks | The dashboard, VM actions, Create VM, consoles, Remote SSH. Agents: can see them and their details, but agent actions need an admin. |
-| **Viewer** | `PVEAuditor`, read only (group `lpve-viewer`) | Sees the dashboard and agents; Proxmox refuses changes |
+| **Admin** | Administrator on the whole datacenter (group `lpve-admin`) | Everything: users, the audit log, the datacenter and node firewalls, settings, agent enrollment and management, every VM and agent action |
+| **Operator** | The `LocalPVEOperator` role (group `lpve-operator`): create, configure, start, stop and snapshot VMs, use storage and networks | Every page but User Management and the Audit Log. Acts only where an admin allowed it: see [Operator permissions](#operator-permissions). |
+| **Viewer** | `PVEAuditor`, read only (group `lpve-viewer`) | Every page but User Management and the Audit Log, read only: nothing that starts, changes or removes anything |
 
 Your role is worked out at sign-in from your rights in Proxmox: Administrator-level rights make you an admin, the right to power VMs on and off makes you an operator, anything else a viewer. So a Proxmox administrator such as `root@pam` is an admin in Local-PVE too.
 
-Every page except the dashboard and Documentation is for admins only. The documentation is open to everyone.
+There is no choice to make at sign-in: the role decides. User Management and the Audit Log are for admins; every other page is open to every role, read only where the role can't act. The server checks every request against the same rules, so hiding a button is never the only protection.
+
+Some things stay with admins and can't be given to an operator: users and their permissions, the audit log, the datacenter and node firewalls and security groups, Settings (Proxmox connection, dashboard, infrastructure, database, agent defaults), agent enrollment tokens, and renaming, disabling or removing agents.
+
+## Operator permissions
+
+An admin decides, per operator, what they may do. The permissions apply to every VM and every agent.
+
+![The permissions of an operator](images/users-permissions.png)
+
+1. Open **User Management**.
+2. In an operator's row, click **Permissions** (the list icon). Under the role, the row says **Default permissions** or how many are ticked.
+3. Tick what they may do, or use **All** / **None** for a group, then click **Save**.
+
+**Reset to defaults** deletes the saved list. An operator with no saved list gets the **default** permissions: the VM features Proxmox gives the `LocalPVEOperator` role (power, console, Create VM, clone, remove, snapshots, disks, network, settings and notes, Remote SSH) and no agent actions.
+
+| Group | Permission | Lets them |
+|---|---|---|
+| Virtual machines | Power | Start, shut down, stop, reboot, reset, suspend and resume VMs (row buttons and the console's Power menu) |
+| | Console | Open a VM's console |
+| | Create VMs | Create VMs and upload ISO images; the sidebar's VM Management section |
+| | Clone | Clone VMs and disks |
+| | Remove VMs | Delete VMs and their disks |
+| | Snapshots | Take, revert and delete snapshots |
+| | Disks | Add, remove, activate and grow disks |
+| | Network | Add, change and remove network cards |
+| | Settings and notes | Change a VM's name, CPU, memory, notes and disk notes |
+| | VM firewall | Change a VM's firewall options, rules and NIC firewall flags |
+| | Remote SSH | Open SSH sessions to Linux VMs (the VM's own login is still needed) |
+| | Remote desktop (VMs) | Open remote desktop to Windows VMs directly, without an agent |
+| Agents | Command shell and scripts | Run commands and scripts on agents (as SYSTEM or root) |
+| | Files | Browse, upload and download files |
+| | Screenshots | Take screenshots and set up the screenshot watcher |
+| | End processes | End processes (everyone can see the list) |
+| | Reboot | Reboot agent machines |
+| | Updates | Install Windows and macOS updates, and update the agent itself |
+| | System settings | Change firewall, privacy, registry, startup apps and RDP settings |
+| | Applications | Install, uninstall and run applications |
+| | Popup messages | Show popup messages to the signed-in user |
+| | Network scan and audit | Scan the agent's network and run the security audit |
+| | Remote desktop (agents) | Open remote desktop through an agent |
+
+Agent cards for things the operator may not do (Command shell, Files, Screenshot…) are hidden; status cards stay visible and read only.
+
+Proxmox still applies its own rights on top: an operator with **VM firewall** whose Proxmox role can't change firewalls is refused by Proxmox.
+
+Changes apply on the server within a few seconds, and are recorded in the [audit log](Audit-Log.md). The operator sees the buttons change after reloading the page. Admins always have every permission and viewers none, whatever is saved. A saved list belongs to the sign-in name, so a Proxmox user and a local account with the same name share it.
 
 ## First-time setup
 
@@ -81,11 +128,11 @@ Local agent accounts are app accounts for **agent management only**. They don't 
 
 - **Add local account:** a user name (not the name of a Proxmox user: a Proxmox sign-in is tried first), a password and a role:
   - **Admin:** runs agent actions, changes agent settings and manages local accounts;
-  - **Operator:** sees agents and their details; agent actions need an admin;
+  - **Operator:** sees agents and their details, and runs the agent actions ticked under **Permissions** (only the Agents group applies; local accounts have no Proxmox access);
   - **Viewer:** sees agents and their details, read only.
 - Change the role, set a new password, disable or delete an account with the row's buttons. Disabling or deleting signs the person out at once.
 
-A local account always signs in in Agent management mode.
+A local account always sees the agents only.
 
 ## Sign-in during a Proxmox outage
 

@@ -12,6 +12,7 @@ import FirewallRulesTable from './FirewallRulesTable';
 import FirewallStatusNotes from './FirewallStatusNotes';
 import { effectiveOptions, emptyRule, hasInboundAccept, ruleToInput } from './firewallUtils';
 import { useFirewall } from './useFirewall';
+import { useAccess } from '../../../../access';
 
 interface FirewallViewProps {
   vm: VM;
@@ -34,11 +35,11 @@ const LOCKOUT = 'all incoming connections (SSH, RDP, web) are blocked';
 
 /*
  * Full-width card under Disks / Networking / Snapshots: the VM's firewall switch, the per-NIC
- * firewall flags, the options and the rules. Only admins can change anything (UI-only role,
- * like the console's power controls); operators and viewers see it read-only.
+ * firewall flags, the options and the rules. Changing anything needs the VM firewall permission (src/access.ts;
+ * the backend checks too); everyone else sees it read-only.
  */
 const FirewallView = ({ vm, node, addAlert, onNicChange }: FirewallViewProps) => {
-  const [isAdmin] = useState(() => (localStorage.getItem('role') ?? 'admin') === 'admin');
+  const isAdmin = useAccess().can('vm.firewall'); // named for the shared firewall controls' prop
   const { overview, refs, busy, run } = useFirewall(node, vm.vmid, addAlert);
   const data = overview.data;
   const base = `/vm/${node}/qemu/${vm.vmid}/firewall`;

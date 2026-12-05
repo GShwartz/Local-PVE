@@ -2,6 +2,7 @@ import { useEffect, useId, useMemo, useRef, useState, type ReactNode, type RefOb
 import { useQuery, useQueryClient } from '@tanstack/react-query';
 import { Bot, RotateCcw, Save, Undo2 } from 'lucide-react';
 import '../../CSS/agent-settings.css';
+import { useAccess } from '../../access';
 import {
   agentConfigKey, agentErrorText, agentsKey, fetchAgents, putAgentConfig,
   type Agent, type ScreenshotWatcherConfig,
@@ -493,7 +494,7 @@ const SettingsForm = ({ agent, global, builtin, agentData, readOnly, addAlert }:
 
 const AgentsSettings = ({ addAlert }: { addAlert: (msg: string, type: string) => void }) => {
   const uid = useId();
-  const readOnly = (localStorage.getItem('role') ?? 'admin') !== 'admin';
+  const readOnly = !useAccess().isAdmin; // defaults are shared: admins only (the backend checks too)
   const [scope, setScope] = useState('global');
   const globalQ = useQuery({ queryKey: agentSettingsKey, queryFn: fetchGlobalAgentSettings, refetchOnWindowFocus: false, retry: false });
   const agentsQ = useQuery({ queryKey: agentsKey, queryFn: fetchAgents, staleTime: 30_000 });

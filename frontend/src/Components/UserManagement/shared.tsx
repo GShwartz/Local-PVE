@@ -6,7 +6,7 @@ export type Role = 'admin' | 'operator' | 'viewer';
 
 export const roleConfig: Record<Role, { label: string; icon: LucideIcon; color: string; bg: string; pve: string }> = {
   admin:    { label: 'Admin',    icon: ShieldCheck, color: 'text-purple-700', bg: 'bg-purple-100', pve: 'Administrator: everything, including users, firewalls and host settings' },
-  operator: { label: 'Operator', icon: Settings,    color: 'text-blue-700',   bg: 'bg-blue-100',   pve: 'LocalPVEOperator: create, configure, run and snapshot VMs' },
+  operator: { label: 'Operator', icon: Settings,    color: 'text-blue-700',   bg: 'bg-blue-100',   pve: 'LocalPVEOperator in Proxmox; in the app, only what an admin ticks under Permissions' },
   viewer:   { label: 'Viewer',   icon: Eye,         color: 'text-gray-600',   bg: 'bg-gray-100',   pve: 'PVEAuditor: read only' },
 };
 
@@ -23,7 +23,7 @@ export const labelCls = 'block text-xs font-semibold text-gray-500 uppercase tra
  * outside doesn't throw away what was typed. Mount it only while open.
  */
 export const FormDialog = ({
-  title, icon: Icon, onClose, onSubmit, busy, error, submitLabel, children,
+  title, icon: Icon, onClose, onSubmit, busy, error, submitLabel, children, wide = false, extraAction,
 }: {
   title: string;
   icon: LucideIcon;
@@ -33,6 +33,10 @@ export const FormDialog = ({
   error: string;
   submitLabel: string;
   children: ReactNode;
+  /** A wider dialog (max-w-2xl) for longer forms. */
+  wide?: boolean;
+  /** A third button left of Cancel (e.g. "Reset to defaults"). */
+  extraAction?: ReactNode;
 }) => {
   const ref = useRef<HTMLDialogElement>(null);
   const id = useId();
@@ -52,7 +56,7 @@ export const FormDialog = ({
       ref={ref}
       {...({ closedby: 'closerequest' } as Record<string, string>)}
       aria-labelledby={`${id}-title`}
-      className="lp-confirm w-[calc(100%-2rem)] max-w-md p-0 rounded-2xl border border-gray-300 bg-white text-gray-800 shadow-2xl animate-in fade-in zoom-in-95 text-left"
+      className={`lp-confirm w-[calc(100%-2rem)] ${wide ? 'max-w-2xl' : 'max-w-md'} p-0 rounded-2xl border border-gray-300 bg-white text-gray-800 shadow-2xl animate-in fade-in zoom-in-95 text-left`}
     >
       <div className="flex items-center justify-between px-6 py-4 border-b border-gray-200">
         <div className="flex items-center gap-2">
@@ -75,7 +79,8 @@ export const FormDialog = ({
           </div>
         )}
         {children}
-        <div className="flex gap-3 pt-1">
+        <div className="flex flex-wrap gap-3 pt-1">
+          {extraAction}
           <button type="button" onClick={() => ref.current?.close()} className="flex-1 px-4 py-2 border border-gray-300 rounded-lg text-sm font-medium text-gray-700 hover:bg-gray-100 transition-colors">
             Cancel
           </button>

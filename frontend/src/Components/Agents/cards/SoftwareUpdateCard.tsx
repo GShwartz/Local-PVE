@@ -30,10 +30,10 @@ type Pending = { labels: string[]; all: boolean; what: string };
  * {labels?, all?, restart?} with its streamed output. Installing always asks first (and says whether the Mac will
  * restart). The busy state and the output follow the job. macOS only (capability-gated in AgentExpandedRow).
  */
-const SoftwareUpdateCard = ({ agent, isAdmin, addAlert }: AgentCardProps) => {
+const SoftwareUpdateCard = ({ agent, canAct, canRead = canAct, addAlert }: AgentCardProps) => {
   const queryClient = useQueryClient();
-  const can = isAdmin && agent.online;
-  const list = useAgentRead<MacUpdateList>(agent, 'softwareupdate.list', can, { waitS: 25 });
+  const can = canAct && agent.online;
+  const list = useAgentRead<MacUpdateList>(agent, 'softwareupdate.list', canRead && agent.online, { waitS: 25 });
   const job = useAgentJob<MacInstallResult>(agent.id);
   const { state, running } = job;
   const [selected, setSelected] = useState<Set<string>>(new Set());
@@ -84,7 +84,7 @@ const SoftwareUpdateCard = ({ agent, isAdmin, addAlert }: AgentCardProps) => {
           ]} />
         </>}
         badge={list.data && <span className="text-xs text-gray-500">{updates.length} available</span>}>
-        {can && (
+        {canRead && agent.online && (
           <ReloadButton label="Check for updates again (can take a few minutes)" onClick={() => list.refetch()}
             spinning={list.isFetching} disabled={list.isFetching || running} />
         )}
@@ -97,8 +97,8 @@ const SoftwareUpdateCard = ({ agent, isAdmin, addAlert }: AgentCardProps) => {
           Some of these updates need a restart to finish.
         </p>
       )}
-      {can && list.isFetching && !list.data && <Loading>Checking for updates… this can take a few minutes.</Loading>}
-      {can && list.error && <ErrorNote>Couldn't read Software Update: {readError(list.error)}</ErrorNote>}
+      {canRead && agent.online && list.isFetching && !list.data && <Loading>Checking for updates… this can take a few minutes.</Loading>}
+      {canRead && agent.online && list.error && <ErrorNote>Couldn't read Software Update: {readError(list.error)}</ErrorNote>}
 
       {list.data && (
         <>

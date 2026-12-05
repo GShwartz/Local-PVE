@@ -1,11 +1,12 @@
 import { useId, useState } from 'react';
 import { useQuery, useQueryClient } from '@tanstack/react-query';
-import { Users, Plus, Pencil, KeyRound, Trash2, Check, X, AlertCircle, ArrowRightCircle, UserX, UserCheck } from 'lucide-react';
+import { Users, Plus, Pencil, KeyRound, Trash2, Check, X, AlertCircle, ArrowRightCircle, UserX, UserCheck, ListChecks } from 'lucide-react';
 import { FiTrash2, FiUserX } from 'react-icons/fi';
 import api from '../../api';
 import ConfirmActionDialog from '../TableComponents/ActionButtons/ConfirmActionDialog';
 import { errText, fmtLogin, FormDialog, iconBtn, inputCls, labelCls, roleConfig, RoleBadge, type Role } from './shared';
 import LocalAccountsSection from './LocalAccountsSection';
+import PermissionsDialog, { PermissionSummary, useUserPermissions } from './PermissionsDialog';
 
 
 interface PveUser {
@@ -180,6 +181,8 @@ const UserManagementView = ({ addAlert, agentsOnly = false }: {
   const [editing, setEditing] = useState<{ username: string; role: Role } | null>(null);
   const [busy, setBusy] = useState<string | null>(null);
   const [confirm, setConfirm] = useState<Confirm | null>(null);
+  const [permsFor, setPermsFor] = useState<string | null>(null);
+  const perms = useUserPermissions(!agentsOnly);
 
   const refresh = () => queryClient.invalidateQueries({ queryKey: ['pve-users'] });
   const done = (msg: string) => { addAlert(msg, 'success'); refresh(); };
@@ -304,7 +307,10 @@ const UserManagementView = ({ addAlert, agentsOnly = false }: {
                             <X size={13} aria-hidden="true" /> Cancel
                           </button>
                         </div>
-                      ) : <RoleBadge role={u.role} />}
+                      ) : <>
+                        <RoleBadge role={u.role} />
+                        {u.role === 'operator' && <PermissionSummary name={u.username} perms={perms} />}
+                      </>}
                     </td>
                     <td data-label="Status" className="px-5 py-3.5">
                       <span className={`inline-flex items-center gap-1.5 px-2.5 py-1 rounded-full text-xs font-semibold ${u.enabled ? 'bg-green-100 text-green-700' : 'bg-gray-100 text-gray-500'}`}>
@@ -322,6 +328,14 @@ const UserManagementView = ({ addAlert, agentsOnly = false }: {
                           onClick={() => { if (!isMe) setEditing({ username: u.username, role: u.role ?? 'viewer' }); }}
                           className={`${iconBtn} hover:text-blue-600 hover:bg-blue-50`}>
                           <Pencil size={15} aria-hidden="true" />
+                        </button>
+                        <button type="button"
+                          title={u.role === 'operator' ? `What ${u.username} may do` : u.role === 'admin' ? 'Admins can do everything' : 'Viewers are read only: make them operators to give permissions'}
+                          aria-label={`Permissions of ${u.username}`}
+                          aria-disabled={u.role !== 'operator' || undefined}
+                          onClick={() => { if (u.role === 'operator') setPermsFor(u.username); }}
+                          className={`${iconBtn} hover:text-blue-600 hover:bg-blue-50`}>
+                          <ListChecks size={15} aria-hidden="true" />
                         </button>
                         <button type="button" title={`New password for ${u.username}`} aria-label={`New password for ${u.username}`}
                           onClick={() => setPwFor(u)} className={`${iconBtn} hover:text-blue-600 hover:bg-blue-50`}>
@@ -418,6 +432,7 @@ const UserManagementView = ({ addAlert, agentsOnly = false }: {
       {create && data && (
         <CreateUserDialog realm={realm} legacy={create.legacy} onClose={() => setCreate(null)} onDone={done} />
       )}
+      {permsFor && <PermissionsDialog name={permsFor} onClose={() => setPermsFor(null)} addAlert={addAlert} />}
       {pwFor && <PasswordDialog user={pwFor} me={me} onClose={() => setPwFor(null)} onDone={(m) => addAlert(m, 'success')} />}
       {confirm && (
         <ConfirmActionDialog

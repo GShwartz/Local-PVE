@@ -5,21 +5,23 @@ import { agentsKey } from '../agentsApi';
 import { formatDateTime, formatRelative } from '../agentUtils';
 import { jobStateError, useAgentJob } from '../useAgentJob';
 import type { useAgentAdmin } from '../useAgentAdmin';
+import { useAccess } from '../../../access';
 import {
   CardButton, CardHead, ErrorNote, HelpList, HelpP, InfoLine, Spinner, type AgentCardProps,
 } from './common';
 
 /*
- * The agent itself: version, connection, capabilities; for admins update, rename, disable/enable
- * and remove. `agent.update` takes no params from the UI: the backend fills in its package's
+ * The agent itself: version, connection, capabilities. Update needs the "Updates" permission (canAct); rename,
+ * disable/enable and remove are admin-only. `agent.update` takes no params from the UI: the backend fills in its package's
  * url, sha256 and version (the UI can't read GET /agents/package/info, which is agent-only).
  */
-const AgentInfoCard = ({ agent, isAdmin, addAlert, admin }: AgentCardProps & { admin: ReturnType<typeof useAgentAdmin> }) => {
+const AgentInfoCard = ({ agent, canAct, addAlert, admin }: AgentCardProps & { admin: ReturnType<typeof useAgentAdmin> }) => {
   const queryClient = useQueryClient();
   const update = useAgentJob<{ restarting: boolean }>(agent.id);
   const [showCaps, setShowCaps] = useState(false);
   const titleId = `ag-agent-${agent.id}`;
-  const canUpdate = isAdmin && agent.online && agent.capabilities.includes('agent.update');
+  const { isAdmin } = useAccess();
+  const canUpdate = canAct && agent.online && agent.capabilities.includes('agent.update');
   const err = jobStateError(update.state);
   // Hypervisor guessed from the MAC vendor prefix; anything but Proxmox/QEMU explains why no VM is linked.
   const otherVirt = !!agent.virt && !/^(proxmox|qemu)/i.test(agent.virt);
@@ -37,7 +39,7 @@ const AgentInfoCard = ({ agent, isAdmin, addAlert, admin }: AgentCardProps & { a
       <CardHead id={titleId} title="Agent"
         help={<>
           <HelpP>The Local-PVE agent program on this machine: its version, how it was installed, its connection, its ID, the Proxmox VM it belongs to (matched by MAC address, else by the VM's guest-agent IP addresses) and the actions it supports.</HelpP>
-          {isAdmin && (
+          {(canAct || isAdmin) && (
             <HelpList items={[
               <><strong>Update</strong> installs the server's agent package if it is newer. The agent restarts and reconnects by itself after a few seconds; jobs still running are lost.</>,
               <><strong>Rename</strong> changes only the name shown in Local-PVE, not the machine's hostname.</>,
@@ -76,12 +78,13 @@ const AgentInfoCard = ({ agent, isAdmin, addAlert, admin }: AgentCardProps & { a
         </ul>
       )}
 
-      {isAdmin && (
+      {(canAct || isAdmin) && (
         <div className="flex flex-wrap gap-2 mt-4">
-          <CardButton onClick={() => void runUpdate()} disabled={!canUpdate || update.running} busy={update.running}
+          {canAct && <CardButton onClick={() => void runUpdate()} disabled={!canUpdate || update.running} busy={update.running}
             title={agent.online ? 'Install the server\'s agent package if it is newer; the agent restarts and reconnects' : 'Needs the agent online'}>
             {!update.running && <ArrowUpCircle size={13} aria-hidden="true" />} Update
-          </CardButton>
+          </CardButton>}
+          {isAdmin && <>
           <CardButton tone="gray" onClick={() => admin.openRename(agent)} busy={admin.busy.has(`rename-${agent.id}`)}
             disabled={admin.busy.has(`rename-${agent.id}`)} title="Change the name shown in Local-PVE (not the machine's hostname)">
             <Pencil size={13} aria-hidden="true" /> Rename
@@ -95,6 +98,7 @@ const AgentInfoCard = ({ agent, isAdmin, addAlert, admin }: AgentCardProps & { a
             disabled={admin.busy.has(`remove-${agent.id}`)} title="Delete this agent's record; it needs a new enrollment token to come back (asks first)">
             <Trash2 size={13} aria-hidden="true" /> Remove
           </CardButton>
+          </>}
         </div>
       )}
       <div role="status" className="mt-2 text-xs">

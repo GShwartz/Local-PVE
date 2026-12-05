@@ -9,6 +9,7 @@ import { agentActionKey, runActionResult, type RdpSession, type RdpStatus } from
 import { agentLabel, hasCap } from '../agentUtils';
 import { useAgentRunner } from '../useAgentJob';
 import { useAgentDefaults, useDefaulted } from '../agentSettingsApi';
+import { useAccess } from '../../../access';
 import {
   CardButton, CardHead, ErrorNote, HelpList, HelpP, InfoLine, Loading, OfflineNote, ReloadButton, readError, useAgentRead,
   type AgentCardProps,
@@ -35,22 +36,23 @@ const sessionText = (x: RdpSession) => [
 /*
  * Windows RDP settings: `rdp.status`, and a switch that runs `rdp.enable` / `rdp.disable` (both return
  * the new status, which replaces the card's data). Turning it off asks first. "Open remote desktop"
- * opens the browser viewer (docs/REMOTE_DESKTOP_DESIGN.md) for admins when the agent can tunnel.
+ * opens the browser viewer (docs/REMOTE_DESKTOP_DESIGN.md) with the Remote desktop permission when the agent can tunnel.
  */
-const RdpCard = ({ agent, isAdmin, addAlert }: AgentCardProps) => {
+const RdpCard = ({ agent, canAct, canRead = canAct, addAlert }: AgentCardProps) => {
   const uid = useId();
   const queryClient = useQueryClient();
-  const can = isAdmin && agent.online;
+  const can = canAct && agent.online;
   const key = agentActionKey(agent.id, 'rdp.status');
-  const status = useAgentRead<RdpStatus>(agent, 'rdp.status', can);
+  const status = useAgentRead<RdpStatus>(agent, 'rdp.status', canRead && agent.online);
   const { busy, run } = useAgentRunner(addAlert);
-  const { defaults } = useAgentDefaults(agent.id, isAdmin); // Settings → Agents
+  const { defaults } = useAgentDefaults(agent.id, canAct); // Settings → Agents
   const [includeUser, setIncludeUser] = useDefaulted<boolean>(defaults?.rdp.include_current_user, true);
   const [confirmOff, setConfirmOff] = useState(false);
   const titleId = `ag-rdp-${agent.id}`;
   const s = status.data;
   const canWrite = can && agent.capabilities.includes('rdp.enable') && agent.capabilities.includes('rdp.disable');
-  const canOpen = can && hasCap(agent, 'rdp.tunnel');
+  // Opening the viewer is its own permission (Remote desktop); enabling RDP is System settings (canAct).
+  const canOpen = useAccess().can('agent.desktop') && agent.online && hasCap(agent, 'rdp.tunnel');
 
   const setEnabled = (on: boolean) =>
     run('rdp', async () => {
@@ -78,7 +80,7 @@ const RdpCard = ({ agent, isAdmin, addAlert }: AgentCardProps) => {
             {s.enabled ? 'On' : 'Off'}
           </span>
         )}>
-        {can && <ReloadButton label="Reload Remote Desktop status" onClick={() => status.refetch()} spinning={status.isFetching} disabled={status.isFetching || busy.has('rdp')} />}
+        {canRead && agent.online && <ReloadButton label="Reload Remote Desktop status" onClick={() => status.refetch()} spinning={status.isFetching} disabled={status.isFetching || busy.has('rdp')} />}
       </CardHead>
 
       {canOpen && (
@@ -90,8 +92,8 @@ const RdpCard = ({ agent, isAdmin, addAlert }: AgentCardProps) => {
         </div>
       )}
       {!agent.online && <OfflineNote what="Remote Desktop status and changes" />}
-      {can && status.isLoading && <Loading>Reading Remote Desktop settings…</Loading>}
-      {can && status.error && <ErrorNote>Couldn't read Remote Desktop: {readError(status.error)}</ErrorNote>}
+      {canRead && agent.online && status.isLoading && <Loading>Reading Remote Desktop settings…</Loading>}
+      {canRead && agent.online && status.error && <ErrorNote>Couldn't read Remote Desktop: {readError(status.error)}</ErrorNote>}
 
       {s && (
         <>

@@ -512,8 +512,8 @@ The user asked for a tray icon on Windows agents with **About**, **Help** and **
   tray, stop/uninstall closing the trays.
 
 ## 14. Phase 4 — Agents settings (2026-12-05, built; tested offline)
-Settings → **Agents** (`frontend/src/Components/Settings/AgentsSettings.tsx`, `CSS/agent-settings.css`; shown in Admin
-and Agent login modes). Two levels: **global defaults** and sparse **per-agent overrides** ("Inherit" per field).
+Settings → **Agents** (`frontend/src/Components/Settings/AgentsSettings.tsx`, `CSS/agent-settings.css`; shown to every role
+since the role-based access change, read only for non-admins). Two levels: **global defaults** and sparse **per-agent overrides** ("Inherit" per field).
 - **Storage:** new table `agent_settings` (`scope` PK, `value` JSONB, `updated_at`, `updated_by`): `scope = "global"`
   holds the full defaults plus an optional global `screenshot_watcher`; `scope = <agent id>` holds an override (an
   empty override deletes the row; deleting the agent removes it). The per-agent watcher stays in `agents.config`.

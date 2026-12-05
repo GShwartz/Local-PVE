@@ -10,6 +10,7 @@ import { useFirewallRunner } from '../TableComponents/ExpandedRow/Firewall/useFi
 import { LoadError } from './AccessNote';
 import { scopeKey } from './HostFirewallPanel';
 import RulesSection from './RulesSection';
+import { useAccess } from '../../access';
 
 const GROUP_RE = /^[A-Za-z][A-Za-z0-9_-]{1,17}$/;
 const inputCls = 'w-full px-2.5 py-1.5 bg-white border border-gray-300 rounded-md text-sm text-gray-900 placeholder-gray-400 focus:ring-2 focus:ring-blue-500/30 focus:border-blue-500';
@@ -22,6 +23,7 @@ const GroupRules = ({ name, q, refs, addAlert }: {
   addAlert: (m: string, t: string) => void;
 }) => {
   const { busy, run } = useFirewallRunner(scopeKey('group', name), `Security group ${name}`, addAlert);
+  const { isAdmin } = useAccess();
   if (q.isLoading) return <p className="flex items-center gap-2 text-sm text-gray-500" role="status"><Spinner /> Loading rules…</p>;
   if (q.error || !q.data) return <LoadError error={q.error} what={`security group ${name}`} path="/" />;
   return (
@@ -31,7 +33,7 @@ const GroupRules = ({ name, q, refs, addAlert }: {
       url="/firewall/scope/group/rules"
       params={{ name }}
       label={`Security group ${name}`}
-      isAdmin
+      isAdmin={isAdmin}
       busy={busy}
       run={run}
       refs={refs}
@@ -56,6 +58,7 @@ const SecurityGroupsPanel = ({
   addAlert: (msg: string, type: string) => void;
 }) => {
   const id = useId();
+  const { isAdmin } = useAccess(); // groups are admin-only (not a grantable permission)
   const queryClient = useQueryClient();
   const groups = cluster?.groups ?? [];
   const [selected, setSelected] = useState<string | null>(null);
@@ -134,7 +137,7 @@ const SecurityGroupsPanel = ({
             <p className="text-sm text-gray-500 italic">No security groups yet.</p>
           )}
 
-          <form onSubmit={create} noValidate className="space-y-2 rounded-lg border border-gray-200 bg-gray-50 p-3" aria-label="New security group">
+          {isAdmin && <form onSubmit={create} noValidate className="space-y-2 rounded-lg border border-gray-200 bg-gray-50 p-3" aria-label="New security group">
             <div>
               <label htmlFor={`${id}-name`} className="block text-xs font-semibold text-gray-600 mb-1">New group</label>
               <input
@@ -162,7 +165,7 @@ const SecurityGroupsPanel = ({
             >
               {busy.has('create') ? <><Spinner /> Creating…</> : <><FiPlus aria-hidden="true" /> Create group</>}
             </button>
-          </form>
+          </form>}
         </div>
 
         <div className="min-w-0">
@@ -173,7 +176,7 @@ const SecurityGroupsPanel = ({
                   <h4 className="text-sm font-semibold text-gray-900 font-mono">{current.name}</h4>
                   {current.comment && <p className="text-xs text-gray-500">{current.comment}</p>}
                 </div>
-                <button
+                {isAdmin && <button
                   type="button"
                   onClick={() => { if (!currentRules?.length) setConfirmDelete(current.name); }}
                   aria-disabled={!!currentRules?.length || busy.has(`delete-${current.name}`) || undefined}
@@ -181,7 +184,7 @@ const SecurityGroupsPanel = ({
                   className={`${styles.button} ${currentRules?.length ? styles['button-disabled'] : styles['button-red']}`}
                 >
                   {busy.has(`delete-${current.name}`) ? <><Spinner /> Deleting…</> : <><FiTrash2 aria-hidden="true" /> Delete group</>}
-                </button>
+                </button>}
               </div>
               <GroupRules key={current.name} name={current.name} q={groupQ} refs={refs} addAlert={addAlert} />
             </div>

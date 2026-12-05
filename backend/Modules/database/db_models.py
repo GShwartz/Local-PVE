@@ -343,6 +343,21 @@ class LegacySession(Base):
     expires_at: Mapped[datetime] = mapped_column(DateTime(timezone=True), nullable=False, index=True)
 
 
+# ── 15. user_permissions ─────────────────────────────────────────────────────
+class UserPermission(Base):
+    """Per-user feature permissions an admin gives an operator (services/permissions_pure.py). Keyed by the
+    display name in lower case ('gil', 'root@pam'), like user_preferences: no FK, Proxmox users have no row
+    elsewhere. No row = the default operator permissions. Admins and viewers ignore it."""
+    __tablename__ = "user_permissions"
+
+    username: Mapped[str] = mapped_column(String(128), primary_key=True)
+    permissions: Mapped[Optional[list]] = mapped_column(JSONB, nullable=True)
+    updated_at: Mapped[datetime] = mapped_column(
+        DateTime(timezone=True), nullable=False, server_default=func.now(), onupdate=func.now()
+    )
+    updated_by: Mapped[Optional[str]] = mapped_column(String(128), nullable=True)
+
+
 # ── Future owned-entity template ──────────────────────────────────────────────
 # To add a new user-owned feature (e.g. apps, containers, networks):
 #

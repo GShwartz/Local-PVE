@@ -8,7 +8,9 @@ Auth:
   enrollment token for /agents/enroll. The installers are public (they hold no secrets).
 - UI routes take the usual `ticket` (+ `csrf_token`) query params. The caller and role come
   from `pve_lookup.resolve_caller` (live-ticket check + role_for_ticket, cached 60 s; 401 on a bad
-  ticket). Viewer+ may list agents and read one; everything else is admin-only.
+  ticket). Viewer+ may list agents, read one and run the status reads (permissions_pure.STATUS_READS).
+  Other actions, their jobs, files and the watcher config need the action's permission (admins have all;
+  operators what an admin gave them). Tokens, rename/disable/remove stay admin-only.
 
 Every write and every action request is audit-logged; audit failures never fail a request.
 Not the QEMU guest agent (that is services/agent_service.py).
@@ -40,6 +42,8 @@ from Modules.services import agent_events
 from Modules.services.agent_hub import AgentOffline, hub
 from Modules.services.agent_store import get_agent_store
 from Modules.services.agent_transfers import MAX_TRANSFER_BYTES, get_transfer_store
+from Modules.services.permissions_pure import ADMIN as ADMIN_ONLY, action_permission, refusal as permission_refusal
+from Modules.services.permissions_store import caller_can
 from Modules.services.agents_pure import (
     ParamError, audit_details, hello_fields, hello_info, link_agents_to_vms, needs_ip_fallback, new_agent_secret,
     new_enrollment_token, normalize_macs, parse_bearer, sha256_hex, validate_action, validate_agent_config,
@@ -93,6 +97,29 @@ async def get_caller(ticket: str = Query(...), csrf_token: Optional[str] = Query
 async def require_admin(caller: Dict[str, Any] = Depends(get_caller)) -> Dict[str, Any]:
     if caller.get("role") != "admin":
         raise HTTPException(status_code=403, detail="Agents: this needs an admin.")
+    return caller
+
+
+async def require_permission(caller: Dict[str, Any], *keys: Optional[str]) -> None:
+    """403 unless the caller has one of these permissions (services/permissions_pure.py; None = anyone)."""
+    for key in keys:
+        if await caller_can(caller, key):
+            return
+    raise HTTPException(status_code=403, detail=permission_refusal(keys[0] if keys else ADMIN_ONLY))
+
+
+async def require_files(caller: Dict[str, Any] = Depends(get_caller)) -> Dict[str, Any]:
+    await require_permission(caller, "agent.files")
+    return caller
+
+
+async def require_upload(caller: Dict[str, Any] = Depends(get_caller)) -> Dict[str, Any]:
+    await require_permission(caller, "agent.files", "agent.shell")  # for fs.write (Files) or script.run (scripts)
+    return caller
+
+
+async def require_screenshot(caller: Dict[str, Any] = Depends(get_caller)) -> Dict[str, Any]:
+    await require_permission(caller, "agent.screenshot")  # the per-agent config is the screenshot watcher
     return caller
 
 
@@ -867,7 +894,7 @@ async def install_info(request: Request, caller=Depends(require_admin)):
 
 
 @router.post("/agents/{agent_id}/files")
-async def ui_upload(agent_id: str, file: UploadFile = File(...), caller=Depends(require_admin),
+async def ui_upload(agent_id: str, file: UploadFile = File(...), caller=Depends(require_upload),
                     store=Depends(get_agent_store)):
     """The UI uploads a file for an fs.write / script.run on this agent; returns the url the agent downloads from."""
     await _get_agent_or_404(store, agent_id)
@@ -884,7 +911,7 @@ async def ui_upload(agent_id: str, file: UploadFile = File(...), caller=Depends(
 
 
 @router.get("/agents/{agent_id}/files/{transfer_id}")
-async def ui_download(agent_id: str, transfer_id: str, caller=Depends(require_admin)):
+async def ui_download(agent_id: str, transfer_id: str, caller=Depends(require_files)):
     """The UI downloads a file an agent produced (fs.read), scoped to that agent."""
     hit = get_transfer_store().get(transfer_id, agent_id=agent_id)
     if hit is None:
@@ -907,13 +934,13 @@ async def get_agent(agent_id: str, ticket: str, caller=Depends(get_caller), stor
 
 
 @router.get("/agents/{agent_id}/config")
-async def get_agent_config(agent_id: str, caller=Depends(require_admin), store=Depends(get_agent_store)):
+async def get_agent_config(agent_id: str, caller=Depends(require_screenshot), store=Depends(get_agent_store)):
     agent = await _get_agent_or_404(store, agent_id)
     return {"config": agent.get("config") or {}}
 
 
 @router.put("/agents/{agent_id}/config")
-async def put_agent_config(agent_id: str, body: ConfigBody, caller=Depends(require_admin),
+async def put_agent_config(agent_id: str, body: ConfigBody, caller=Depends(require_screenshot),
                            store=Depends(get_agent_store)):
     await _get_agent_or_404(store, agent_id)
     try:
@@ -966,10 +993,12 @@ async def delete_agent(agent_id: str, caller=Depends(require_admin), store=Depen
 
 
 @router.post("/agents/{agent_id}/actions")
-async def run_action(agent_id: str, body: ActionRequest, caller=Depends(require_admin),
+async def run_action(agent_id: str, body: ActionRequest, caller=Depends(get_caller),
                      store=Depends(get_agent_store)):
     if body.action == "rdp.tunnel":
         raise HTTPException(status_code=400, detail="rdp.tunnel is started by the desktop routes only")
+    # Status reads: anyone signed in. Everything else: the action's permission (admins: all).
+    await require_permission(caller, action_permission(body.action))
     agent = await _get_agent_or_404(store, agent_id)
     params = dict(body.params or {})
     if body.action == "agent.update" and not all(params.get(k) for k in ("url", "sha256", "version")):
@@ -1015,18 +1044,22 @@ async def run_action(agent_id: str, body: ActionRequest, caller=Depends(require_
 
 
 @router.get("/agents/{agent_id}/jobs/{job_id}")
-async def get_job(agent_id: str, job_id: str, since: int = Query(0, ge=0), caller=Depends(require_admin)):
+async def get_job(agent_id: str, job_id: str, since: int = Query(0, ge=0), caller=Depends(get_caller)):
     job = hub.get_job(agent_id, job_id)
     if job is None:
         raise HTTPException(status_code=404, detail="Job not found (jobs are kept 15 min after they end)")
+    await require_permission(caller, action_permission(job.action))  # its output: same rule as running it
     return job.to_dict(since)
 
 
 @router.post("/agents/{agent_id}/jobs/{job_id}/cancel")
-async def cancel_job(agent_id: str, job_id: str, caller=Depends(require_admin), store=Depends(get_agent_store)):
+async def cancel_job(agent_id: str, job_id: str, caller=Depends(get_caller), store=Depends(get_agent_store)):
     job = hub.get_job(agent_id, job_id)
     if job is None:
         raise HTTPException(status_code=404, detail="Job not found")
+    await require_permission(caller, action_permission(job.action))
+    if caller.get("role") != "admin" and job.requested_by != caller.get("username"):
+        raise HTTPException(status_code=403, detail="Only an administrator can cancel someone else's job.")
     cancelled = await hub.cancel(job)
     if cancelled:
         await _audit(store, "agent_action_cancel", caller.get("username"),

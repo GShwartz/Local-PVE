@@ -2,19 +2,16 @@ import { useEffect, useRef, useState } from 'react';
 import { AlertCircle, ArrowRight, Eye, EyeOff, Info, Loader2, Server, WifiOff } from 'lucide-react';
 import api from '../api';
 import { markActive } from '../idleLogout';
-import { isLoginMode, LOGIN_MODES, LoginMode, modeForUser, rememberModeFor, SESSION_KEY, SessionKind, setLoginMode } from '../mode';
+import { setAccess } from '../access';
+import { LEGACY_MODE_KEYS, SESSION_KEY, SessionKind } from '../mode';
 import { Auth } from '../types';
-import '../CSS/login-mode.css';
 import '../CSS/offline-login.css';
 
 /** What /login answers besides the ticket (agents-only sign-in: app session, no Proxmox ticket). */
-type LoginAnswer = Auth & { mode?: string; session?: SessionKind; agents_only?: boolean; proxmox?: 'up' | 'down' };
+type LoginAnswer = Auth & { session?: SessionKind; agents_only?: boolean; proxmox?: 'up' | 'down'; permissions?: string[] };
 
 /** How often the login page asks whether Proxmox answers (GET /auth/status). */
 const STATUS_EVERY_MS = 20_000;
-
-const ADMIN_MODE_REFUSED =
-  'Admin mode needs an administrator account. Choose PVE management or Agent management.';
 
 interface LoginProps {
   onLoginSuccess: (authData: Auth) => void;
@@ -127,14 +124,10 @@ const Login = ({ onLoginSuccess, notice }: LoginProps) => {
   const [error, setError] = useState<string | null>(null);
   const [showPassword, setShowPassword] = useState(false);
   const [capsLock, setCapsLock] = useState(false);
-  // The mode this user last signed in with (per user name, set as the name is typed), else PVE management.
-  const [mode, setMode] = useState<LoginMode>('pve');
-  const modeGroupRef = useRef<HTMLFieldSetElement>(null);
-  // Proxmox reachability: while it's down only Agent management can be signed in to.
+  // Proxmox reachability: while it's down only agent sign-ins work (what the user may do comes from the role).
   const [proxmox, setProxmox] = useState<'up' | 'down' | null>(null);
   const [offlineDays, setOfflineDays] = useState(30);
   const proxmoxDown = proxmox === 'down';
-  const effectiveMode: LoginMode = proxmoxDown ? 'agent' : mode;
 
   useEffect(() => {
     let alive = true;
@@ -153,12 +146,6 @@ const Login = ({ onLoginSuccess, notice }: LoginProps) => {
     return () => { alive = false; window.clearInterval(timer); };
   }, []);
 
-  // Preselect the mode this user last used here; a name never used here gets PVE management.
-  const onUsernameInput = (e: React.FormEvent<HTMLInputElement>) => {
-    setMode(modeForUser(e.currentTarget.value) ?? 'pve');
-    if (error === ADMIN_MODE_REFUSED) setError(null);
-  };
-
   const describedBy = (field: Field, extra: (string | false)[] = []) =>
     [...extra, invalid[field] && id(field, 'error')].filter(Boolean).join(' ') || undefined;
 
@@ -172,17 +159,10 @@ const Login = ({ onLoginSuccess, notice }: LoginProps) => {
     setIsLoading(true);
     setError(null);
     try {
-      const { data: auth } = await api.post<LoginAnswer>('/login', { username, password, mode: effectiveMode });
-      // A backend from before login modes ignores `mode`: refuse Admin mode here as well.
-      if (effectiveMode === 'admin' && auth.role !== 'admin') {
-        throw { response: { status: 403, data: { detail: ADMIN_MODE_REFUSED } } };
-      }
-      const signedMode = isLoginMode(auth.mode) ? auth.mode : effectiveMode;
-      setLoginMode(signedMode);
+      const { data: auth } = await api.post<LoginAnswer>('/login', { username, password });
       const kind: SessionKind = auth.session === 'local' || auth.session === 'offline' ? auth.session : 'proxmox';
       localStorage.setItem(SESSION_KEY, kind);
-      // Remember the choice for this user, unless the outage forced Agent mode on a Proxmox account.
-      if (kind !== 'offline') rememberModeFor([username, auth.username], signedMode);
+      LEGACY_MODE_KEYS.forEach(k => localStorage.removeItem(k)); // the removed login modes
       if (auth.proxmox) setProxmox(auth.proxmox);
 
       document.cookie = `PVEAuthCookie=${auth.ticket}; path=/; SameSite=Strict; Secure`;
@@ -191,7 +171,7 @@ const Login = ({ onLoginSuccess, notice }: LoginProps) => {
       localStorage.setItem('ticket', auth.ticket);
       const name = auth.username ?? username;
       localStorage.setItem('username', name);
-      localStorage.setItem('role', auth.role ?? 'viewer');
+      setAccess(auth.role ?? 'viewer', auth.permissions); // role + permissions (src/access.ts)
       if (auth.user_dir) localStorage.setItem('user_dir', auth.user_dir);
       markActive(); // start the idle timer fresh, not from a previous session
 
@@ -207,9 +187,6 @@ const Login = ({ onLoginSuccess, notice }: LoginProps) => {
         passwordRef.current.select();
         // The sign-in found Proxmox down before the status check did.
         if (String(err?.response?.data?.detail ?? '').includes('unreachable')) setProxmox('down');
-      } else if (err?.response?.status === 403 && effectiveMode === 'admin') {
-        // Admin mode refused: put the user on the mode choice so they can pick another.
-        modeGroupRef.current?.querySelector<HTMLInputElement>('input:checked')?.focus();
       }
     }
   };
@@ -248,7 +225,7 @@ const Login = ({ onLoginSuccess, notice }: LoginProps) => {
                 <p className="font-semibold">Proxmox is unreachable — agents only</p>
                 <p className="mt-0.5">
                   Sign in with a local agent account, or with your Proxmox account if you signed in here
-                  {offlineDays > 0 ? ` within the last ${offlineDays} days` : ''}. PVE management and Admin come back
+                  {offlineDays > 0 ? ` within the last ${offlineDays} days` : ''}. Virtual machines come back
                   when Proxmox answers again.
                 </p>
               </div>
@@ -291,7 +268,6 @@ const Login = ({ onLoginSuccess, notice }: LoginProps) => {
                 aria-invalid={invalid.username}
                 aria-describedby={describedBy('username', [id('username', 'hint')])}
                 onInvalid={onInvalidField('username')}
-                onInput={onUsernameInput}
                 className={inputClass}
               />
               <p id={id('username', 'hint')} className="mt-1.5 text-xs text-gray-600">
@@ -352,34 +328,6 @@ const Login = ({ onLoginSuccess, notice }: LoginProps) => {
                 {FIELDS.password.error}
               </p>
             </div>
-
-            <fieldset ref={modeGroupRef} className="lp-mode-group">
-              <legend className="block text-sm font-medium text-gray-800 mb-1.5">Sign in for</legend>
-              <div className="lp-mode-options">
-                {LOGIN_MODES.map(m => {
-                  const unavailable = proxmoxDown && m.id !== 'agent';
-                  return (
-                    <label key={m.id} className="lp-mode-option">
-                      <input
-                        type="radio"
-                        name="mode"
-                        value={m.id}
-                        checked={effectiveMode === m.id}
-                        disabled={unavailable}
-                        onChange={() => { setMode(m.id); if (error === ADMIN_MODE_REFUSED) setError(null); }}
-                        aria-describedby={`login-mode-${m.id}-desc`}
-                      />
-                      <span>
-                        <span className="lp-mode-title">{m.label}</span>
-                        <span id={`login-mode-${m.id}-desc`} className="lp-mode-desc">
-                          {unavailable ? 'Unavailable: Proxmox is unreachable.' : m.description}
-                        </span>
-                      </span>
-                    </label>
-                  );
-                })}
-              </div>
-            </fieldset>
 
             <button
               type="submit"

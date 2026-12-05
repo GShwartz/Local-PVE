@@ -19,11 +19,11 @@ const updateKey = (u: WinUpdate) => u.kb || u.id;
  * install of the selected ones or all (`winupdate.run`, up to 2 h) with its streamed progress.
  * Progress, and the busy state, follow the job. Ends with installed / failed and a reboot notice.
  */
-const WinUpdateCard = ({ agent, isAdmin, addAlert }: AgentCardProps) => {
+const WinUpdateCard = ({ agent, canAct, canRead = canAct, addAlert }: AgentCardProps) => {
   const uid = useId();
   const queryClient = useQueryClient();
-  const can = isAdmin && agent.online;
-  const status = useAgentRead<WinUpdateStatus>(agent, 'winupdate.status', can, { waitS: 25 });
+  const can = canAct && agent.online;
+  const status = useAgentRead<WinUpdateStatus>(agent, 'winupdate.status', canRead && agent.online, { waitS: 25 });
   const job = useAgentJob<WinUpdateRunResult>(agent.id);
   const { state, running } = job;
   const [selected, setSelected] = useState<Set<string>>(new Set());
@@ -71,7 +71,7 @@ const WinUpdateCard = ({ agent, isAdmin, addAlert }: AgentCardProps) => {
           ]} />
         </>}
         badge={status.data && <span className="text-xs text-gray-500">{pending.length} pending</span>}>
-        {can && (
+        {canRead && agent.online && (
           <ReloadButton label="Search for updates again (can take a few minutes)" onClick={() => status.refetch()} spinning={status.isFetching} disabled={status.isFetching || running} />
         )}
       </CardHead>
@@ -83,8 +83,8 @@ const WinUpdateCard = ({ agent, isAdmin, addAlert }: AgentCardProps) => {
           A reboot is needed to finish installing updates. Use the Power card when it suits the machine's users.
         </p>
       )}
-      {can && status.isFetching && !status.data && <Loading>Searching for updates… this can take a few minutes.</Loading>}
-      {can && status.error && <ErrorNote>Couldn't read Windows Update: {readError(status.error)}</ErrorNote>}
+      {canRead && agent.online && status.isFetching && !status.data && <Loading>Searching for updates… this can take a few minutes.</Loading>}
+      {canRead && agent.online && status.error && <ErrorNote>Couldn't read Windows Update: {readError(status.error)}</ErrorNote>}
 
       {status.data && (
         <>

@@ -1,7 +1,9 @@
 """
 Remote Desktop in the browser: REST routes and the two WebSockets (docs/REMOTE_DESKTOP_DESIGN.md §16.5).
 
-REST (every route: `ticket` (+ `csrf_token`) query params; caller = pve_lookup.resolve_caller; admin only):
+REST (every route: `ticket` (+ `csrf_token`) query params; caller = pve_lookup.resolve_caller). Access: admins, or
+operators with `vm.desktop` (VM targets) / `agent.desktop` (agent targets); enable-rdp also needs `agent.system`;
+only an admin closes someone else's session (services/permissions_pure.py):
   GET    /desktop/preflight?kind=agent&agent_id= | kind=vm&node=&vmid=
   POST   /desktop/sessions                       {target, takeover?}
   GET    /desktop/sessions/{session_id}
@@ -37,6 +39,8 @@ from Modules.services.agent_hub import AgentOffline, hub
 from Modules.services.agent_store import get_agent_store
 from Modules.services.agents_pure import ParamError, audit_details, match_vm, validate_action
 from Modules.services.desktop_store import audit, get_pin_store, pin_out, sessions
+from Modules.services.permissions_pure import refusal as permission_refusal
+from Modules.services.permissions_store import caller_can
 
 router = APIRouter()
 
@@ -67,10 +71,23 @@ async def get_desktop_caller(request: Request, ticket: str = Query(""),
     return dict(caller) | {"_ticket": ticket, "_csrf": csrf_token}
 
 
-async def require_desktop_admin(caller: Dict[str, Any] = Depends(get_desktop_caller)) -> Dict[str, Any]:
-    if caller.get("role") != "admin":
-        raise _err(403, "not_admin", "Remote Desktop is for admins.")
+def desktop_permission(kind_or_key: Any) -> str:
+    """The permission for a target kind ('vm'/'agent') or a pin key ('vm:…'/'agent:…')."""
+    return "vm.desktop" if str(kind_or_key or "").startswith("vm") else "agent.desktop"
+
+
+async def require_desktop_access(caller: Dict[str, Any] = Depends(get_desktop_caller)) -> Dict[str, Any]:
+    """Admins, or an operator with either remote desktop permission. The target's own permission is checked
+    where the target is known (check_target_permission)."""
+    if not (await caller_can(caller, "vm.desktop") or await caller_can(caller, "agent.desktop")):
+        raise _err(403, "forbidden", "You don't have a remote desktop permission. Ask an administrator.")
     return caller
+
+
+async def check_target_permission(caller: Dict[str, Any], kind_or_key: Any) -> None:
+    perm = desktop_permission(kind_or_key)
+    if not await caller_can(caller, perm):
+        raise _err(403, "forbidden", permission_refusal(perm))
 
 
 def _needs_proxmox(caller: Dict[str, Any]) -> None:
@@ -323,12 +340,13 @@ class PinTrust(BaseModel):
 
 @router.get("/desktop/preflight")
 async def preflight(kind: str = Query(""), agent_id: Optional[str] = Query(None), node: Optional[str] = Query(None),
-                    vmid: Optional[str] = Query(None), caller=Depends(require_desktop_admin),
+                    vmid: Optional[str] = Query(None), caller=Depends(require_desktop_access),
                     store=Depends(get_agent_store)):
     try:
         target = D.parse_target({"kind": kind, "agent_id": agent_id, "node": node, "vmid": vmid})
     except D.DesktopError as e:
         _raise(e)
+    await check_target_permission(caller, target["kind"])
     return public(await build_preflight(target, caller, store))
 
 
@@ -339,13 +357,14 @@ def _ws_url(request: Request, session_id: str) -> str:
 
 
 @router.post("/desktop/sessions", status_code=201)
-async def create_session(body: SessionCreate, request: Request, caller=Depends(require_desktop_admin),
+async def create_session(body: SessionCreate, request: Request, caller=Depends(require_desktop_access),
                          store=Depends(get_agent_store)):
     who = caller.get("username")
     try:
         target = D.parse_target(body.target)
     except D.DesktopError as e:
         _raise(e)
+    await check_target_permission(caller, target["kind"])
     if body.ack_unknown_sessions:
         raise _err(400, "bad_target", "ack_unknown_sessions is not accepted: the direct path is refused while anyone "
                                       "is signed in. Install the Local-PVE agent on the VM instead.")
@@ -402,7 +421,7 @@ def _session_or_404(session_id: str):
 
 
 @router.get("/desktop/sessions/{session_id}")
-async def get_session(session_id: str, caller=Depends(require_desktop_admin)):
+async def get_session(session_id: str, caller=Depends(require_desktop_access)):
     return _session_or_404(session_id).to_dict()
 
 
@@ -418,10 +437,11 @@ def _same_caller(s: Any, caller: Dict[str, Any]) -> bool:
 async def heartbeat(session_id: str, caller=Depends(get_desktop_caller)):
     s = _session_or_404(session_id)
     if not _same_caller(s, caller):
-        raise _err(403, "not_admin", "Only the admin who opened this session can keep it alive.")
-    if caller.get("role") != "admin":
-        await sessions.close(s, "revoked", "the caller is no longer an admin")
-        raise _err(403, "not_admin", "Remote Desktop is for admins.")
+        raise _err(403, "forbidden", "Only the person who opened this session can keep it alive.")
+    perm = desktop_permission((s.target or {}).get("kind"))
+    if not await caller_can(caller, perm):
+        await sessions.close(s, "revoked", "the caller no longer has the remote desktop permission")
+        raise _err(403, "forbidden", permission_refusal(perm))
     if s.open:
         import time
         s.last_heartbeat = time.monotonic()
@@ -429,22 +449,27 @@ async def heartbeat(session_id: str, caller=Depends(get_desktop_caller)):
 
 
 @router.delete("/desktop/sessions/{session_id}")
-async def delete_session(session_id: str, reason: str = Query("viewer_closed"), caller=Depends(require_desktop_admin)):
+async def delete_session(session_id: str, reason: str = Query("viewer_closed"), caller=Depends(require_desktop_access)):
     if reason not in D.DELETE_REASONS:
         raise _err(400, "bad_target", "reason must be viewer_closed or idle")
     s = _session_or_404(session_id)
+    if caller.get("role") != "admin" and not _same_caller(s, caller):
+        raise _err(403, "forbidden", "Only an administrator can close someone else's session.")
     await sessions.close(s, reason, None if s.created_by == caller.get("username")
                          else f"closed by {caller.get('username')}")
     return {"state": "closed", "reason": s.reason}
 
 
 @router.post("/desktop/enable-rdp")
-async def enable_rdp(body: EnableRdp, caller=Depends(require_desktop_admin), store=Depends(get_agent_store)):
+async def enable_rdp(body: EnableRdp, caller=Depends(require_desktop_access), store=Depends(get_agent_store)):
     who = caller.get("username")
     try:
         target = D.parse_target({"kind": "agent", "agent_id": body.agent_id})
     except D.DesktopError as e:
         _raise(e)
+    await check_target_permission(caller, "agent")
+    if not await caller_can(caller, "agent.system"):  # it changes the machine's RDP settings
+        raise _err(403, "forbidden", permission_refusal("agent.system"))
     agent = await store.get_agent(target["agent_id"])
     if agent is None:
         raise _err(404, "agent_not_found", "Agent not found")
@@ -489,9 +514,10 @@ def _check_key(key: str, caller: Dict[str, Any]) -> None:
 
 
 @router.post("/desktop/pins")
-async def trust_pin(body: PinTrust, caller=Depends(require_desktop_admin), store=Depends(get_agent_store)):
+async def trust_pin(body: PinTrust, caller=Depends(require_desktop_access), store=Depends(get_agent_store)):
     key = body.target_key
     _check_key(key, caller)
+    await check_target_permission(caller, key)
     if not D.valid_sha256(body.sha256):
         raise _err(400, "bad_target", "sha256 must be 64 hex characters")
     sha = body.sha256.lower()
@@ -515,8 +541,9 @@ async def trust_pin(body: PinTrust, caller=Depends(require_desktop_admin), store
 
 
 @router.delete("/desktop/pins")
-async def delete_pin(target_key: str = Query(""), caller=Depends(require_desktop_admin), store=Depends(get_agent_store)):
+async def delete_pin(target_key: str = Query(""), caller=Depends(require_desktop_access), store=Depends(get_agent_store)):
     _check_key(target_key, caller)
+    await check_target_permission(caller, target_key)
     try:
         deleted = await get_pin_store().delete(target_key)
     except Exception:

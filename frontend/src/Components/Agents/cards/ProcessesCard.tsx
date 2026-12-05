@@ -23,13 +23,13 @@ const collator = new Intl.Collator(undefined, { numeric: true, sensitivity: 'bas
 
 /*
  * Processes: the agent's `processes.list`, sortable (header buttons, aria-sort on the sorted
- * column) and filterable; admins can end one (confirm first). A kill stays busy until the
+ * column) and filterable; with the End processes permission one can be ended (confirm first). A kill stays busy until the
  * action has ended and the list has been read again.
  */
-const ProcessesCard = ({ agent, isAdmin, addAlert }: AgentCardProps) => {
+const ProcessesCard = ({ agent, canAct, canRead = canAct, addAlert }: AgentCardProps) => {
   const uid = useId();
-  const can = isAdmin && agent.online;
-  const list = useAgentRead<{ processes: ProcessInfo[] }>(agent, 'processes.list', can, { waitS: 15 });
+  const can = canAct && agent.online;
+  const list = useAgentRead<{ processes: ProcessInfo[] }>(agent, 'processes.list', canRead && agent.online, { waitS: 15 });
   const { busy, run } = useAgentRunner(addAlert);
   const [filter, setFilter] = useState('');
   const [sort, setSort] = useState<{ key: SortKey; dir: 'ascending' | 'descending' }>({ key: 'cpu_percent', dir: 'descending' });
@@ -83,14 +83,14 @@ const ProcessesCard = ({ agent, isAdmin, addAlert }: AgentCardProps) => {
           ]} />
         </>}
         badge={list.data && <span className="text-xs text-gray-500">{filter ? `${rows.length} of ${total}` : total}</span>}>
-        {can && (
+        {canRead && agent.online && (
           <ReloadButton label="Reload processes" onClick={() => list.refetch()} spinning={list.isFetching} disabled={list.isFetching} />
         )}
       </CardHead>
 
       {!agent.online && <OfflineNote what="The process list and ending processes" />}
-      {can && list.isLoading && <Loading>Reading processes…</Loading>}
-      {can && list.error && <ErrorNote>Couldn't list processes: {readError(list.error)}</ErrorNote>}
+      {canRead && agent.online && list.isLoading && <Loading>Reading processes…</Loading>}
+      {canRead && agent.online && list.error && <ErrorNote>Couldn't list processes: {readError(list.error)}</ErrorNote>}
 
       {list.data && (
         <>

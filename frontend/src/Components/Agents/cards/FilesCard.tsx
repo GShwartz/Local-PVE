@@ -38,9 +38,9 @@ const fmtSize = (n: number) => {
  * Files: browse a directory on the agent (fs.list), download a file (fs.read -> the browser), and upload a file
  * into the current directory (uploadAgentFile -> fs.write). Transfers go through the backend. Admin only.
  */
-const FilesCard = ({ agent, isAdmin, addAlert }: AgentCardProps) => {
+const FilesCard = ({ agent, canAct, addAlert }: AgentCardProps) => {
   // Start folder: Settings → Agents (per-agent override, else global); the first listing waits for it.
-  const { defaults, ready } = useAgentDefaults(agent.id, isAdmin);
+  const { defaults, ready } = useAgentDefaults(agent.id, canAct);
   // A Mac gets the Linux setting (Settings → Agents has no macOS field); /home is an empty autofs mount there, so a
   // Mac starts in /Users unless the setting was changed.
   const setting = defaults?.files[agent.os === 'windows' ? 'windows_start_path' : 'linux_start_path'];
@@ -55,7 +55,7 @@ const FilesCard = ({ agent, isAdmin, addAlert }: AgentCardProps) => {
   const { busy, run } = useAgentRunner(addAlert);
   const fileRef = useRef<HTMLInputElement>(null);
   const titleId = `ag-files-${agent.id}`;
-  const can = isAdmin && agent.online;
+  const can = canAct && agent.online;
 
   const list = async (dir: string) => {
     setLoading(true);

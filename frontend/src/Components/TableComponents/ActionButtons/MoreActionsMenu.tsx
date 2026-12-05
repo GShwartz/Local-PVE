@@ -6,16 +6,15 @@ import { openSshTerminal } from '../../Terminal/terminalStore';
 import { vmIpv4s } from '../../Terminal/sshProtocol';
 import { openDesktop } from '../../Desktop/openDesktop';
 import { openProxmoxConsole } from './openProxmoxConsole';
+import { useAccess } from '../../../access';
 
 /**
  * "⋮" overflow menu at the end of a VM's action row: Remote SSH (Linux) or Remote Desktop
- * (Windows, admins only: docs/REMOTE_DESKTOP_DESIGN.md §16.6.8), then Remove.
+ * (Windows: docs/REMOTE_DESKTOP_DESIGN.md §16.6.8), then Remove. Each item follows its permission
+ * (src/access.ts: vm.ssh, vm.desktop, vm.delete); Remove stays listed, disabled with the reason.
  * Remote Desktop on a running VM opens the desktop tab (its pre-flight picks the agent tunnel, the
  * direct LAN path or the console fallback); on a stopped or paused VM it opens the console directly.
  */
-
-// UI role check like the console's power controls; the backend checks too.
-const isAdminRole = () => (localStorage.getItem('role') ?? 'admin') === 'admin';
 
 interface MoreActionsMenuProps {
   vm: Pick<VM, 'vmid' | 'name' | 'os' | 'status' | 'qmpstatus' | 'ip_address'>;
@@ -32,12 +31,13 @@ interface MoreActionsMenuProps {
 const MoreActionsMenu = ({
   vm, node, vmName, canRemove, removeHint, onRemoveConfirm, showRemoveConfirm, setShowRemoveConfirm,
 }: MoreActionsMenuProps) => {
+  const { can } = useAccess();
   // A paused VM still reports status "running"; the pause is in qmpstatus.
   const running = vm.status === 'running' && (vm.qmpstatus ?? 'running') === 'running';
   const paused = vm.status === 'running' && !running;
 
   const remote: PopupMenuItem[] = [];
-  if (vm.os === 'Linux') {
+  if (vm.os === 'Linux' && can('vm.ssh')) {
     remote.push({
       key: 'ssh',
       label: 'Remote SSH',
@@ -46,7 +46,7 @@ const MoreActionsMenu = ({
       hint: paused ? 'Resume the VM first' : 'Start the VM first',
       onSelect: () => openSshTerminal({ node, vmid: vm.vmid, name: vm.name, ips: vmIpv4s(vm.ip_address) }),
     });
-  } else if (vm.os === 'Windows' && isAdminRole()) {
+  } else if (vm.os === 'Windows' && (running ? can('vm.desktop') : can('vm.console'))) {
     remote.push(running ? {
       key: 'rdp',
       label: 'Remote Desktop',
@@ -80,8 +80,8 @@ const MoreActionsMenu = ({
         label: 'Remove VM',
         icon: Trash2,
         tone: 'danger',
-        disabled: !canRemove,
-        hint: removeHint,
+        disabled: !canRemove || !can('vm.delete'),
+        hint: !can('vm.delete') ? "You don't have the Remove VMs permission" : removeHint,
         onSelect: () => setShowRemoveConfirm(true),
       }]}
       after={showRemoveConfirm && (

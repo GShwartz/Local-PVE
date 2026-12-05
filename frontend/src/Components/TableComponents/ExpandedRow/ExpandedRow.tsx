@@ -7,6 +7,8 @@ import FirewallView from './Firewall/FirewallView';
 import ExpandedCards, { type ExpandedCard } from './Cards/ExpandedCards';
 import { VM, Snapshot } from '../../../types';
 import { UseMutationResult } from '@tanstack/react-query';
+import { useAccess } from '../../../access';
+import Locked from '../../common/Locked';
 
 
 interface ExpandedRowProps {
@@ -46,6 +48,8 @@ const ExpandedRow = ({
   const [isAddingDisk, setIsAddingDisk] = useState(false);
   // Bumped when the Firewall card changes a NIC's firewall flag, so Networking reloads its NICs.
   const [netRefreshKey, setNetRefreshKey] = useState(0);
+  // Role-based access (src/access.ts): without a card's permission its controls are disabled (read-only).
+  const { can } = useAccess();
 
   if (!expandedRows.has(vm.vmid)) return null;
 
@@ -56,6 +60,7 @@ const ExpandedRow = ({
       id: 'disks',
       title: 'Disks',
       content: (
+        <Locked locked={!can('vm.disks')} reason="You don't have the Disks permission.">
         <DisksView
           vm={vm}
           node={node}
@@ -67,12 +72,14 @@ const ExpandedRow = ({
           setIsAddingDisk={setIsAddingDisk}
           isAddingDisk={isAddingDisk}
         />
+        </Locked>
       ),
     },
     {
       id: 'networking',
       title: 'Networking',
       content: (
+        <Locked locked={!can('vm.network')} reason="You don't have the Network permission.">
         <NetworkingView
           vm={vm}
           node={node}
@@ -81,6 +88,7 @@ const ExpandedRow = ({
           refreshVMs={refreshVMs}
           refreshKey={netRefreshKey}
         />
+        </Locked>
       ),
     },
     {
@@ -88,6 +96,7 @@ const ExpandedRow = ({
       title: 'Snapshots',
       visible: snapshotView.has(vm.vmid),
       content: (
+        <Locked locked={!can('vm.snapshots')} reason="You don't have the Snapshots permission.">
         <SnapshotsView
           vm={vm}
           snapshots={snapshots}
@@ -102,6 +111,7 @@ const ExpandedRow = ({
           auth={auth}
           addAlert={addAlert}
         />
+        </Locked>
       ),
     },
     {

@@ -4,7 +4,7 @@
 
 - [Frequently asked questions](#frequently-asked-questions)
   - [Do I need a separate account for Local-PVE?](#do-i-need-a-separate-account-for-local-pve)
-  - [Why can't I see the Users, Firewall or Settings pages?](#why-cant-i-see-the-users-firewall-or-settings-pages)
+  - [Why can't I see the User Management or Audit Log pages?](#why-cant-i-see-the-user-management-or-audit-log-pages)
   - [Can I use Local-PVE while Proxmox is down?](#can-i-use-local-pve-while-proxmox-is-down)
   - [Does Local-PVE store my passwords?](#does-local-pve-store-my-passwords)
   - [Is everything recorded?](#is-everything-recorded)
@@ -24,9 +24,9 @@
 
 No. You sign in with your Proxmox user (for example `dana`, or `dana@pve`), and Proxmox decides what you may do. Only people who manage agents without Proxmox access get a [local agent account](Users-and-Roles.md#local-agent-accounts).
 
-### Why can't I see the Users, Firewall or Settings pages?
+### Why can't I see the User Management or Audit Log pages?
 
-They're for admins. Your role comes from your rights in Proxmox; see [Roles](Users-and-Roles.md#roles). The login mode also hides pages: Agent management mode has no VM pages, PVE management mode no agent pages. See [Login modes](Getting-Started.md#login-modes).
+They're for admins. Your role comes from your rights in Proxmox; see [Roles](Users-and-Roles.md#roles). Every other page is open to every role, read only where your role can't act. A session without Proxmox (a local agent account, or during an outage) also hides the VM pages. See [What you can see and do](Getting-Started.md#what-you-can-see-and-do).
 
 ### Can I use Local-PVE while Proxmox is down?
 
@@ -70,7 +70,7 @@ The general settings (theme, refresh interval, the node and datastore lists) are
 
 ### Can I read this documentation without signing in?
 
-The in-app **Documentation** page needs a sign-in, but it's open to every role and login mode. The same pages can also be published as a wiki.
+The in-app **Documentation** page needs a sign-in, but it's open to every role. The same pages can also be published as a wiki.
 
 ## Glossary
 
@@ -91,7 +91,7 @@ The in-app **Documentation** page needs a sign-in, but it's open to every role a
 | **LaunchDaemon** | How macOS runs a background service as root at boot; the Mac agent is one. |
 | **Legacy account** | An app-only account from an older version, to be moved to a Proxmox user. |
 | **Local agent account** | An app account for agent management only, which works without Proxmox. |
-| **Login mode** | What the app shows after sign-in: PVE management, Agent management, or Admin (everything). |
+| **Operator permissions** | What an admin allows a particular operator to do (power VMs, run agent scripts…), on every VM and agent. |
 | **Node** | A Proxmox server. VMs run on a node. |
 | **Pin (certificate)** | The remembered certificate of a remote desktop target, checked at every connection. |
 | **Preseed** | The answer-file format of the Debian installer. |

@@ -4,9 +4,9 @@ from typing import Any, Dict, Optional, List, Literal
 class LoginRequest(BaseModel):
     username: str
     password: str
-    # Login mode (UI scope): PVE management, Agent management, or Admin (sees all; admins only).
-    # None (an older client) -> 'admin' for admins, 'pve' for everyone else.
-    mode: Optional[Literal['pve', 'agent', 'admin']] = None
+    # Login modes were removed (2026-12-05): access comes from the role and permissions. An older client may still
+    # send `mode`; it is accepted and ignored.
+    mode: Optional[str] = None
 
 class AuthResponse(BaseModel):
     ticket: str

@@ -20,17 +20,17 @@ interface FsListResult { path: string; entries: FsEntry[] }
  * and after activity, saved on the machine. The config is stored on the server and pushed to the agent (it survives
  * restarts). You can also list and download the saved shots. Windows; admin only.
  */
-const ScreenshotWatcherCard = ({ agent, isAdmin, addAlert }: AgentCardProps) => {
+const ScreenshotWatcherCard = ({ agent, canAct, addAlert }: AgentCardProps) => {
   const cfgQuery = useQuery({
     queryKey: agentConfigKey(agent.id), queryFn: () => getAgentConfig(agent.id),
-    enabled: isAdmin, staleTime: 30_000,
+    enabled: canAct, staleTime: 30_000,
   });
   const { busy, run } = useAgentRunner(addAlert);
   // No watcher of its own: the agent runs the global one from Settings → Agents (if set); show that.
-  const { watcher: eff } = useAgentDefaults(agent.id, isAdmin);
+  const { watcher: eff } = useAgentDefaults(agent.id, canAct);
   const inherited = !cfgQuery.data?.screenshot_watcher && eff?.source === 'global' ? eff.config : null;
   const titleId = `ag-watch-${agent.id}`;
-  const canEdit = isAdmin && agent.online;
+  const canEdit = canAct && agent.online;
 
   const [enabled, setEnabled] = useState(false);
   const [thresholds, setThresholds] = useState<number[]>([30, 60, 120]);

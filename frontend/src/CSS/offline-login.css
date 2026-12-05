@@ -1,15 +1,6 @@
 /* Agents-only sign-in (Login.tsx, Navbar.tsx) and the dashboard's "All" view (App.tsx). Colours come from the
    palette variables, so light and dark themes follow without dark: variants. */
 
-/* Login page: a mode that's unavailable while Proxmox is unreachable. */
-.lp-mode-option:has(input:disabled) {
-  cursor: not-allowed;
-  opacity: 0.6;
-}
-.lp-mode-option:has(input:disabled):hover {
-  border-color: var(--lp-gray-300);
-}
-
 /* Navbar: why this session is agents only. Icon + text, so it doesn't rely on colour. */
 .lp-session-note {
   display: inline-flex;
@@ -54,4 +45,17 @@
   font-size: 1rem;
   font-weight: 700;
   color: var(--lp-gray-900);
+}
+
+/* Navbar: the role of an operator or viewer, next to the user name (access.ts). */
+.lp-role-badge {
+  margin-inline-start: 0.375rem;
+  padding: 0 0.375rem;
+  border: 1px solid var(--lp-gray-300);
+  border-radius: 999px;
+  font-size: 0.6875rem;
+  font-weight: 600;
+  line-height: 1.25rem;
+  color: var(--lp-gray-700);
+  white-space: nowrap;
 }

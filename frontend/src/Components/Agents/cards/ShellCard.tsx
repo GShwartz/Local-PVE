@@ -31,13 +31,13 @@ const TIMEOUTS = [30, 60, 300, 900, 1800, 3600];
  * output by polling the job (`?since=`). Running / exit code follow the job, not the HTTP call.
  * Ctrl+Enter runs; Cancel asks the backend to stop the job.
  */
-const ShellCard = ({ agent, isAdmin }: AgentCardProps) => {
+const ShellCard = ({ agent, canAct }: AgentCardProps) => {
   const uid = useId();
   const mac = agent.os === 'macos';
   const shells = SHELLS[agent.os === 'windows' ? 'windows' : mac ? 'macos' : 'linux'];
   // Pre-filled from Settings → Agents (per-agent override, else global). Settings has no macOS shell field (a Mac
   // gets the Linux values, bash), so a Mac starts in zsh, its own default.
-  const { defaults } = useAgentDefaults(agent.id, isAdmin);
+  const { defaults } = useAgentDefaults(agent.id, canAct);
   const [shell, setShell] = useDefaulted<string>(
     mac ? undefined : defaults?.shell[agent.os === 'windows' ? 'windows_shell' : 'linux_shell'], shells[0].id);
   const [command, setCommand] = useState('');
@@ -49,7 +49,7 @@ const ShellCard = ({ agent, isAdmin }: AgentCardProps) => {
   const stick = useRef(true);
   const [now, setNow] = useState(Date.now());
   const titleId = `ag-shell-${agent.id}`;
-  const can = isAdmin && agent.online;
+  const can = canAct && agent.online;
   const win = agent.os === 'windows';
   const runsAs = win ? 'SYSTEM' : 'root';
 

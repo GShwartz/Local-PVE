@@ -11,6 +11,8 @@ import {
 import { agentLabel, formatDateTime, formatRelative, osLabel } from './agentUtils';
 import { AgentStatus } from './AgentsTable';
 import { useAgentAdmin } from './useAgentAdmin';
+import { useAccess } from '../../access';
+import ReadOnlyNote from '../common/ReadOnlyNote';
 import { useAgentRunner } from './useAgentJob';
 import { Spinner } from './cards/common';
 
@@ -96,8 +98,11 @@ const ExeBlock = ({ uid, info, token }: { uid: string; info: InstallInfo; token:
  */
 const AgentsPage = ({ addAlert }: { addAlert: (msg: string, type: string) => void }) => {
   const uid = useId();
-  const install = useQuery({ queryKey: installInfoKey, queryFn: fetchInstallInfo, staleTime: 5 * 60_000 });
-  const tokens = useQuery({ queryKey: tokensKey, queryFn: fetchTokens });
+  // Tokens, install commands and managing agents are admin-only (the backend refuses them for anyone else);
+  // other roles see the enrolled agents only.
+  const { isAdmin } = useAccess();
+  const install = useQuery({ queryKey: installInfoKey, queryFn: fetchInstallInfo, staleTime: 5 * 60_000, enabled: isAdmin });
+  const tokens = useQuery({ queryKey: tokensKey, queryFn: fetchTokens, enabled: isAdmin });
   const agents = useQuery({ queryKey: agentsKey, queryFn: fetchAgents, refetchInterval: 5000 });
   const admin = useAgentAdmin(addAlert);
   const { busy, run } = useAgentRunner(addAlert);
@@ -139,8 +144,10 @@ const AgentsPage = ({ addAlert }: { addAlert: (msg: string, type: string) => voi
         </p>
       </div>
 
+      {!isAdmin && <ReadOnlyNote>Read-only: only an administrator creates enrollment tokens, installs agents and manages them.</ReadOnlyNote>}
+
       {/* ── New token (shown once) ── */}
-      {fresh && (
+      {isAdmin && fresh && (
         <section aria-labelledby={`${uid}-fresh`} className="rounded-xl border-2 border-emerald-300 bg-emerald-50 p-5 space-y-3">
           <h3 id={`${uid}-fresh`} className="flex items-center gap-2 text-sm font-semibold text-emerald-900">
             <KeyRound size={16} aria-hidden="true" /> New enrollment token{fresh.note ? `: ${fresh.note}` : ''}
@@ -162,7 +169,7 @@ const AgentsPage = ({ addAlert }: { addAlert: (msg: string, type: string) => voi
         </section>
       )}
 
-      <div className="grid gap-5">
+      {isAdmin && <div className="grid gap-5">
         {/* ── Tokens ── */}
         <Panel id={`${uid}-tokens`} title="Enrollment tokens" icon={<KeyRound size={16} aria-hidden="true" />}
           aside={hiddenCount > 0 && (
@@ -278,7 +285,7 @@ const AgentsPage = ({ addAlert }: { addAlert: (msg: string, type: string) => voi
           )}
         </Panel>
 
-      </div>
+      </div>}
 
       {/* ── Agents ── */}
       <Panel id={`${uid}-agents`} title="Enrolled agents" icon={<Power size={16} aria-hidden="true" />}
@@ -297,7 +304,7 @@ const AgentsPage = ({ addAlert }: { addAlert: (msg: string, type: string) => voi
                   {['Name', 'Status', 'OS', 'Version', 'Last seen'].map((h) => (
                     <th key={h} scope="col" className="px-3 py-2 text-left text-[11px] font-semibold text-gray-500 uppercase tracking-wider">{h}</th>
                   ))}
-                  <th scope="col" className="px-3 py-2 text-right text-[11px] font-semibold text-gray-500 uppercase tracking-wider">Manage</th>
+                  {isAdmin && <th scope="col" className="px-3 py-2 text-right text-[11px] font-semibold text-gray-500 uppercase tracking-wider">Manage</th>}
                 </tr>
               </thead>
               <tbody>
@@ -315,7 +322,7 @@ const AgentsPage = ({ addAlert }: { addAlert: (msg: string, type: string) => voi
                       <td data-label="Last seen" className="px-3 py-2 text-xs text-gray-600">
                         {a.online ? 'Now' : <span title={formatDateTime(a.last_seen)}>{formatRelative(a.last_seen)}</span>}
                       </td>
-                      <td className="px-3 py-2">
+                      {isAdmin && <td className="px-3 py-2">
                         <div className="flex flex-wrap justify-end gap-1">
                           <button type="button" onClick={() => admin.openRename(a)} disabled={admin.busy.has(`rename-${a.id}`)}
                             className="inline-flex items-center gap-1 px-2 py-1 rounded-md text-xs font-semibold text-gray-700 hover:bg-gray-100 disabled:opacity-50">
@@ -333,7 +340,7 @@ const AgentsPage = ({ addAlert }: { addAlert: (msg: string, type: string) => voi
                             <span className="sr-only"> {name}</span>
                           </button>
                         </div>
-                      </td>
+                      </td>}
                     </tr>
                   );
                 })}

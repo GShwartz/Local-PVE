@@ -7,10 +7,11 @@ import { openDesktop } from '../Desktop/openDesktop';
 import PopupMenu, { type PopupMenuItem } from '../TableComponents/ActionButtons/PopupMenu';
 import { agentsKey, fetchAgents, type Agent } from './agentsApi';
 import {
-  agentLabel, formatDateTime, formatDuration, formatRelative, hasCap, isAdminRole, osLabel, secondsSince,
+  agentLabel, formatDateTime, formatDuration, formatRelative, hasCap, osLabel, secondsSince,
 } from './agentUtils';
 import AgentExpandedRow from './AgentExpandedRow';
 import { useAgentAdmin } from './useAgentAdmin';
+import { useAccess } from '../../access';
 
 type SortKey = 'status' | 'name' | 'os' | 'vm' | 'version' | 'seen';
 
@@ -82,7 +83,7 @@ const AgentsTable = ({
   /** Admins: open the Agents page (enrollment). */
   onOpenAgentsPage?: () => void;
 }) => {
-  const [isAdmin] = useState(isAdminRole);
+  const { isAdmin, can } = useAccess();
   const agents = useQuery({ queryKey: agentsKey, queryFn: fetchAgents, refetchInterval: 5000 });
   const admin = useAgentAdmin(addAlert);
   const [expanded, setExpanded] = useState<Set<string>>(new Set());
@@ -140,8 +141,8 @@ const AgentsTable = ({
     );
   }
 
-  // Remote desktop (admins, Windows agents): needs the agent online with rdp.tunnel (2.6.0, not Home).
-  const desktopItem = (a: Agent): PopupMenuItem[] => (a.os !== 'windows' ? [] : [{
+  // Remote desktop (Windows agents, the Remote desktop permission): needs the agent online with rdp.tunnel (2.6.0, not Home).
+  const desktopItem = (a: Agent): PopupMenuItem[] => (a.os !== 'windows' || !can('agent.desktop') ? [] : [{
     key: 'desktop',
     label: 'Remote desktop…',
     icon: MonitorSmartphone,
@@ -150,17 +151,20 @@ const AgentsTable = ({
     onSelect: () => openDesktop({ kind: 'agent', agent_id: a.id, name: agentLabel(a) }),
   }]);
 
+  // Each item follows its permission (src/access.ts); rename/disable/remove are admin-only.
   const menuItems = (a: Agent): PopupMenuItem[] => [
     ...desktopItem(a),
-    {
-      key: 'reboot', label: 'Reboot…', icon: RotateCw, tone: 'danger',
+    ...(can('agent.power') ? [{
+      key: 'reboot', label: 'Reboot…', icon: RotateCw, tone: 'danger' as const,
       disabled: !a.online || !hasCap(a, 'power.reboot') || admin.busy.has(`reboot-${a.id}`),
       hint: !a.online ? 'Agent is offline' : !hasCap(a, 'power.reboot') ? 'Not supported' : undefined,
       onSelect: () => admin.askReboot(a),
-    },
-    { key: 'rename', label: 'Rename…', icon: Pencil, onSelect: () => admin.openRename(a) },
-    { key: 'enable', label: a.enabled ? 'Disable…' : 'Enable', icon: Power, onSelect: () => admin.toggleEnabled(a) },
-    { key: 'remove', label: 'Remove…', icon: Trash2, tone: 'danger', onSelect: () => admin.openRemove(a) },
+    }] : []),
+    ...(isAdmin ? [
+      { key: 'rename', label: 'Rename…', icon: Pencil, onSelect: () => admin.openRename(a) },
+      { key: 'enable', label: a.enabled ? 'Disable…' : 'Enable', icon: Power, onSelect: () => admin.toggleEnabled(a) },
+      { key: 'remove', label: 'Remove…', icon: Trash2, tone: 'danger' as const, onSelect: () => admin.openRemove(a) },
+    ] : []),
   ];
 
   const total = agents.data?.length ?? 0;
@@ -215,7 +219,7 @@ const AgentsTable = ({
                     ) : h.label}
                   </th>
                 ))}
-                <th data-col="actions" scope="col">{isAdmin ? 'Actions' : <span className="sr-only">Actions</span>}</th>
+                <th data-col="actions" scope="col"><span className="sr-only">Actions</span></th>
               </tr>
             </thead>
             <tbody>
@@ -264,7 +268,7 @@ const AgentsTable = ({
                           : <span className="text-gray-500" title={formatDateTime(a.last_seen)}>{formatRelative(a.last_seen)}</span>}
                       </td>
                       <td data-col="actions">
-                        {isAdmin && (
+                        {menuItems(a).length > 0 && (
                           <PopupMenu
                             items={menuItems(a)}
                             triggerLabel={`More actions for ${name}`}
@@ -278,7 +282,7 @@ const AgentsTable = ({
                       </td>
                     </tr>
                     {open && (
-                      <AgentExpandedRow agent={a} isAdmin={isAdmin} addAlert={addAlert} admin={admin} colSpan={COLS} />
+                      <AgentExpandedRow agent={a} addAlert={addAlert} admin={admin} colSpan={COLS} />
                     )}
                   </Fragment>
                 );

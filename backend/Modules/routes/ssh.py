@@ -2,7 +2,7 @@
 Remote SSH relay: browser (xterm.js) <-> WebSocket <-> asyncssh <-> the VM (docs/AGENTS_DESIGN.md §4.4).
 
 WS /ws/ssh/{node}/{vmid}?ticket=&csrf_token=
-- Any role with a live ticket (the VM's own SSH credentials are the real gate).
+- Admins, or operators with the `vm.ssh` permission (main.PermissionGate, before the socket is accepted); the VM's own SSH credentials are still needed.
 - First client frame: {type: "connect", username, password?, private_key?, passphrase?, host?, port?: 22, cols, rows}.
   `host` must be one of the VM's guest-agent IPv4s (else close 4403); default = the first one.
   No guest-agent IP -> {type: "error", code: "no_ip"} and close.

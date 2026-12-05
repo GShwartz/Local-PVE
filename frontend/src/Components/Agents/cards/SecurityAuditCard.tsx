@@ -109,11 +109,11 @@ const Row = ({ label, value, tone }: { label: string; value: ReactNode; tone?: '
  * listening ports, pending reboot. security.audit; Windows and macOS (FileVault, Gatekeeper, SIP, automatic updates,
  * XProtect, Remote Login, Screen Sharing, application firewall); admin only.
  */
-const SecurityAuditCard = ({ agent, isAdmin }: AgentCardProps) => {
+const SecurityAuditCard = ({ agent, canAct }: AgentCardProps) => {
   const job = useAgentJob<Audit>(agent.id);
   const { state, running } = job;
   const titleId = `ag-audit-${agent.id}`;
-  const can = isAdmin && agent.online;
+  const can = canAct && agent.online;
   const a = state.result;
   const err = jobStateError(state);
   const mac = agent.os === 'macos';

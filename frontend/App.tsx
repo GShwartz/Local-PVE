@@ -23,7 +23,8 @@ import AgentsTable from './src/Components/Agents/AgentsTable';
 import DashboardViewSwitch, { useDashboardView } from './src/Components/Agents/DashboardViewSwitch';
 import './src/CSS/agents.css';
 import { Auth, VM } from './src/types';
-import { isAgentsOnly, LOGIN_MODES, LoginMode, modeFor, rememberModeFor, SESSION_KEY, sessionKind, setLoginMode, showsAgents, showsPve, useStoredMode } from './src/mode';
+import { isAgentsOnly, SESSION_KEY, sessionKind } from './src/mode';
+import { ADMIN_PAGES, clearAccess, PERMISSIONS_KEY, refreshAccess, useAccess } from './src/access';
 import './src/CSS/offline-login.css';
 
 /** Sign out on the server too: an app session token (agents-only sign-in) is revoked; for a Proxmox ticket
@@ -31,11 +32,10 @@ import './src/CSS/offline-login.css';
 const revokeSession = () => {
   if (localStorage.getItem('ticket')) void api.post('/auth/logout').catch(() => undefined);
 };
-const AUTH_KEYS = ['ticket', 'csrf_token', 'username', 'role', 'user_dir', SESSION_KEY];
+const AUTH_KEYS = ['ticket', 'csrf_token', 'username', 'role', 'user_dir', SESSION_KEY, PERMISSIONS_KEY];
 
-// Pages that belong to one side of the app; the login mode hides the other side's pages.
+// Pages that need Proxmox: hidden in an agents-only session (no Proxmox ticket).
 const PVE_PAGES: Page[] = ['firewall', 'integrations'];
-const AGENT_PAGES: Page[] = ['agents'];
 
 const NODE = 'pve';
 
@@ -114,7 +114,7 @@ function App() {
     const csrf_token = localStorage.getItem('csrf_token');
     if (ticket && csrf_token) {
       const username = localStorage.getItem('username') ?? undefined;
-      const role = (localStorage.getItem('role') as Auth['role']) ?? 'admin';
+      const role = (localStorage.getItem('role') as Auth['role']) ?? 'viewer';
       const user_dir = localStorage.getItem('user_dir') ?? undefined;
       setAuth({ ticket, csrf_token, username, role, user_dir });
     }
@@ -125,6 +125,7 @@ function App() {
     const onLogout = (e: Event) => {
       revokeSession();
       AUTH_KEYS.forEach(k => localStorage.removeItem(k));
+      clearAccess();
       clearActivity();
       setAuth(null);
       const idle = (e as CustomEvent).detail?.reason === 'idle';
@@ -147,6 +148,10 @@ function App() {
 
   // Keep the Proxmox ticket fresh while logged in (tickets expire after 2 hours).
   const isLoggedIn = !!auth;
+  // Role and permissions: ask the backend again at start (an admin may have changed them since the sign-in).
+  useEffect(() => {
+    if (isLoggedIn) void refreshAccess();
+  }, [isLoggedIn]);
   useEffect(() => (isLoggedIn ? startTicketRenewal() : undefined), [isLoggedIn]);
   // Log out after 30 minutes without any interaction (in any open tab).
   useEffect(() => (isLoggedIn
@@ -163,45 +168,24 @@ function App() {
     return () => window.clearInterval(timer);
   }, [isLoggedIn, session]);
 
-  const role = auth?.role ?? 'admin';
-  // Login mode (PVE management / Agent management / Admin). Admin mode needs the admin role;
-  // agents-only sessions are always in Agent mode.
-  const mode = modeFor(useStoredMode(), auth?.role, agentsOnly);
-  const pve = showsPve(mode);
-  const agents = showsAgents(mode);
+  // What the user may do comes from the role (src/access.ts): admins everything, operators their permissions,
+  // viewers read-only. Every page is open to every role except User Management and the Audit log.
+  const { role, isAdmin } = useAccess();
+  // An agents-only session has no Proxmox ticket, so nothing that needs Proxmox is shown.
+  const pve = !agentsOnly;
 
   // Redirect to dashboard if current page is inaccessible
   useEffect(() => {
-    // Every page but the dashboard is admin-only.
-    const restricted: Page[] = role === 'admin' ? [] : ['users', 'audit', 'settings', 'integrations', 'firewall', 'agents'];
+    const restricted: Page[] = isAdmin ? [] : [...ADMIN_PAGES];
     if (!pve) restricted.push(...PVE_PAGES);
-    if (!agents) restricted.push(...AGENT_PAGES);
     if (restricted.includes(activePage)) setActivePage('dashboard');
-  }, [role, activePage, pve, agents]);
+  }, [isAdmin, activePage, pve]);
 
-  // The modes this user can switch to without signing out (Admin needs the admin role; agents-only: none).
-  const availableModes = agentsOnly ? LOGIN_MODES.filter(m => m.id === 'agent')
-    : LOGIN_MODES.filter(m => m.id !== 'admin' || role === 'admin');
-  // PVE mode shows the VMs, Agent mode the agents; Admin mode lets the dashboard switch pick (or All).
-  const effectiveDashboardView = !agents ? 'vms' : !pve ? 'agents' : dashboardView;
+  // The dashboard switch picks VMs, agents or both; agents-only sessions show the agents.
+  const effectiveDashboardView = !pve ? 'agents' : dashboardView;
   const showVms = effectiveDashboardView === 'vms' || effectiveDashboardView === 'all';
   const showAgentsTable = effectiveDashboardView === 'agents' || effectiveDashboardView === 'all';
   const allView = effectiveDashboardView === 'all';
-
-  // The navbar mode switch: the backend records it (audit `mode_switch`) before the UI changes.
-  const switchMode = async (to: LoginMode) => {
-    const from = mode;
-    if (to === from) return;
-    try {
-      await api.post('/auth/mode-switch', { from, to });
-    } catch (err: any) {
-      addAlert(err?.response?.data?.detail || 'Couldn’t switch modes. Try again.', 'error');
-      return;
-    }
-    setLoginMode(to);
-    rememberModeFor([auth?.username], to);
-    addAlert(`Switched to ${LOGIN_MODES.find(x => x.id === to)?.label ?? to}.`, 'info');
-  };
 
   const sessionNote = session === 'offline'
     ? (proxmoxBack
@@ -229,7 +213,7 @@ function App() {
   const { data: vms, error: vmsError, isLoading } = useQuery({
     queryKey: ['vms', NODE],
     queryFn: () => fetchVMs(NODE),
-    // Agent mode skips Proxmox: no VM list polling.
+    // An agents-only session skips Proxmox: no VM list polling.
     enabled: !!auth && pve,
     refetchInterval: 2000,
     placeholderData: keepPreviousData,
@@ -266,13 +250,12 @@ function App() {
       <div className={`flex-shrink-0 transition-all duration-500 ${anyModalOpen ? 'opacity-50 pointer-events-none' : 'opacity-100'}`}>
         <Navbar
           username={auth.username}
-          mode={mode}
-          modes={availableModes}
-          onModeChange={m => { void switchMode(m); }}
+          role={role}
           sessionNote={sessionNote}
           onLogout={() => {
             revokeSession();
             AUTH_KEYS.forEach(k => localStorage.removeItem(k));
+            clearAccess();
             clearActivity();
             setAuth(null);
           }}
@@ -296,8 +279,7 @@ function App() {
           onCreateLXCClick={() => { closeAllModals(); closeOverlay(); addAlert('Create LXC Container — coming soon.', 'info'); }}
           onCreateK8sClick={() => { closeAllModals(); closeOverlay(); setIsCreateK8sModalOpen(true); }}
           onDeployAppClick={() => { closeAllModals(); closeOverlay(); setIsDeployAppModalOpen(true); }}
-          role={role}
-          mode={mode}
+          agentsOnly={agentsOnly}
           isOpen={sidebarOpen}
           overlay={isNarrow}
           pageTitle={pageTitles[activePage]}
@@ -313,7 +295,7 @@ function App() {
         {/* Main content with scale-down effect */}
         <main className={`min-w-0 flex-1 overflow-y-auto bg-gray-50 relative transition-all duration-500 ease-out ${anyModalOpen ? 'scale-[0.985]' : 'scale-100'}`}>
           <div className="p-3 sm:p-6 min-h-full">
-            {activePage === 'dashboard' && pve && agents && (
+            {activePage === 'dashboard' && pve && (
               <div className="mb-4">
                 <DashboardViewSwitch value={dashboardView} onChange={setDashboardView} />
               </div>
@@ -359,41 +341,42 @@ function App() {
               </section>
             )}
 
-            {activePage === 'users' && role === 'admin' && (
+            {activePage === 'users' && isAdmin && (
               <UserManagementView addAlert={addAlert} agentsOnly={agentsOnly} />
             )}
 
-            {activePage === 'audit' && role === 'admin' && (
+            {activePage === 'audit' && isAdmin && (
               <AuditLogView />
             )}
 
-            {activePage === 'firewall' && role === 'admin' && pve && (
+            {/* Every role opens these; the pages themselves are read-only for whoever can't act. */}
+            {activePage === 'firewall' && pve && (
               <FirewallAdminView addAlert={addAlert} />
             )}
 
-            {activePage === 'agents' && role === 'admin' && agents && (
+            {activePage === 'agents' && (
               <AgentsPage addAlert={addAlert} />
             )}
 
-            {activePage === 'integrations' && role === 'admin' && pve && (
+            {activePage === 'integrations' && pve && (
               <IntegrationsView addAlert={addAlert} />
             )}
 
-            {/* Documentation: every role, every login mode (no backend calls). */}
+            {/* Documentation: every role, every session (no backend calls). */}
             {activePage === 'docs' && (
               <Suspense fallback={<p className="text-sm text-gray-500" role="status">Loading documentation…</p>}>
                 <DocsPage />
               </Suspense>
             )}
 
-            {activePage === 'settings' && role === 'admin' && (
+            {activePage === 'settings' && (
               <SettingsView addAlert={addAlert} auth={auth} />
             )}
           </div>
         </main>
       </div>
 
-      {/* ── Modals ── (PVE only: not even mounted in Agent mode) */}
+      {/* ── Modals ── (need Proxmox: not even mounted in an agents-only session) */}
       {pve && (<>
       <CreateVMModal
         isOpen={isCreateModalOpen}

@@ -15,7 +15,7 @@ interface RegKey { hive: string; path: string; values: RegValue[]; subkeys: stri
  * Registry editor (info.txt, admin): read a key (values + subkeys, navigable), set a value, delete a value.
  * registry.get / registry.set / registry.delete. Writes change the machine — handle with care.
  */
-const RegistryCard = ({ agent, isAdmin, addAlert }: AgentCardProps) => {
+const RegistryCard = ({ agent, canAct, addAlert }: AgentCardProps) => {
   const [hive, setHive] = useState('HKLM');
   const [path, setPath] = useState('SOFTWARE\\Microsoft\\Windows\\CurrentVersion');
   const [data, setData] = useState<RegKey | null>(null);
@@ -25,7 +25,7 @@ const RegistryCard = ({ agent, isAdmin, addAlert }: AgentCardProps) => {
   const [nv, setNv] = useState({ name: '', type: 'string', value: '' });
   const { busy, run } = useAgentRunner(addAlert);
   const titleId = `ag-reg-${agent.id}`;
-  const can = isAdmin && agent.online;
+  const can = canAct && agent.online;
 
   const read = async (h: string, pth: string) => {
     setLoading(true); setErr(null);

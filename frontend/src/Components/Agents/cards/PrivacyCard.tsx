@@ -12,12 +12,12 @@ interface PrivacyResult { settings: PrivacySetting[] }
  * by a registry value. "On" means the data collection / feature is enabled. Reads privacy.get; a toggle is
  * privacy.set. Admin only.
  */
-const PrivacyCard = ({ agent, isAdmin, addAlert }: AgentCardProps) => {
-  const q = useAgentRead<PrivacyResult>(agent, 'privacy.get', isAdmin && agent.online);
+const PrivacyCard = ({ agent, canAct, canRead = canAct, addAlert }: AgentCardProps) => {
+  const q = useAgentRead<PrivacyResult>(agent, 'privacy.get', canRead && agent.online);
   const { busy, run } = useAgentRunner(addAlert);
   const key = agentActionKey(agent.id, 'privacy.get');
   const titleId = `ag-priv-${agent.id}`;
-  const can = isAdmin && agent.online;
+  const can = canAct && agent.online;
 
   const toggle = (setting: string, enabled: boolean) =>
     run(`pv-${setting}`, () => runActionResult(agent.id, 'privacy.set', { setting, enabled }, { waitS: 15 }),
@@ -34,7 +34,7 @@ const PrivacyCard = ({ agent, isAdmin, addAlert }: AgentCardProps) => {
             'Some settings apply only after the user signs out or the machine restarts. Windows Settings may show them as "managed by your organization".',
           ]} />
         </>}>
-        {can && <ReloadButton label="Reload privacy settings" onClick={() => q.refetch()} spinning={q.isFetching} />}
+        {canRead && agent.online && <ReloadButton label="Reload privacy settings" onClick={() => q.refetch()} spinning={q.isFetching} />}
       </CardHead>
       {!agent.online && <div className="mb-3"><OfflineNote what="Privacy settings" /></div>}
       {q.isLoading && <Loading>Loading settings…</Loading>}

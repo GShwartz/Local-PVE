@@ -16,11 +16,11 @@ const Meter = ({ percent, label }: { percent: number; label: string }) => {
 };
 
 /*
- * System info: live `sysinfo` for admins while the agent is online; otherwise (other roles, or
- * offline) what the agent last reported in its hello (GET /agents/{id}).
+ * System info: live `sysinfo` (a status read: every role) while the agent is online; otherwise (offline) what
+ * the agent last reported in its hello (GET /agents/{id}).
  */
-const SystemInfoCard = ({ agent, isAdmin }: AgentCardProps) => {
-  const live = isAdmin && agent.online && agent.capabilities.includes('sysinfo');
+const SystemInfoCard = ({ agent, canAct, canRead = canAct }: AgentCardProps) => {
+  const live = canRead && agent.online && agent.capabilities.includes('sysinfo');
   const sys = useAgentRead<SysinfoResult>(agent, 'sysinfo', live, { waitS: 15 });
   const detail = useQuery({ queryKey: agentKey(agent.id), queryFn: () => fetchAgent(agent.id), staleTime: 30_000 });
   const hello = detail.data?.info ?? null;

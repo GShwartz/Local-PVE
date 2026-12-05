@@ -28,7 +28,7 @@ Local-PVE is a web app for running a small Proxmox VE environment and the machin
 **Setting up**
 
 - [Installation](Installation.md): requirements, installing the backend, frontend and database, first start.
-- [Getting started](Getting-Started.md): signing in, login modes, the screen layout, themes, sessions.
+- [Getting started](Getting-Started.md): signing in, what your role lets you do, the screen layout, themes, sessions.
 
 **Virtual machines**
 
@@ -66,7 +66,7 @@ Local-PVE is a web app for running a small Proxmox VE environment and the machin
 - **Remote SSH** to Linux VMs and **Remote desktop** to Windows machines, without any app on your PC.
 - **Agents** on Windows, Linux and macOS machines: system information, processes, a command shell, files, scripts, screenshots and a screenshot watcher, popup messages, Windows Update and macOS Software Update, Remote Desktop settings, startup apps, firewall, privacy and registry settings, installed applications, a network scan and a security audit.
 - **Users and roles** (admin, operator, viewer) that are real Proxmox users, plus local agent-only accounts.
-- **Login modes:** PVE management, Agent management or Admin, switchable without signing out.
+- **Role-based access:** admins do everything, operators what an admin ticked for them, viewers look without changing anything.
 - **Audit log** of every change, **light and dark themes**, and a layout that works on any screen size.
 
 ## Reading this documentation in the app

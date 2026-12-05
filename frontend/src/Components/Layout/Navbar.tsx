@@ -1,19 +1,15 @@
-import { useState, useRef, useEffect, useId, type ChangeEvent } from 'react';
+import { useState, useRef, useEffect, type ChangeEvent } from 'react';
 import { FiBell, FiLogOut, FiCheckCircle, FiTrash2, FiUser } from 'react-icons/fi';
 import { Menu, PanelLeftClose, Server, Sun, Moon, WifiOff, Bot, RefreshCw } from 'lucide-react';
 import { toggleScheme, useColorScheme } from '../../theme';
 import { Alert } from '../Alerts';
 import AlertStatusLine from './AlertStatusLine';
 import styles from '../../CSS/Navbar.module.css';
-import type { LoginMode } from '../../mode';
-import '../../CSS/login-mode.css';
 
 interface NavbarProps {
   username?: string;
-  /** Login mode, switchable here among the modes the user may use (no sign-out needed). */
-  mode?: LoginMode;
-  modes?: { id: LoginMode; label: string; short: string }[];
-  onModeChange?: (mode: LoginMode) => void;
+  /** The signed-in user's role; operators and viewers see it next to their name (admins don't). */
+  role?: string;
   /** Why this session is agents only (no Proxmox ticket), shown next to the user name. */
   sessionNote?: { text: string; tone: 'warning' | 'info' | 'neutral' };
   onLogout: () => void;
@@ -28,8 +24,7 @@ interface NavbarProps {
   onNavigateDashboard?: () => void;
 }
 
-const Navbar = ({ username, mode, modes = [], onModeChange, sessionNote, onLogout, alertHistory, liveAlerts = [], dismissAlert, markAsRead, markAllAsRead, sidebarOpen = true, onToggleSidebar, onNavigateDashboard }: NavbarProps) => {
-  const modeSelectId = useId();
+const Navbar = ({ username, role, sessionNote, onLogout, alertHistory, liveAlerts = [], dismissAlert, markAsRead, markAllAsRead, sidebarOpen = true, onToggleSidebar, onNavigateDashboard }: NavbarProps) => {
   const [showHistory, setShowHistory] = useState(false);
   const [order, setOrder] = useState<'newToOld' | 'oldToNew'>('newToOld');
   const [alerts, setAlerts] = useState(alertHistory);
@@ -177,20 +172,6 @@ const Navbar = ({ username, mode, modes = [], onModeChange, sessionNote, onLogou
 
         {/* Right: notifications + username + logout */}
         <div className={styles['navbar-right']}>
-          {mode && onModeChange && modes.length > 1 && (
-            <>
-              <label htmlFor={modeSelectId} className="sr-only">Mode</label>
-              <select
-                id={modeSelectId}
-                value={mode}
-                onChange={e => onModeChange(e.target.value as LoginMode)}
-                className="lp-mode-select"
-                title="Mode: what this session shows"
-              >
-                {modes.map(m => <option key={m.id} value={m.id}>{m.short}</option>)}
-              </select>
-            </>
-          )}
           {sessionNote && (
             <span className="lp-session-note" data-tone={sessionNote.tone} title={sessionNote.text}>
               {sessionNote.tone === 'warning' ? <WifiOff size={14} aria-hidden="true" />
@@ -203,6 +184,13 @@ const Navbar = ({ username, mode, modes = [], onModeChange, sessionNote, onLogou
             <div className={styles['username-badge']}>
               <FiUser className="text-gray-500 text-sm" />
               <span>{username}</span>
+              {role && role !== 'admin' && (
+                <span className="lp-role-badge" title={role === 'viewer'
+                  ? 'Viewer: you can look at everything but not change anything.'
+                  : 'Operator: you can use what an administrator allowed for you.'}>
+                  {role === 'viewer' ? 'Viewer' : 'Operator'}
+                </span>
+              )}
             </div>
           )}
 

@@ -1,10 +1,11 @@
 import { useId, useState } from 'react';
 import { useQuery, useQueryClient } from '@tanstack/react-query';
-import { Bot, Plus, KeyRound, Trash2, UserX, UserCheck, AlertCircle, Pencil, Check, X, History } from 'lucide-react';
+import { Bot, Plus, KeyRound, Trash2, UserX, UserCheck, AlertCircle, Pencil, Check, X, History, ListChecks } from 'lucide-react';
 import { FiTrash2, FiUserX } from 'react-icons/fi';
 import api from '../../api';
 import ConfirmActionDialog from '../TableComponents/ActionButtons/ConfirmActionDialog';
 import { errText, fmtLogin, FormDialog, iconBtn, inputCls, labelCls, RoleBadge, type Role } from './shared';
+import PermissionsDialog, { PermissionSummary, useUserPermissions } from './PermissionsDialog';
 
 /*
  * Local agent accounts: app accounts (backend table local_accounts, salted scrypt) that sign in to
@@ -41,7 +42,7 @@ interface LocalResponse {
 const NAME_RE = /^[A-Za-z0-9][A-Za-z0-9._-]{0,63}$/;
 const AGENT_ROLE_TEXT: Record<Role, string> = {
   admin: 'Runs agent actions, changes agent settings and manages local accounts.',
-  operator: 'Sees agents and their details. Agent actions need an admin.',
+  operator: 'Sees agents and their details, and runs the agent actions an admin ticks for them (Permissions).',
   viewer: 'Sees agents and their details, read only.',
 };
 
@@ -152,6 +153,8 @@ const LocalAccountsSection = ({ addAlert }: { addAlert: (message: string, type: 
   const [editing, setEditing] = useState<{ id: number; role: Role } | null>(null);
   const [busy, setBusy] = useState<string | null>(null);
   const [confirm, setConfirm] = useState<Confirm | null>(null);
+  const [permsFor, setPermsFor] = useState<string | null>(null);
+  const perms = useUserPermissions();
 
   const refresh = () => queryClient.invalidateQueries({ queryKey: ['local-accounts'] });
   const act = async (key: string, fn: () => Promise<unknown>, ok: string) => {
@@ -232,7 +235,10 @@ const LocalAccountsSection = ({ addAlert }: { addAlert: (message: string, type: 
                               <X size={13} aria-hidden="true" /> Cancel
                             </button>
                           </div>
-                        ) : <span title={AGENT_ROLE_TEXT[a.role]}><RoleBadge role={a.role} /></span>}
+                        ) : <>
+                          <span title={AGENT_ROLE_TEXT[a.role]}><RoleBadge role={a.role} /></span>
+                          {a.role === 'operator' && <PermissionSummary name={a.username} perms={perms} agentsOnly />}
+                        </>}
                       </td>
                       <td data-label="Status" className="px-5 py-3.5">
                         <span className={`inline-flex items-center gap-1.5 px-2.5 py-1 rounded-full text-xs font-semibold ${a.enabled ? 'bg-green-100 text-green-700' : 'bg-gray-100 text-gray-500'}`}>
@@ -249,6 +255,14 @@ const LocalAccountsSection = ({ addAlert }: { addAlert: (message: string, type: 
                             aria-disabled={me || undefined} onClick={() => { if (!me) setEditing({ id: a.id, role: a.role }); }}
                             className={`${iconBtn} hover:text-blue-600 hover:bg-blue-50`}>
                             <Pencil size={15} aria-hidden="true" />
+                          </button>
+                          <button type="button"
+                            title={a.role === 'operator' ? `What ${a.username} may do on agents` : a.role === 'admin' ? 'Admins can do everything' : 'Viewers are read only: make them operators to give permissions'}
+                            aria-label={`Permissions of ${a.username}`}
+                            aria-disabled={a.role !== 'operator' || undefined}
+                            onClick={() => { if (a.role === 'operator') setPermsFor(a.username); }}
+                            className={`${iconBtn} hover:text-blue-600 hover:bg-blue-50`}>
+                            <ListChecks size={15} aria-hidden="true" />
                           </button>
                           <button type="button" title={`New password for ${a.username}`} aria-label={`New password for ${a.username}`}
                             onClick={() => setPwFor(a)} className={`${iconBtn} hover:text-blue-600 hover:bg-blue-50`}>
@@ -344,6 +358,7 @@ const LocalAccountsSection = ({ addAlert }: { addAlert: (message: string, type: 
       )}
 
       {creating && <CreateLocalDialog onClose={() => setCreating(false)} onDone={(m) => { addAlert(m, 'success'); void refresh(); }} />}
+      {permsFor && <PermissionsDialog name={permsFor} agentsOnly onClose={() => setPermsFor(null)} addAlert={addAlert} />}
       {pwFor && <LocalPasswordDialog account={pwFor} onClose={() => setPwFor(null)} onDone={(m) => addAlert(m, 'success')} />}
       {confirm && (
         <ConfirmActionDialog

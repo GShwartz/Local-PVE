@@ -1,7 +1,5 @@
 import type { Agent } from './agentsApi';
 
-/** UI role check (localStorage `role`, like the console's power controls). The backend checks too. */
-export const isAdminRole = () => (localStorage.getItem('role') ?? 'admin') === 'admin';
 
 export const hasCap = (agent: Pick<Agent, 'capabilities'>, action: string) =>
   Array.isArray(agent.capabilities) && agent.capabilities.includes(action);

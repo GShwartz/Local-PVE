@@ -1,10 +1,9 @@
 """
-Sign-in without Proxmox (agents only), the mode switch audit, and local agent-only accounts.
+Sign-in without Proxmox (agents only) and local agent-only accounts.
 Rules: services/app_auth_pure.py; /login itself is in main.py.
 
 - GET  /auth/status              {proxmox: up|down, offline_login_days} (no auth; the login page's note)
-- GET  /auth/me                  the caller: {username, role, session: proxmox|local|offline}
-- POST /auth/mode-switch         {from, to}: audit entry `mode_switch` (Admin needs the admin role; app sessions stay in Agent mode)
+- GET  /auth/me                  the caller: {username, role, session: proxmox|local|offline, permissions}
 - POST /auth/logout              revokes an app session; for a Proxmox ticket it only forgets a legacy
                                  sign-in record (Proxmox tickets themselves can't be revoked)
 - GET|POST /local-accounts, PATCH|DELETE /local-accounts/{id}, PUT /local-accounts/{id}/password   (admin)
@@ -18,15 +17,16 @@ from __future__ import annotations
 from typing import Any, Dict, Optional
 
 from fastapi import APIRouter, Depends, HTTPException, Query
-from pydantic import BaseModel, ConfigDict, Field
+from pydantic import BaseModel
 
 from Modules.services import pve_lookup
 from Modules.services.app_auth_pure import (
-    AuthPayloadError, check_local_name, check_mode, check_new_password, check_role, is_app_token,
+    AuthPayloadError, check_local_name, check_new_password, check_role, is_app_token,
     remembered_max_age_days, token_hash, utcnow,
 )
 from Modules.services.app_auth_service import proxmox_status
 from Modules.services.app_auth_store import forget_cached, get_app_auth_store
+from Modules.services.permissions_store import permissions_for
 from Modules.services.pve_users import default_realm, display_name
 
 router = APIRouter()
@@ -62,7 +62,7 @@ def _bad(e: AuthPayloadError) -> HTTPException:
     return HTTPException(status_code=400, detail=str(e))
 
 
-# ── status, me, mode switch, logout ──────────────────────────────────────────
+# ── status, me, logout ──────────────────────────────────────────
 
 @router.get("/auth/status")
 async def auth_status():
@@ -71,34 +71,8 @@ async def auth_status():
 
 @router.get("/auth/me")
 async def auth_me(caller=Depends(get_caller)):
-    return {"username": caller.get("username"), "role": caller.get("role"), "session": caller.get("session", "proxmox")}
-
-
-class ModeSwitch(BaseModel):
-    model_config = ConfigDict(populate_by_name=True)
-    from_mode: Optional[str] = Field(None, alias="from")
-    to: str
-
-
-@router.post("/auth/mode-switch")
-async def mode_switch(body: ModeSwitch, caller=Depends(get_caller), store=Depends(get_app_auth_store)):
-    try:
-        to = check_mode(body.to)
-        frm = check_mode(body.from_mode) if body.from_mode else None
-    except AuthPayloadError as e:
-        raise _bad(e)
-    session = caller.get("session", "proxmox")
-    refused = None
-    if session != "proxmox" and to != "agent":
-        refused = "This sign-in is for agents only (no Proxmox session)."
-    elif to == "admin" and caller.get("role") != "admin":
-        refused = "Admin mode needs an administrator account."
-    details = {"from": frm, "to": to, "role": caller.get("role"), "session": session}
-    if refused:
-        await _audit(store, "mode_switch", caller.get("username"), details, status="failure", error=refused)
-        raise HTTPException(status_code=403, detail=refused)
-    await _audit(store, "mode_switch", caller.get("username"), details)
-    return {"mode": to}
+    return {"username": caller.get("username"), "role": caller.get("role"), "session": caller.get("session", "proxmox"),
+            "permissions": await permissions_for(caller)}
 
 
 @router.post("/auth/logout")

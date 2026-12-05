@@ -3,7 +3,10 @@ import { Server, ShieldAlert, Save, RefreshCw, Check, Network, Plus, Trash2, Dow
 import { setSchemePreference, useColorScheme, type SchemePreference } from '../../theme';
 import AddNodeModal from './AddNodeModal';
 import AddDatastoreModal from './AddDatastoreModal';
-import { showsAgents, showsPve, useLoginMode } from '../../mode';
+import { isAgentsOnly } from '../../mode';
+import { useAccess } from '../../access';
+import Locked from '../common/Locked';
+import ReadOnlyNote from '../common/ReadOnlyNote';
 import AgentsSettings from './AgentsSettings';
 import DatabaseSettings from './DatabaseSettings';
 
@@ -12,13 +15,14 @@ interface SettingsViewProps {
   auth?: any;
 }
 
-const Section = ({ title, icon: Icon, children }: { title: string; icon: LucideIcon; children: ReactNode }) => (
+/** `locked`: read-only for someone who isn't an admin (shared settings; Appearance stays personal). */
+const Section = ({ title, icon: Icon, locked = false, children }: { title: string; icon: LucideIcon; locked?: boolean; children: ReactNode }) => (
   <div className="bg-white rounded-xl border border-gray-200 shadow-sm overflow-hidden mb-5">
     <div className="flex items-center gap-2.5 px-5 py-3.5 border-b border-gray-200 bg-gray-50">
       <Icon size={16} className="text-blue-500" />
       <h3 className="text-sm font-semibold text-gray-700">{title}</h3>
     </div>
-    <div className="px-5 py-4">{children}</div>
+    <div className="px-5 py-4"><Locked locked={locked} reason="Only an administrator can change this.">{children}</Locked></div>
   </div>
 );
 
@@ -99,9 +103,8 @@ const saveDatastores = (ds: Datastore[]) => {
 };
 
 const SettingsView = ({ addAlert }: SettingsViewProps) => {
-  const mode = useLoginMode();
-  const pve = showsPve(mode); // Agent mode hides the Proxmox-only sections
-  const agents = showsAgents(mode); // PVE mode hides the Agents section
+  const pve = !isAgentsOnly(); // an agents-only session hides the Proxmox-only sections
+  const { isAdmin } = useAccess(); // everyone may look; only admins change the shared settings
   const [proxmoxHost, setProxmoxHost] = useState(
     typeof window !== 'undefined' ? localStorage.getItem('proxmox_host') || 'pve.home.lab' : 'pve.home.lab'
   );
@@ -194,14 +197,19 @@ const SettingsView = ({ addAlert }: SettingsViewProps) => {
           </button>
           <button
             onClick={handleSave}
+            disabled={!isAdmin}
+            title={isAdmin ? undefined : 'Only an administrator can change settings.'}
             className="flex items-center gap-2 whitespace-nowrap px-4 py-2 bg-blue-600 hover:bg-blue-700
                        text-white rounded-lg text-sm font-semibold transition-colors
-                       shadow-sm shadow-blue-200 focus:outline-none focus:ring-2 focus:ring-blue-400 focus:ring-offset-1"
+                       shadow-sm shadow-blue-200 focus:outline-none focus:ring-2 focus:ring-blue-400 focus:ring-offset-1
+                       disabled:opacity-50 disabled:cursor-not-allowed disabled:hover:bg-blue-600"
           >
             {saved ? <><Check size={15} /> Saved</> : <><Save size={15} /> Save Changes</>}
           </button>
         </div>
       </div>
+
+      {!isAdmin && <ReadOnlyNote>Read-only: only an administrator can change these settings. Appearance is yours to set.</ReadOnlyNote>}
 
       {/* Two columns when there is room for both at ≥ 22rem, else one. */}
       <div className="grid gap-4 grid-cols-[repeat(auto-fit,minmax(min(100%,22rem),1fr))]">
@@ -213,7 +221,7 @@ const SettingsView = ({ addAlert }: SettingsViewProps) => {
           </Section>
 
           {/* Proxmox connection */}
-          {pve && <Section title="Proxmox Connection" icon={Server}>
+          {pve && <Section title="Proxmox Connection" icon={Server} locked={!isAdmin}>
             <Field label="Proxmox Host" description="Hostname or IP address of the Proxmox server">
               <input
                 type="text"
@@ -248,7 +256,7 @@ const SettingsView = ({ addAlert }: SettingsViewProps) => {
         {/* Right column */}
         <div>
           {/* Dashboard */}
-          {pve && <Section title="Dashboard" icon={RefreshCw}>
+          {pve && <Section title="Dashboard" icon={RefreshCw} locked={!isAdmin}>
             <Field label="VM Refresh Interval" description="How often to poll Proxmox for VM status (milliseconds)">
               <select
                 value={refetchInterval}
@@ -265,7 +273,7 @@ const SettingsView = ({ addAlert }: SettingsViewProps) => {
           </Section>}
 
           {/* Infrastructure */}
-          {pve && <Section title="Infrastructure" icon={Network}>
+          {pve && <Section title="Infrastructure" icon={Network} locked={!isAdmin}>
             {/* PVE Nodes */}
             <Field label="PVE Nodes" description="Proxmox VE nodes managed by this application">
               <button
@@ -351,10 +359,11 @@ const SettingsView = ({ addAlert }: SettingsViewProps) => {
       </div>
 
       {/* Database: sizing estimate, backend pool, history clean-up, PostgreSQL settings (DatabaseSettings.tsx) */}
-      <DatabaseSettings addAlert={addAlert} />
+      {/* Admin-only on the backend too (pool, retention, clean-up). */}
+      {isAdmin && <DatabaseSettings addAlert={addAlert} />}
 
       {/* Agents: action defaults, global and per agent (AgentsSettings.tsx) */}
-      {agents && <AgentsSettings addAlert={addAlert} />}
+      <AgentsSettings addAlert={addAlert} />
 
       {nodeModalOpen && (
         <AddNodeModal

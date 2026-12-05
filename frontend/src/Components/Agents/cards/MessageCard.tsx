@@ -26,10 +26,10 @@ const RESPONSE_LABEL: Record<string, string> = {
  * Popup with acknowledgement (info.txt): shows a message box in the logged-on user's session and reports which
  * button they pressed, so the server knows the user saw it. Windows only (message.show).
  */
-const MessageCard = ({ agent, isAdmin }: AgentCardProps) => {
+const MessageCard = ({ agent, canAct }: AgentCardProps) => {
   const uid = useId();
   // Pre-filled from Settings → Agents (per-agent override, else global).
-  const { defaults } = useAgentDefaults(agent.id, isAdmin);
+  const { defaults } = useAgentDefaults(agent.id, canAct);
   const [title, setTitle] = useDefaulted<string>(defaults?.message.title, 'Message from IT');
   const [bodyText, setBodyText] = useState('');
   const [buttons, setButtons] = useDefaulted<'ok' | 'yesno'>(defaults?.message.buttons, 'ok');
@@ -37,7 +37,7 @@ const MessageCard = ({ agent, isAdmin }: AgentCardProps) => {
   const job = useAgentJob<MessageResult>(agent.id);
   const { state, running } = job;
   const titleId = `ag-msg-${agent.id}`;
-  const can = isAdmin && agent.online;
+  const can = canAct && agent.online;
 
   const send = () => {
     if (!can || running || !bodyText.trim()) return;

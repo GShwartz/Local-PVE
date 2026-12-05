@@ -13,6 +13,7 @@ import MoreActionsMenu from './MoreActionsMenu';
 import SuspendResumeButton from './SuspendResumeButton';
 import { openProxmoxConsole } from './openProxmoxConsole';
 import styles from '../../../CSS/ActionButtons.module.css';
+import { useAccess } from '../../../access';
 
 interface ActionButtonsProps {
   vm: VM;
@@ -182,21 +183,28 @@ const ActionButtons = ({
   const hasPendingAction = actionsForVm.length > 0;
   const isOperationActive = activeOperations.size > 0 || isSuspending;
 
+  // Role-based access (src/access.ts): the buttons keep their place (the table's breakpoints were measured with
+  // them) but stay disabled without the permission. The backend refuses these actions too.
+  const { can } = useAccess();
+  const mayPower = can('vm.power');
+  const mayConsole = can('vm.console');
+  const mayClone = can('vm.clone');
+
   // Simplified button state calculations
   const buttonStates = useMemo(() => {
     const hasRebootPending = actionsForVm.includes('reboot');
 
     return {
-      canStart: isStopped && !hasPendingAction && !isApplying && !isOperationActive && !hasRebootPending,
-      canStop: (isRunning || isPaused) && !hasPendingAction && !isApplying && !isSuspending,
-      canShutdown: isRunning && !isSuspended && !hasPendingAction && !isApplying && !isOperationActive && !hasRebootPending,
-      canReboot: isRunning && !isSuspended && !hasPendingAction && !isApplying && !isOperationActive && !hasRebootPending,
-      canConsole: true, // Console should always be available
-      canClone: (!hasPendingAction && !isApplying && !isOperationActive && !hasRebootPending),
+      canStart: mayPower && isStopped && !hasPendingAction && !isApplying && !isOperationActive && !hasRebootPending,
+      canStop: mayPower && (isRunning || isPaused) && !hasPendingAction && !isApplying && !isSuspending,
+      canShutdown: mayPower && isRunning && !isSuspended && !hasPendingAction && !isApplying && !isOperationActive && !hasRebootPending,
+      canReboot: mayPower && isRunning && !isSuspended && !hasPendingAction && !isApplying && !isOperationActive && !hasRebootPending,
+      canConsole: mayConsole, // otherwise always available
+      canClone: mayClone && (!hasPendingAction && !isApplying && !isOperationActive && !hasRebootPending),
       canRemove: isStopped && !hasPendingAction && !isApplying && !isOperationActive && !hasRebootPending,
-      canSuspendResume: (isRunning || isPaused) && !hasPendingAction && !isApplying && !isOperationActive && !hasRebootPending
+      canSuspendResume: mayPower && (isRunning || isPaused) && !hasPendingAction && !isApplying && !isOperationActive && !hasRebootPending
     };
-  }, [isRunning, isStopped, isPaused, isSuspended, hasPendingAction, isApplying, isOperationActive, isSuspending, actionsForVm]);
+  }, [isRunning, isStopped, isPaused, isSuspended, hasPendingAction, isApplying, isOperationActive, isSuspending, actionsForVm, mayPower, mayConsole, mayClone]);
 
   // Send hint updates synchronously to prevent timing issues
   useLayoutEffect(() => {

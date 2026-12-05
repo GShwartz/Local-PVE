@@ -55,7 +55,7 @@ An agent is remote control of the machine by design. Therefore:
 
 ## Installing an agent
 
-You need an admin account. Open **Agents** in the sidebar (Agent management or Admin mode).
+You need an admin account. Open **Agents** in the sidebar.
 
 ![The Agents page](images/agents-page.png)
 
@@ -126,7 +126,7 @@ Anyone can open the server's agent address in a browser on the machine to instal
 
 ## The Agents table
 
-On the dashboard, choose **Agents** in the view switch (Admin mode), or sign in in Agent management mode. The table shows how many agents are online ("5 of 6 online") and a search box that matches name, OS, IP address, signed-in user and VM.
+On the dashboard, choose **Agents** (or **All**) in the view switch; a session without Proxmox shows only the agents. The table shows how many agents are online ("5 of 6 online") and a search box that matches name, OS, IP address, signed-in user and VM.
 
 | Column | Shows |
 |---|---|

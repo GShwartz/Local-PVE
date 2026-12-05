@@ -36,7 +36,6 @@ SESSION_MAX_AGE = timedelta(hours=12)
 SESSION_TOUCH_EVERY = timedelta(seconds=60)  # last_used_at is written at most this often
 
 ROLES = ("admin", "operator", "viewer")
-MODES = ("pve", "agent", "admin")
 SESSION_KINDS = ("local", "offline")
 
 # scrypt cost: N = 2**_LOG_N. 64 MiB of memory per hash (128 * N * r).
@@ -173,12 +172,6 @@ def check_role(role: str) -> str:
     return role
 
 
-def check_mode(mode: str) -> str:
-    if mode not in MODES:
-        raise AuthPayloadError("Mode: pve, agent or admin.")
-    return mode
-
-
 # ── failed-attempt throttle (offline and local sign-in only) ─────────────────
 
 class FailureThrottle:
@@ -218,7 +211,8 @@ class FailureThrottle:
 # Everything else (VMs, firewall, console, SSH relay, Proxmox users...) answers 403 for them.
 APP_SESSION_PREFIXES = (
     "/agents", "/agent-settings", "/user/preferences", "/audit-log", "/local-accounts",
-    "/remembered-logins", "/auth/renew", "/auth/logout", "/auth/mode-switch", "/auth/status", "/auth/me",
+    "/remembered-logins", "/auth/renew", "/auth/logout", "/auth/status", "/auth/me",
+    "/permissions", "/user-permissions",  # role-based access (no Proxmox calls)
     "/desktop",  # Remote Desktop: agent targets only for app sessions (VM targets answer 403 needs_proxmox)
     "/db-settings",  # Settings → Database (no Proxmox calls)
 )

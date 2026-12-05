@@ -21,11 +21,12 @@ Common problems and what to do about them, by area. When something here says "as
 |---|---|
 | "Can't reach the Local-PVE server. Check that the backend is running, then try again." | The browser can't reach the backend. Check your network; ask your administrator whether the server runs. |
 | "The user name or password is wrong." | Check the name (a plain name such as `dana`; `name@realm` for users outside the default realm) and Caps Lock (the form warns when it's on). |
-| "Admin mode needs an administrator account. Choose PVE management or Agent management." | Your role isn't admin. Pick another mode on the sign-in page. |
 | **Proxmox is unreachable — agents only** | Proxmox is down or can't be reached. You can still sign in to manage agents with a local agent account, or as a Proxmox user who signed in here recently. See [Sign-in during a Proxmox outage](Users-and-Roles.md#sign-in-during-a-proxmox-outage). |
 | "You were signed out after 30 minutes without activity." | Sign in again. Activity in any Local-PVE tab keeps you signed in. |
 | "Your session expired. Sign in again to continue." | Your session ended (expired on the server, or your account was disabled). Sign in again. |
-| A page you expect is missing from the sidebar | It needs another role or another login mode; see [Login modes](Getting-Started.md#login-modes) and [Roles](Users-and-Roles.md#roles). |
+| A page you expect is missing from the sidebar | User Management and the Audit Log are for admins; the VM pages need a Proxmox session. See [What you can see and do](Getting-Started.md#what-you-can-see-and-do). |
+| A button is greyed out, or a card is missing | Your role or permissions don't allow it. Ask an admin to tick the [permission](Users-and-Roles.md#operator-permissions), then reload the page. |
+| "You don't have the “…” permission. Ask an administrator." | The server refused the action for your role or permissions (for example after an admin removed one). Reload the page; ask an admin if you need it. |
 
 ## Virtual machines
 

@@ -11,7 +11,11 @@ export { HelpP, HelpList } from '../../common/HelpTip';
 
 export interface AgentCardProps {
   agent: Agent;
-  isAdmin: boolean;
+  /** May run this card's actions (role-based access: admins, or an operator with the card's permission). */
+  canAct: boolean;
+  /** May load what the card shows. Every role for cards that only read status (permissions_pure.STATUS_READS);
+   *  else the same as canAct. Defaults to canAct. */
+  canRead?: boolean;
   addAlert: (msg: string, type: string) => void;
 }
 

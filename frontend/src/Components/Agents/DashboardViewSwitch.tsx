@@ -1,7 +1,7 @@
 import { useCallback, useId, useState } from 'react';
 import { Bot, LayoutGrid, Monitor } from 'lucide-react';
 
-/** 'all' shows the VM table and the agents table together (Admin mode only: both sides visible). */
+/** 'all' shows the VM table and the agents table together (sessions with Proxmox only). */
 export type DashboardView = 'vms' | 'agents' | 'all';
 
 const STORAGE_KEY = 'lpve-dashboard-view';

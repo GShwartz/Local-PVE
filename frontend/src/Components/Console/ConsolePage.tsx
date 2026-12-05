@@ -7,6 +7,7 @@ import api, { wsBase } from '../../api';
 import { TaskStatus } from '../../types';
 import PopupMenu, { PopupMenuItem } from '../TableComponents/ActionButtons/PopupMenu';
 import ConfirmActionDialog from '../TableComponents/ActionButtons/ConfirmActionDialog';
+import { useAccess } from '../../access';
 
 /*
  * Full-window VM console, opened in its own tab by the row's Console button
@@ -78,9 +79,9 @@ const ConsolePage = ({ node, vmid, name }: ConsolePageProps) => {
   const [confirming, setConfirming] = useState<Action | null>(null);
   const [notice, setNotice] = useState<{ text: string; error: boolean } | null>(null);
 
-  // Power controls are admin-only (operators and viewers only watch and type). The role comes
-  // from localStorage like in App.tsx; the backend does not enforce roles (see the audit).
-  const [isAdmin] = useState(() => (localStorage.getItem('role') ?? 'admin') === 'admin');
+  // Power controls need the Power permission (admins; operators an admin allowed). Without it the user only
+  // watches and types. The backend refuses the power actions too (main.PermissionGate).
+  const canPower = useAccess().can('vm.power');
   const label = name ? `${name} (${vmid})` : `VM ${vmid}`;
   const running = vm?.status === 'running';
   const paused = running && (vm?.qmpstatus === 'paused' || vm?.qmpstatus === 'suspended');
@@ -213,7 +214,7 @@ const ConsolePage = ({ node, vmid, name }: ConsolePageProps) => {
   };
 
   const request = (action: Action) => {
-    if (!isAdmin) return;
+    if (!canPower) return;
     if (CONFIRM[action]) setConfirming(action);
     else runAction(action);
   };
@@ -271,7 +272,7 @@ const ConsolePage = ({ node, vmid, name }: ConsolePageProps) => {
         </span>
 
         <div className="ml-auto flex items-center gap-2">
-          {isAdmin && (
+          {canPower && (
             <PopupMenu
               items={menuItems}
               triggerTitle="Power"
@@ -340,11 +341,11 @@ const ConsolePage = ({ node, vmid, name }: ConsolePageProps) => {
                 <>
                   <p className="text-base font-semibold text-gray-800">VM is stopped</p>
                   <p className="mt-1 text-sm text-gray-500">
-                    {isAdmin
+                    {canPower
                       ? 'Start it to see its screen here.'
                       : 'Its screen shows here once an admin starts it.'}
                   </p>
-                  {isAdmin && <button
+                  {canPower && <button
                     type="button"
                     onClick={() => runAction('start')}
                     disabled={!can('start')}

@@ -42,7 +42,8 @@ Examples:
 
 | Area | Actions |
 |---|---|
-| Sign-in | `login` (success or failure, with the login mode), `mode_switch` |
+| Sign-in | `login` (success or failure) |
+| Permissions | `user_permissions_set`, `user_permissions_reset` (an operator's [permissions](Users-and-Roles.md#operator-permissions) saved or reset) |
 | VMs | `vm_create`, `vm_clone`, `vm_delete`, `vm_config_update`, `vm_start`, `vm_stop`, `vm_shutdown`, `vm_reboot`, `vm_reset`, `vm_suspend`, `vm_resume` |
 | Snapshots | `snapshot_create`, `snapshot_revert`, `snapshot_delete` |
 | Disks and storage | `disk_add`, `disk_delete`, `disk_activate`, `disk_expand`, `disk_clone`, `storage_create` |

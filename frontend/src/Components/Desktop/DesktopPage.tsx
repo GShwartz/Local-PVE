@@ -15,6 +15,7 @@ import {
 } from './desktopApi';
 import { RDP_ERROR_KIND, clampDesktopSize, isRdpConnectError, type RdpEngine } from './rdpEngine';
 import '../../CSS/desktop.css';
+import { useAccess } from '../../access';
 
 /*
  * Remote Desktop in its own tab (docs/REMOTE_DESKTOP_DESIGN.md §16.6), opened by openDesktop:
@@ -79,7 +80,9 @@ const DesktopPage = ({ target }: { target: DesktopTarget }) => {
   const heartbeatRef = useRef<number | undefined>(undefined);
   const lastInputRef = useRef(Date.now());
 
-  const [isAdmin] = useState(() => localStorage.getItem('role') === 'admin');
+  // Remote desktop to a VM or through an agent: each is its own permission (admins have both). The backend checks too.
+  const { can } = useAccess();
+  const allowed = can(target.kind === 'vm' ? 'vm.desktop' : 'agent.desktop');
   const [hasTicket] = useState(() => !!localStorage.getItem('ticket'));
   const [phase, setPhase] = useState<Phase>({ kind: 'loading' });
   const [preflight, setPreflight] = useState<Preflight | null>(null);
@@ -115,7 +118,8 @@ const DesktopPage = ({ target }: { target: DesktopTarget }) => {
       return p;
     } catch (err) {
       const e = desktopError(err);
-      setPhase({ kind: 'fatal', text: e.code === 'not_admin' ? 'Remote Desktop is for admins.' : e.message, retry: e.code !== 'not_admin' });
+      const refused = e.code === 'forbidden' || e.code === 'not_admin';
+      setPhase({ kind: 'fatal', text: e.message, retry: !refused });
       return null;
     } finally {
       setRetrying(false);
@@ -123,15 +127,15 @@ const DesktopPage = ({ target }: { target: DesktopTarget }) => {
   }, [target]);
 
   useEffect(() => {
-    if (!isAdmin || !hasTicket) return;
+    if (!allowed || !hasTicket) return;
     void loadPreflight({ quiet: true });
-  }, [isAdmin, hasTicket, loadPreflight]);
+  }, [allowed, hasTicket, loadPreflight]);
 
   // Keep the ticket fresh while this tab is open (the heartbeat sends the current one).
   useEffect(() => {
-    if (!isAdmin || !hasTicket) return;
+    if (!allowed || !hasTicket) return;
     return startTicketRenewal();
-  }, [isAdmin, hasTicket]);
+  }, [allowed, hasTicket]);
 
   // ── Session teardown ──
   const stopHeartbeat = () => {
@@ -438,10 +442,10 @@ const DesktopPage = ({ target }: { target: DesktopTarget }) => {
   const screenLive = phase.kind === 'connecting' || phase.kind === 'connected';
 
   let overlay: React.ReactNode = null;
-  if (!isAdmin) {
+  if (!allowed) {
     overlay = (
-      <Card icon={Lock} labelId="desktop-card-title" title="Remote Desktop is for admins">
-        <p>Ask an administrator to connect to {name}.</p>
+      <Card icon={Lock} labelId="desktop-card-title" title="You don't have permission for Remote Desktop">
+        <p>Ask an administrator to allow you Remote Desktop{isVm ? ' to VMs' : ' through agents'}, or to connect to {name} for you.</p>
       </Card>
     );
   } else if (!hasTicket) {
@@ -510,7 +514,7 @@ const DesktopPage = ({ target }: { target: DesktopTarget }) => {
     );
   }
 
-  const showForm = isAdmin && hasTicket && preflight && (
+  const showForm = allowed && hasTicket && preflight && (
     phase.kind === 'credentials'
     || (phase.kind === 'blocked' && preflight.verdict === 'in_use' && preflight.route !== 'console' && !!takeover)
   );

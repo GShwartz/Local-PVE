@@ -20,12 +20,12 @@ interface FwResult {
  * macOS: the application firewall (one "Application" profile; inbound Block = block all incoming), plus stealth
  * mode. Reads firewall.get; each change is firewall.set, then the card refetches. Admin only.
  */
-const FirewallCard = ({ agent, isAdmin, addAlert }: AgentCardProps) => {
-  const q = useAgentRead<FwResult>(agent, 'firewall.get', isAdmin && agent.online);
+const FirewallCard = ({ agent, canAct, canRead = canAct, addAlert }: AgentCardProps) => {
+  const q = useAgentRead<FwResult>(agent, 'firewall.get', canRead && agent.online);
   const { busy, run } = useAgentRunner(addAlert);
   const key = agentActionKey(agent.id, 'firewall.get');
   const titleId = `ag-fw-${agent.id}`;
-  const can = isAdmin && agent.online;
+  const can = canAct && agent.online;
   const mac = agent.os === 'macos';
   const d = q.data;
 
@@ -54,7 +54,7 @@ const FirewallCard = ({ agent, isAdmin, addAlert }: AgentCardProps) => {
             'The outbound default stays Allow. This card is not the Proxmox firewall of the VM (that one is in the VM row).',
           ]} />
         </>}>
-        {can && <ReloadButton label="Reload firewall state" onClick={() => q.refetch()} spinning={q.isFetching} />}
+        {canRead && agent.online && <ReloadButton label="Reload firewall state" onClick={() => q.refetch()} spinning={q.isFetching} />}
       </CardHead>
       {!agent.online && <div className="mb-3"><OfflineNote what="The firewall" /></div>}
       {q.isLoading && <Loading>Loading firewall…</Loading>}

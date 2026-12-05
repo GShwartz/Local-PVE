@@ -3,6 +3,7 @@ load_dotenv()
 
 from fastapi import FastAPI, Depends, HTTPException, WebSocket, WebSocketDisconnect, Query, Body, UploadFile, File
 from contextlib import asynccontextmanager
+from typing import Optional
 from datetime import timedelta
 from urllib.parse import quote_plus
 from fastapi.middleware.cors import CORSMiddleware
@@ -37,6 +38,8 @@ from Modules.services.app_auth_service import (
     remember_proxmox_login, throttle as app_auth_throttle,
 )
 from Modules.services.app_auth_store import get_app_auth_store
+from Modules.services.permissions_pure import refusal as permission_refusal, route_permission
+from Modules.services.permissions_store import caller_can, permissions_for
 from Modules.services.vm_service import VMService
 from Modules.services.snapshot_service import SnapshotService
 from Modules.services.disk_service import DiskService
@@ -158,6 +161,48 @@ async def lifespan(app: FastAPI):
 
 app = FastAPI(title="Proxmox Controller API", lifespan=lifespan)
 
+class PermissionGate:
+    """Role-based access for the Proxmox-facing routes (services/permissions_pure.route_permission): admins may do
+    everything, operators what an admin ticked for them, viewers nothing that changes state. Reads pass untouched.
+    The agents and desktop routes check in the route (the permission depends on the body). A refused HTTP request
+    gets 403 {detail, code: 'forbidden', permission}; a refused WebSocket is closed with 4403 before it is accepted.
+    Added before AppSessionGate, so it runs inside it (agents-only tokens never reach these routes)."""
+
+    def __init__(self, app):
+        self.app = app
+
+    async def _refuse(self, scope, receive, send, status: int, detail: str, permission: Optional[str] = None):
+        if scope["type"] == "websocket":
+            code = 4403 if status == 403 else 4401 if status == 401 else 1011
+            await send({"type": "websocket.close", "code": code, "reason": detail[:120]})
+            return
+        from fastapi.responses import JSONResponse
+        body = {"detail": detail}
+        if status == 403:
+            body.update(code="forbidden", permission=permission)
+        await JSONResponse(status_code=status, content=body)(scope, receive, send)
+
+    async def __call__(self, scope, receive, send):
+        if scope["type"] in ("http", "websocket"):
+            method = "WS" if scope["type"] == "websocket" else scope.get("method", "")
+            key = route_permission(method, scope.get("path", ""))
+            if key is not None:
+                ticket = ticket_from_query(scope.get("query_string", b""))
+                if not ticket:
+                    return await self._refuse(scope, receive, send, 401, "Not signed in")
+                from Modules.services import pve_lookup
+                try:
+                    caller = await pve_lookup.resolve_caller(ticket)
+                except HTTPException as e:
+                    return await self._refuse(scope, receive, send, e.status_code, str(e.detail))
+                if not await caller_can(caller, key):
+                    return await self._refuse(scope, receive, send, 403, permission_refusal(key), key)
+        await self.app(scope, receive, send)
+
+
+app.add_middleware(PermissionGate)
+
+
 class AppSessionGate:
     """App session tokens (`LPVE:`, agents-only sign-in without a Proxmox ticket) may only reach the routes in
     app_auth_pure.APP_SESSION_PREFIXES (agents, agent settings, preferences, audit log, local accounts, auth).
@@ -210,6 +255,7 @@ from Modules.routes.agents import router as agents_router
 from Modules.routes.ssh import router as ssh_router
 from Modules.routes.app_auth import router as app_auth_router
 from Modules.routes.desktop import router as desktop_router
+from Modules.routes.permissions import router as permissions_router
 from Modules.services.pve_users import UserPayloadError, display_name, to_userid
 # from Modules.routes.console_ws import router as console_ws_router  # Conflicts with main.py WebSocket
 app.include_router(console_router)
@@ -218,7 +264,8 @@ app.include_router(preferences_router)
 app.include_router(pve_users_router)
 app.include_router(agents_router)   # Local-PVE agents (docs/AGENTS_DESIGN.md §4)
 app.include_router(ssh_router)      # Remote SSH relay (§4.4)
-app.include_router(app_auth_router) # sign-in without Proxmox, mode-switch audit, local accounts
+app.include_router(app_auth_router) # sign-in without Proxmox, local accounts
+app.include_router(permissions_router)  # role-based access: catalog + per-user operator permissions
 app.include_router(desktop_router)  # Remote Desktop (docs/REMOTE_DESKTOP_DESIGN.md §16)
 from Modules.routes.db_settings import router as db_settings_router
 app.include_router(db_settings_router)  # Settings → Database (sizing, pool, retention)
@@ -252,7 +299,6 @@ def get_vnc_service() -> VNCService:
 
 # Endpoints
 
-ADMIN_MODE_REFUSED = "Admin mode needs an administrator account. Choose PVE management or Agent management."
 PROXMOX_DOWN_REFUSED = ("Proxmox is unreachable, so only agent sign-in works right now: a local agent account, or a "
                         "Proxmox user who signed in here successfully within the last {days} days.")
 OFFLINE_THROTTLED = "Too many failed sign-in attempts for this name. Wait a few minutes, then try again."
@@ -280,7 +326,8 @@ async def login(
     2. Otherwise a local agent-only account (with or without Proxmox) -> agents-only app session.
     3. Proxmox unreachable (not a 401): the remembered login -> agents-only app session, last known role.
     4. Proxmox reachable: a legacy app_users account through PROXMOX_USER (as before).
-    Agents-only sessions always get mode 'agent'.
+    What the user may do comes from the role (and an operator's permissions), never from a choice at sign-in:
+    a `mode` sent by an older client is ignored.
     """
     from fastapi.responses import JSONResponse
 
@@ -336,7 +383,7 @@ async def login(
         session = None
         if app_auth_throttle.blocked(username):
             if proxmox_down or '@' not in username:
-                await _audit_login_failure(db, username, "throttled", {"mode": login_data.mode, "proxmox": "down" if proxmox_down else "up"})
+                await _audit_login_failure(db, username, "throttled", {"proxmox": "down" if proxmox_down else "up"})
                 raise HTTPException(status_code=429, detail=OFFLINE_THROTTLED)
         else:
             try:
@@ -363,7 +410,7 @@ async def login(
 
         if proxmox_down:
             await _audit_login_failure(db, username, "Proxmox unreachable; no agents-only sign-in matched",
-                                       {"mode": login_data.mode, "proxmox": "down"})
+                                       {"proxmox": "down"})
             raise HTTPException(status_code=401, detail=PROXMOX_DOWN_REFUSED.format(days=remembered_max_age_days()))
 
         # 4. Legacy app user (app_users table): signs in through the shared PROXMOX_USER account,
@@ -395,13 +442,8 @@ async def login(
     # The Proxmox account the session really acts as.
     acting_user = os.getenv('PROXMOX_USER', 'app@pve') if legacy_login else proxmox_userid
 
-    # Login mode (what the UI shows): Admin mode ("sees all") needs the admin role. A client that
-    # sends no mode (from before login modes) gets 'admin' for admins and 'pve' for everyone else.
-    mode = login_data.mode or ('admin' if role == 'admin' else 'pve')
-    if mode == 'admin' and role != 'admin':
-        await _audit_login_failure(db, username, "Admin mode needs the admin role",
-                                   {"proxmox_user": acting_user, "role": role, "mode": mode, "legacy": legacy_login})
-        raise HTTPException(status_code=403, detail=ADMIN_MODE_REFUSED)
+    # What this user may do: every permission for admins, none for viewers, the saved list for operators.
+    permissions = await permissions_for({"username": username, "role": role})
 
     # Create / resolve user helpers directory
     user_dir = _get_or_create_user_dir(username)
@@ -424,14 +466,14 @@ async def login(
         )
         await log_action(db, action="login", username=username,
                          details={"proxmox_user": acting_user, "role": role, "user_dir": user_dir, "legacy": legacy_login,
-                                  "mode": mode, "session": "proxmox"})
+                                  "session": "proxmox"})
     except Exception as e:
         logger.warning(f"Audit log failed for login: {e}")
 
     # Create response with Proxmox cookies for console access
     response = JSONResponse(content={**auth_response, "role": role, "user_dir": user_dir, "username": username,
-                                     "legacy": legacy_login, "mode": mode, "session": "proxmox",
-                                     "agents_only": False})
+                                     "legacy": legacy_login, "session": "proxmox",
+                                     "agents_only": False, "permissions": permissions})
 
     # Set Proxmox authentication cookies for console
     # This allows the console to work without separate Proxmox login
@@ -466,18 +508,15 @@ async def _agents_only_login(login_data: LoginRequest, db: AsyncSession, app_sto
                              proxmox_down: bool) -> dict:
     """An app session (no Proxmox ticket): local account, or remembered login while Proxmox is down."""
     username, role, kind = session["username"], session["role"], session["kind"]
-    details = {"role": role, "session": kind, "proxmox": "down" if proxmox_down else "up",
-               "requested_mode": login_data.mode, "mode": "agent"}
-    if login_data.mode == 'admin' and role != 'admin':
-        await _audit_login_failure(db, username, "Admin mode needs the admin role", details)
-        raise HTTPException(status_code=403, detail=ADMIN_MODE_REFUSED)
+    details = {"role": role, "session": kind, "proxmox": "down" if proxmox_down else "up"}
     issued = await issue_app_session(app_store, username=username, userid=session["userid"], role=role, kind=kind)
     try:
         await log_action(db, action="login", username=username, details=details)
     except Exception as e:
         logger.warning(f"Audit log failed for login: {e}")
-    return {**issued, "role": role, "username": username, "legacy": False, "mode": "agent",
-            "session": kind, "agents_only": True, "proxmox": "down" if proxmox_down else "up"}
+    return {**issued, "role": role, "username": username, "legacy": False,
+            "session": kind, "agents_only": True, "proxmox": "down" if proxmox_down else "up",
+            "permissions": await permissions_for({"username": username, "role": role})}
 
 
 LEGACY_TICKET_TTL = timedelta(hours=2, minutes=5)  # Proxmox tickets live 2 h

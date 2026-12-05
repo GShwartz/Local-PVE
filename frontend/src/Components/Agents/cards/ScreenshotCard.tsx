@@ -17,7 +17,7 @@ const b64ToBlob = (b64: string, mime: string) => {
  * Screenshot of the signed-in user's desktop (`screenshot`). Shown in the card; "View" opens it
  * full size in a modal dialog; "Download" saves the PNG. The busy state follows the job.
  */
-const ScreenshotCard = ({ agent, isAdmin }: AgentCardProps) => {
+const ScreenshotCard = ({ agent, canAct }: AgentCardProps) => {
   // macOS (agent 2.7.0) adds `warning` when Screen Recording permission looks missing (the image may be wallpaper only).
   const job = useAgentJob<ScreenshotResult & { warning?: string }>(agent.id);
   const { state, running } = job;
@@ -25,7 +25,7 @@ const ScreenshotCard = ({ agent, isAdmin }: AgentCardProps) => {
   const [viewing, setViewing] = useState(false);
   const dialogRef = useRef<HTMLDialogElement>(null);
   const titleId = `ag-shot-${agent.id}`;
-  const can = isAdmin && agent.online;
+  const can = canAct && agent.online;
 
   // A new result → a new object URL; the previous one is released once replaced (the old picture
   // stays on screen while the next one is captured), and the last one on unmount.
@@ -74,7 +74,7 @@ const ScreenshotCard = ({ agent, isAdmin }: AgentCardProps) => {
           ]} />
           <HelpP>Which monitor (primary or all): Settings → Agents.</HelpP>
         </>}>
-        {isAdmin && (
+        {canAct && (
           <CardButton onClick={() => void job.start('screenshot', { format: 'png' } /* monitor: Settings → Agents */, { waitS: 25, streamOutput: false })}
             disabled={!can || running} busy={running} title="Capture the machine's screen now">
             {!running && <Camera size={13} aria-hidden="true" />} {running ? 'Capturing…' : shot ? 'Take another' : 'Take screenshot'}
@@ -109,7 +109,7 @@ const ScreenshotCard = ({ agent, isAdmin }: AgentCardProps) => {
       ) : (
         !running && agent.online && (
           <p className="p-6 text-sm text-gray-500 border border-dashed border-gray-300 rounded-lg text-center">
-            {isAdmin ? "Captures what's on the signed-in user's screen." : 'Only admins can take screenshots.'}
+            {canAct ? "Captures what's on the signed-in user's screen." : "You don't have the Screenshots permission."}
           </p>
         )
       )}

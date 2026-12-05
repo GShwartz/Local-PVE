@@ -23,11 +23,11 @@ const LOCATION: Record<string, string> = {
  * item; the switch stays busy until it has). Windows: same effect as Task Manager's Startup tab.
  * macOS: launchd jobs (LaunchDaemons / LaunchAgents), switched with `launchctl enable|disable`.
  */
-const StartupCard = ({ agent, isAdmin, addAlert }: AgentCardProps) => {
+const StartupCard = ({ agent, canAct, canRead = canAct, addAlert }: AgentCardProps) => {
   const queryClient = useQueryClient();
-  const can = isAdmin && agent.online;
+  const can = canAct && agent.online;
   const key = agentActionKey(agent.id, 'startup.list');
-  const list = useAgentRead<{ items: StartupItem[] }>(agent, 'startup.list', can);
+  const list = useAgentRead<{ items: StartupItem[] }>(agent, 'startup.list', canRead && agent.online);
   const { busy, run } = useAgentRunner(addAlert);
   const titleId = `ag-start-${agent.id}`;
   const canWrite = can && agent.capabilities.includes('startup.set');
@@ -62,12 +62,12 @@ const StartupCard = ({ agent, isAdmin, addAlert }: AgentCardProps) => {
           ]} />
         </>}
         badge={list.data && <span className="text-xs text-gray-500">{items.filter((i) => i.enabled).length} of {items.length} on</span>}>
-        {can && <ReloadButton label="Reload startup apps" onClick={() => list.refetch()} spinning={list.isFetching} disabled={list.isFetching} />}
+        {canRead && agent.online && <ReloadButton label="Reload startup apps" onClick={() => list.refetch()} spinning={list.isFetching} disabled={list.isFetching} />}
       </CardHead>
 
       {!agent.online && <OfflineNote what="Startup apps" />}
-      {can && list.isLoading && <Loading>Reading startup apps…</Loading>}
-      {can && list.error && <ErrorNote>Couldn't list startup apps: {readError(list.error)}</ErrorNote>}
+      {canRead && agent.online && list.isLoading && <Loading>Reading startup apps…</Loading>}
+      {canRead && agent.online && list.error && <ErrorNote>Couldn't list startup apps: {readError(list.error)}</ErrorNote>}
 
       {list.data && (items.length === 0 ? (
         <p className="p-4 text-sm text-gray-600 border border-dashed border-gray-300 rounded-lg text-center">No startup apps.</p>

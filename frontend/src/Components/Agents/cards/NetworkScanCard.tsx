@@ -11,11 +11,11 @@ interface ScanResult { subnet: string | null; self_ip: string | null; scanned: n
  * Network device scan (info.txt): ping the agent's local /24 and read the ARP table → IP + MAC per device.
  * net.scan takes a few seconds; the button follows the job. Admin only.
  */
-const NetworkScanCard = ({ agent, isAdmin }: AgentCardProps) => {
+const NetworkScanCard = ({ agent, canAct }: AgentCardProps) => {
   const job = useAgentJob<ScanResult>(agent.id);
   const { state, running } = job;
   const titleId = `ag-net-${agent.id}`;
-  const can = isAdmin && agent.online;
+  const can = canAct && agent.online;
   const r = state.result;
   const devices = r?.devices ?? [];
   const err = jobStateError(state);
