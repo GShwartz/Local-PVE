@@ -92,7 +92,7 @@ Some parts of the backend still use the fixed address `https://pve.home.lab:8006
 
 The backend listens on all addresses (`0.0.0.0`) because agents connect to it directly. Open the ports in your firewall if other machines need them: the scripts don't change `ufw` or `firewalld`; on Windows, `-OpenFirewall` adds the rules.
 
-> **Security:** the backend has no authentication of its own yet. Install it on a trusted network only. The project's security audit (`docs/SECURITY_AUDIT.md` in the repository) lists what is still open.
+> **Security:** the backend enforces roles and permissions, but its API still has known weak spots (sign-in tickets travel in URLs, and some routes need no sign-in). Install it on a trusted network only, and don't expose the backend's port 8000.
 
 ## What the installer does
 

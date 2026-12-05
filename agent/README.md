@@ -1,10 +1,9 @@
 # Local-PVE agent
 
-A small service for Windows, Linux and macOS machines (usually Local-PVE VMs; macOS since 2.7.0, see
-`docs/AGENTS_DESIGN.md` §15). It connects **out** to the Local-PVE
+A small service for Windows, Linux and macOS machines (usually Local-PVE VMs; macOS since 2.7.0).
+It connects **out** to the Local-PVE
 backend over a WebSocket and runs the admin actions the backend sends it: system info, processes, a remote
 shell, screenshots, reboot, Windows Update, RDP, startup apps, AnyDesk and self-update.
-The protocol and the action list are in `docs/AGENTS_DESIGN.md` §2–§3.
 
 ## Install
 
@@ -132,9 +131,9 @@ python -m lpve_agent tray [--log-file PATH] [--debug]  (Windows; the service sta
   otherwise the tray says an update is available and to ask an administrator. Every tray-started update (done,
   failed or refused) is reported to the backend as an `event` frame and audited as `agent_tray_update` with the
   Windows user; unacknowledged events wait in `C:\ProgramData\LocalPVE-Agent\pending-events.json` and are re-sent
-  after a reconnect (`docs/AGENTS_DESIGN.md` §3.7). The tray never sees the agent secret and never touches the exe. It quits when the
+  after a reconnect. The tray never sees the agent secret and never touches the exe. It quits when the
   service stops, and after an update the service starts the new version's tray. Its log:
-  `%LOCALAPPDATA%\LocalPVE-Agent\tray.log`. Details: `docs/AGENTS_DESIGN.md` §13.
+  `%LOCALAPPDATA%\LocalPVE-Agent\tray.log`.
 
 ### Actions
 `ping`, `sysinfo`, `processes.list`, `processes.kill`, `power.reboot`, `shell.run`, `screenshot`, `agent.update`,
