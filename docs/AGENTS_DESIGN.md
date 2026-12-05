@@ -348,3 +348,33 @@ Offline: agent pytest (122), `check_agents.py` (207), `tsc` 0, `vite build`, Pla
 Live on the Windows 11 VM (service, exe) 2026-12-05 — **10/10**: fs.write/read/list, script.run as SYSTEM, screenshot
 via WTS, message.show in the RDP session, winupdate COM, watcher (correct thresholds, no relaunch storm); plus the exe
 installs as a service (no error 1053) and self-updates (2.2.4→2.2.5). Cleaned up after.
+
+## 10. Phase 2 — system control (2026-12-05, built and VM-tested)
+Scope (agreed): firewall profiles, registry edit, privacy toggles (full set), add/uninstall/execute apps. Windows
+only, admin-only, audited.
+
+### 10.1 Actions (added to §3.3)
+- `firewall.get` → `{profiles:[{name,enabled,inbound_default,outbound_default}]}` (Get-NetFirewallProfile).
+- `firewall.set {profile: Domain|Private|Public|All, enabled?, inbound?: Allow|Block, outbound?}` → set + return get.
+- `registry.get {hive, path, name?}` → one value, or `{values,subkeys}` for a key. `registry.set {hive,path,name,type,value}`
+  (`winreg_util.py`: hives HKLM/HKCU/HKCR/HKU/HKCC; types string/expand/dword/qword/multi/binary; binary is base64).
+  `registry.delete {hive,path,name?}` (value, or an empty key).
+- `privacy.get` → `{settings:[{key,label,enabled}]}`; `privacy.set {setting, enabled}`. Registry-backed toggles
+  (`windows_system.PRIVACY`): telemetry, advertising_id, location, activity_history, app_diagnostics. `enabled=true`
+  means the data collection/feature is on; `null` = not set (OS default).
+- `apps.list` → installed apps from the uninstall registry keys `[{name,version,publisher,id,uninstall}]`.
+  `apps.install {id}` / `apps.uninstall {id}` stream winget; `apps.execute {path,args?,in_user_session?}` runs a program
+  (in the logged-on user's session by default, so a GUI is visible).
+
+### 10.2 Notes
+- **winget as SYSTEM:** the per-user `winget` shim isn't on SYSTEM's PATH; `_winget_path()` resolves the machine-wide
+  App Installer under `C:\Program Files\WindowsApps\Microsoft.DesktopAppInstaller_*\winget.exe`. Install/uninstall then
+  work from the service. An app not in winget reports a non-zero exit (surfaced, not an error).
+- Frontend cards (`cards/`): `FirewallCard`, `PrivacyCard`, `AppsCard`, `RegistryCard` — admin-only, capability-gated,
+  registered in `AgentExpandedRow.tsx` (ids `firewall`, `privacy`, `apps`, `registry`).
+
+### 10.3 Verified
+Offline: agent pytest (test_phase2), `check_agents.py` (212), `tsc` 0, `vite build`, Playwright cards 16/16.
+Live on the Windows 11 VM (service, exe 2.3.1) 2026-12-05 — **13/13**: firewall inbound change + restore; registry
+create/retype/read/delete (value and key); privacy flip + restore; apps.execute (notepad in the user session) + kill;
+apps.install/uninstall of a real package (jq) via winget, plus a graceful miss. All changes restored; VM cleaned up.

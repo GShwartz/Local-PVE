@@ -200,6 +200,9 @@ WINDOWS_ONLY = {
     "winupdate.status", "winupdate.run", "rdp.status", "rdp.enable", "rdp.disable",
     "startup.list", "startup.set", "anydesk.launch",
     "message.show",  # Phase 1: a popup in the user's session (Windows)
+    # Phase 2: system control (Windows)
+    "firewall.get", "firewall.set", "registry.get", "registry.set", "registry.delete",
+    "privacy.get", "privacy.set", "apps.list", "apps.install", "apps.uninstall", "apps.execute",
 }
 ACTIONS = {
     "ping", "sysinfo", "processes.list", "processes.kill", "power.reboot", "shell.run",
@@ -208,6 +211,11 @@ ACTIONS = {
 } | WINDOWS_ONLY
 INTERPRETERS = ("powershell", "cmd", "bash", "sh", "python")
 SHELLS = {"windows": ("powershell", "cmd"), "linux": ("bash", "sh")}
+FW_PROFILES = ("Domain", "Private", "Public", "All")
+FW_ACTIONS = ("Allow", "Block")
+REG_HIVES = ("HKLM", "HKCU", "HKCR", "HKU", "HKCC")
+REG_TYPES = ("string", "expand", "dword", "qword", "multi", "binary")
+PRIVACY_KEYS = ("telemetry", "advertising_id", "location", "activity_history", "app_diagnostics")
 PROTECTED_PIDS = {0, 1, 4}
 COMMAND_MAX_CHARS = 8000  # the agent's own cap (PowerShell -EncodedCommand within the Windows command-line limit)
 _SHA256_RE = re.compile(r"^[0-9a-fA-F]{64}$")
@@ -323,7 +331,7 @@ def validate_action(action: Any, params: Any, agent_os: Optional[str],
     p = params
 
     if action in ("ping", "sysinfo", "processes.list", "winupdate.status", "rdp.status",
-                  "rdp.disable", "startup.list"):
+                  "rdp.disable", "startup.list", "firewall.get", "privacy.get", "apps.list"):
         return {}
     if action == "processes.kill":
         has_pid, has_name = p.get("pid") is not None, p.get("name") is not None
@@ -386,6 +394,50 @@ def validate_action(action: Any, params: Any, agent_os: Optional[str],
             raise ParamError('buttons must be ["ok"] or ["yes","no"]')
         return {"title": _text(p, "title", 200), "body": _text(p, "body", 4000),
                 "buttons": buttons, "timeout_s": _int(p, "timeout_s", 0, 0, 86400)}
+    if action == "firewall.set":
+        if p.get("profile") not in FW_PROFILES:
+            raise ParamError(f"profile must be one of: {', '.join(FW_PROFILES)}")
+        out = {"profile": p["profile"]}
+        if p.get("enabled") is not None:
+            out["enabled"] = bool(_bool(p, "enabled", True))
+        for key in ("inbound", "outbound"):
+            if p.get(key) is not None:
+                if p[key] not in FW_ACTIONS:
+                    raise ParamError(f"{key} must be Allow or Block")
+                out[key] = p[key]
+        if len(out) == 1:
+            raise ParamError("give at least one of enabled, inbound, outbound")
+        return out
+    if action in ("registry.get", "registry.delete"):
+        hive = (p.get("hive") or "").strip().upper()
+        if hive not in REG_HIVES:
+            raise ParamError(f"hive must be one of: {', '.join(REG_HIVES)}")
+        return {"hive": hive, "path": _path(p, "path").lstrip(chr(92)), "name": _text(p, "name", 255, required=False)}
+    if action == "registry.set":
+        hive = (p.get("hive") or "").strip().upper()
+        if hive not in REG_HIVES:
+            raise ParamError(f"hive must be one of: {', '.join(REG_HIVES)}")
+        if p.get("type") not in REG_TYPES:
+            raise ParamError(f"type must be one of: {', '.join(REG_TYPES)}")
+        if "value" not in p or not isinstance(p["value"], (str, int, list)) or isinstance(p["value"], bool):
+            raise ParamError("value must be a string, integer or list")
+        return {"hive": hive, "path": _path(p, "path").lstrip(chr(92)),
+                "name": _text(p, "name", 255, required=False) or "", "type": p["type"], "value": p["value"]}
+    if action == "privacy.set":
+        if p.get("setting") not in PRIVACY_KEYS:
+            raise ParamError(f"setting must be one of: {', '.join(PRIVACY_KEYS)}")
+        return {"setting": p["setting"], "enabled": bool(_bool(p, "enabled", True))}
+    if action in ("apps.install", "apps.uninstall"):
+        return {"id": _text(p, "id", 256).strip()}
+    if action == "apps.execute":
+        args = p.get("args") or []
+        if not isinstance(args, list) or len(args) > 64 or not all(isinstance(a, str) and len(a) <= 2048 for a in args):
+            raise ParamError("args must be a list of up to 64 strings")
+        out = {"path": _path(p, "path"), "args": args, "in_user_session": bool(_bool(p, "in_user_session", True))}
+        cwd = _text(p, "cwd", 4096, required=False)
+        if cwd:
+            out["cwd"] = cwd
+        return out
     if action == "winupdate.run":
         ids = p.get("kb_ids", [])
         if ids is None:

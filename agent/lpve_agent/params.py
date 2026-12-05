@@ -238,3 +238,96 @@ def message_show(params: dict[str, Any]) -> dict[str, Any]:
         raise _bad("'buttons' must be [\"ok\"] or [\"yes\",\"no\"]")
     return {"title": title, "body": body, "buttons": buttons,
             "timeout_s": _int(params, "timeout_s", 0, 0, MESSAGE_TIMEOUT_MAX)}
+
+
+# ── Phase 2 (Windows): firewall, registry, privacy, apps ──
+
+FW_PROFILES = ("Domain", "Private", "Public", "All")
+FW_ACTIONS = ("Allow", "Block")
+REG_HIVES = ("HKLM", "HKCU", "HKCR", "HKU", "HKCC")
+REG_TYPES = ("string", "expand", "dword", "qword", "multi", "binary")
+PRIVACY_KEYS = ("telemetry", "advertising_id", "location", "activity_history", "app_diagnostics")
+
+
+def firewall_set(params: dict[str, Any]) -> dict[str, Any]:
+    profile = params.get("profile")
+    if profile not in FW_PROFILES:
+        raise _bad(f"'profile' must be one of: {', '.join(FW_PROFILES)}")
+    out: dict[str, Any] = {"profile": profile}
+    if "enabled" in params and params["enabled"] is not None:
+        out["enabled"] = _bool(params, "enabled", True)
+    for key in ("inbound", "outbound"):
+        v = params.get(key)
+        if v is not None:
+            if v not in FW_ACTIONS:
+                raise _bad(f"'{key}' must be Allow or Block")
+            out[key] = v
+    if len(out) == 1:
+        raise _bad("give at least one of enabled, inbound, outbound")
+    return out
+
+
+def _reg_common(params: dict[str, Any]) -> tuple[str, str]:
+    hive = (params.get("hive") or "").strip().upper()
+    if hive not in REG_HIVES:
+        raise _bad(f"'hive' must be one of: {', '.join(REG_HIVES)}")
+    path = _str(params, "path", 512)
+    assert path is not None
+    if "\x00" in path:
+        raise _bad("'path' contains a NUL character")
+    return hive, path.lstrip("\\")
+
+
+def registry_get(params: dict[str, Any]) -> dict[str, Any]:
+    hive, path = _reg_common(params)
+    name = _str(params, "name", 255, required=False)
+    return {"hive": hive, "path": path, "name": name}
+
+
+def registry_set(params: dict[str, Any]) -> dict[str, Any]:
+    hive, path = _reg_common(params)
+    name = _str(params, "name", 255, required=False) or ""  # "" is the default value
+    vtype = params.get("type")
+    if vtype not in REG_TYPES:
+        raise _bad(f"'type' must be one of: {', '.join(REG_TYPES)}")
+    if "value" not in params:
+        raise _bad("'value' is required")
+    value = params["value"]
+    if not isinstance(value, (str, int, list)) or isinstance(value, bool):
+        raise _bad("'value' must be a string, integer or list")
+    return {"hive": hive, "path": path, "name": name, "type": vtype, "value": value}
+
+
+def registry_delete(params: dict[str, Any]) -> dict[str, Any]:
+    hive, path = _reg_common(params)
+    name = _str(params, "name", 255, required=False)
+    return {"hive": hive, "path": path, "name": name}
+
+
+def privacy_set(params: dict[str, Any]) -> dict[str, Any]:
+    setting = params.get("setting")
+    if setting not in PRIVACY_KEYS:
+        raise _bad(f"'setting' must be one of: {', '.join(PRIVACY_KEYS)}")
+    return {"setting": setting, "enabled": _bool(params, "enabled", True)}
+
+
+def apps_install(params: dict[str, Any]) -> dict[str, Any]:
+    wid = _str(params, "id", 256)
+    assert wid is not None
+    return {"id": wid.strip()}
+
+
+def apps_uninstall(params: dict[str, Any]) -> dict[str, Any]:
+    return apps_install(params)
+
+
+def apps_execute(params: dict[str, Any]) -> dict[str, Any]:
+    path = _path(params)
+    args = params.get("args") or []
+    if not isinstance(args, list) or len(args) > 64 or not all(isinstance(a, str) and len(a) <= 2048 for a in args):
+        raise _bad("'args' must be a list of up to 64 strings")
+    out: dict[str, Any] = {"path": path, "args": args, "in_user_session": _bool(params, "in_user_session", True)}
+    cwd = _str(params, "cwd", 4096, required=False)
+    if cwd:
+        out["cwd"] = cwd
+    return out

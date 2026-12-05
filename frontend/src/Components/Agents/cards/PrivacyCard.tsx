@@ -1,0 +1,59 @@
+import { runActionResult, agentActionKey } from '../agentsApi';
+import { useAgentRunner } from '../useAgentJob';
+import { CardHead, ErrorNote, Loading, OfflineNote, ReloadButton, Spinner, readError, useAgentRead, type AgentCardProps } from './common';
+
+interface PrivacySetting { key: string; label: string; enabled: boolean | null }
+interface PrivacyResult { settings: PrivacySetting[] }
+
+/*
+ * Privacy toggles (info.txt): telemetry, advertising ID, location, activity history, app diagnostics — each backed
+ * by a registry value. "On" means the data collection / feature is enabled. Reads privacy.get; a toggle is
+ * privacy.set. Admin only.
+ */
+const PrivacyCard = ({ agent, isAdmin, addAlert }: AgentCardProps) => {
+  const q = useAgentRead<PrivacyResult>(agent, 'privacy.get', isAdmin && agent.online);
+  const { busy, run } = useAgentRunner(addAlert);
+  const key = agentActionKey(agent.id, 'privacy.get');
+  const titleId = `ag-priv-${agent.id}`;
+  const can = isAdmin && agent.online;
+
+  const toggle = (setting: string, enabled: boolean) =>
+    run(`pv-${setting}`, () => runActionResult(agent.id, 'privacy.set', { setting, enabled }, { waitS: 15 }),
+      { refetch: [key], success: 'Privacy setting updated' });
+
+  return (
+    <section aria-labelledby={titleId} className="w-full text-left">
+      <CardHead id={titleId} title="Privacy">
+        {can && <ReloadButton label="Reload privacy settings" onClick={() => q.refetch()} spinning={q.isFetching} />}
+      </CardHead>
+      {!agent.online && <div className="mb-3"><OfflineNote what="Privacy settings" /></div>}
+      {q.isLoading && <Loading>Loading settings…</Loading>}
+      {q.error && <ErrorNote>{readError(q.error)}</ErrorNote>}
+
+      {q.data && (
+        <ul className="space-y-1.5">
+          {q.data.settings.map((s) => {
+            const b = busy.has(`pv-${s.key}`);
+            const on = s.enabled === true;
+            return (
+              <li key={s.key} className="flex items-center gap-3 border border-gray-200 rounded-lg px-3 py-2">
+                <span className="text-sm flex-1">{s.label}
+                  {s.enabled === null && <span className="ml-2 text-xs text-gray-400">(not set — OS default)</span>}
+                </span>
+                {b ? <Spinner /> : (
+                  <label className="flex items-center gap-2 text-xs text-gray-600">
+                    <input type="checkbox" checked={on} disabled={!can} onChange={(e) => toggle(s.key, e.target.checked)} className="h-4 w-4" />
+                    {on ? 'Enabled' : 'Disabled'}
+                  </label>
+                )}
+              </li>
+            );
+          })}
+        </ul>
+      )}
+      <p className="text-xs text-gray-500 mt-2">Disabling a setting turns off that data collection for the machine.</p>
+    </section>
+  );
+};
+
+export default PrivacyCard;

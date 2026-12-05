@@ -13,6 +13,10 @@ import ScreenshotWatcherCard from './cards/ScreenshotWatcherCard';
 import FilesCard from './cards/FilesCard';
 import ScriptCard from './cards/ScriptCard';
 import MessageCard from './cards/MessageCard';
+import FirewallCard from './cards/FirewallCard';
+import PrivacyCard from './cards/PrivacyCard';
+import RegistryCard from './cards/RegistryCard';
+import AppsCard from './cards/AppsCard';
 import PowerCard from './cards/PowerCard';
 import AgentInfoCard from './cards/AgentInfoCard';
 
@@ -51,6 +55,11 @@ const AgentExpandedRow = ({
     { id: 'scripts', title: 'Run a script', fullWidth: true, visible: isAdmin && cap('script.run'), content: <ScriptCard {...p} /> },
     { id: 'message', title: 'Popup message', visible: isAdmin && cap('message.show'), content: <MessageCard {...p} /> },
     { id: 'watcher', title: 'Screenshot watcher', visible: isAdmin && agent.os === 'windows' && cap('fs.list') && cap('screenshot'), content: <ScreenshotWatcherCard {...p} /> },
+    // Phase 2: system control (Windows)
+    { id: 'firewall', title: 'Firewall', visible: isAdmin && cap('firewall.get'), content: <FirewallCard {...p} /> },
+    { id: 'privacy', title: 'Privacy', visible: isAdmin && cap('privacy.get'), content: <PrivacyCard {...p} /> },
+    { id: 'apps', title: 'Applications', fullWidth: true, visible: isAdmin && cap('apps.list'), content: <AppsCard {...p} /> },
+    { id: 'registry', title: 'Registry', fullWidth: true, visible: isAdmin && cap('registry.get'), content: <RegistryCard {...p} /> },
   ];
 
   return (

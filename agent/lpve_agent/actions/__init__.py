@@ -60,6 +60,21 @@ def build_actions(runtime: Runtime, *, windows: bool = IS_WINDOWS) -> dict[str, 
             # Phase 1: popup with acknowledgement (user session)
             ActionSpec("message.show", W.make_message_show(runtime), P.message_show, _message_timeout),
         ]
+        from . import windows_system as WS
+        specs += [
+            # Phase 2: system control
+            ActionSpec("firewall.get", WS.firewall_get, P.no_params, 60),
+            ActionSpec("firewall.set", WS.make_firewall_set(), P.firewall_set, 60),
+            ActionSpec("registry.get", WS.registry_get, P.registry_get, 60),
+            ActionSpec("registry.set", WS.registry_set, P.registry_set, 60),
+            ActionSpec("registry.delete", WS.registry_delete, P.registry_delete, 60),
+            ActionSpec("privacy.get", WS.privacy_get, P.no_params, 60),
+            ActionSpec("privacy.set", WS.privacy_set, P.privacy_set, 60),
+            ActionSpec("apps.list", WS.apps_list, P.no_params, 120),
+            ActionSpec("apps.install", WS.make_apps_install(), P.apps_install, 1800),
+            ActionSpec("apps.uninstall", WS.make_apps_uninstall(), P.apps_uninstall, 1800),
+            ActionSpec("apps.execute", WS.apps_execute, P.apps_execute, 60),
+        ]
     else:
         from . import linux as L
 
