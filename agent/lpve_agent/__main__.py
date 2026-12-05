@@ -2,8 +2,9 @@
 
 The Windows exe build (``lpve-agent.exe``, PyInstaller) adds ``install`` / ``uninstall`` (copy the exe to
 ``%ProgramFiles%\\LocalPVE-Agent``, enroll, register the service) and two internal entry points: ``service`` (what the
-Service Control Manager runs) and ``session-helper`` (the screenshot helper in the user's session). Started with no
-arguments (a double-click), the exe asks for the server and the token and installs itself.
+Service Control Manager runs) and ``session-helper`` (the screenshot helper in the user's session). ``tray`` is the
+system-tray icon the service starts in each logged-on session (Windows). Started with no arguments (a double-click),
+the exe asks for the server and the token and installs itself.
 """
 
 from __future__ import annotations
@@ -164,6 +165,7 @@ def install_exe(args: argparse.Namespace) -> int:
 
     if stop_service():
         print("Stopped the running service.")
+    _stop_trays()  # they run from the installed exe and would keep it from being replaced
     me = running_exe()
     target_dir.mkdir(parents=True, exist_ok=True)
     if me is not None and me != target.resolve():
@@ -192,6 +194,32 @@ def install_exe(args: argparse.Namespace) -> int:
     return 0
 
 
+def _stop_trays() -> None:
+    try:
+        from .tray_manager import stop_all_trays
+
+        n = stop_all_trays()
+    except Exception as exc:  # never block an install on this
+        log.debug("could not stop the tray icons: %s", exc)
+        return
+    if n:
+        print(f"Closed {n} tray icon(s).")
+
+
+def cmd_tray(args: argparse.Namespace) -> int:
+    if not IS_WINDOWS:
+        print("error: the tray icon is Windows-only", file=sys.stderr)
+        return 2
+    from .config import user_log_path
+
+    setup_logging(Path(args.log_file) if args.log_file else user_log_path().with_name("tray.log"),
+                  debug=args.debug, console=False)
+    from .tray import run_tray
+
+    return run_tray(Path(args.status_file) if args.status_file else None,
+                    Path(args.shared_dir) if args.shared_dir else None)
+
+
 def cmd_install(args: argparse.Namespace) -> int:
     if not _exe_only():
         return 2
@@ -210,6 +238,10 @@ def uninstall_exe(args: argparse.Namespace) -> int:
     from .service_windows import uninstall_service
 
     uninstall_service()
+    _stop_trays()
+    from .tray_manager import remove_tray_files
+
+    remove_tray_files()
     if not args.keep_config:
         data_dir = default_config_path().parent
         shutil.rmtree(data_dir, ignore_errors=True)
@@ -324,6 +356,16 @@ def build_parser() -> argparse.ArgumentParser:
 
     st = sub.add_parser("status", parents=[common], help="show config and service state")
     st.set_defaults(func=cmd_status)
+
+    if IS_WINDOWS:
+        tray = sub.add_parser(
+            "tray", help="the system-tray icon for the logged-on user (the service starts it in each session)"
+        )
+        tray.add_argument("--log-file", help="log file (default: tray.log in %%LOCALAPPDATA%%/LocalPVE-Agent)")
+        tray.add_argument("--debug", action="store_true", help="debug logging")
+        tray.add_argument("--status-file", help=argparse.SUPPRESS)  # tests: a fake service status
+        tray.add_argument("--shared-dir", help=argparse.SUPPRESS)
+        tray.set_defaults(func=cmd_tray)
 
     if FROZEN or os.environ.get("LPVE_AGENT_SHOW_EXE_COMMANDS"):
         exe_ins = sub.add_parser(

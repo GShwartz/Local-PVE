@@ -4,11 +4,17 @@
   target machine), plus dist\lpve-agent.exe.json ({version, sha256, size, built_at}) that the backend reads to
   serve the download and the agent.update.
 
+.PARAMETER DistPath
+  Output folder (default: dist, the one the backend serves). Another folder builds a test exe without replacing
+  the served one, with its own work folder (build\work-<name>). Under build\ it stays out of git.
+
 .EXAMPLE
   cd agent; powershell -NoProfile -ExecutionPolicy Bypass -File .\build_exe.ps1
+.EXAMPLE
+  powershell -NoProfile -ExecutionPolicy Bypass -File .\build_exe.ps1 -DistPath build\dist-test
 #>
 [CmdletBinding()]
-param()
+param([string]$DistPath = 'dist')
 $ErrorActionPreference = 'Stop'
 $Root = $PSScriptRoot
 Set-Location $Root
@@ -28,7 +34,9 @@ while ($Parts.Count -lt 4) { $Parts += 0 }
 $Tuple = ($Parts[0..3] -join ', ')
 Write-Host "==> Building lpve-agent.exe $Version" -ForegroundColor Cyan
 
-$Work = Join-Path $Root 'build'
+$Dist = if ([IO.Path]::IsPathRooted($DistPath)) { $DistPath } else { Join-Path $Root $DistPath }
+$Leaf = Split-Path -Leaf $Dist
+$Work = if ($Leaf -eq 'dist') { Join-Path $Root 'build' } else { Join-Path $Root "build\work-$Leaf" }
 New-Item -ItemType Directory -Force $Work | Out-Null
 $VersionFile = Join-Path $Work 'version_info.txt'
 @"
@@ -56,13 +64,13 @@ VSVersionInfo(
     --hidden-import win32timezone `
     --version-file $VersionFile `
     --icon (Join-Path $Root 'packaging\lpve-agent.ico') `
-    --distpath (Join-Path $Root 'dist') `
+    --distpath $Dist `
     --workpath (Join-Path $Work 'pyinstaller') `
     --specpath $Work `
     (Join-Path $Root 'packaging\entry.py')
 if ($LASTEXITCODE -ne 0) { throw 'PyInstaller failed' }
 
-$Exe = Join-Path $Root 'dist\lpve-agent.exe'
+$Exe = Join-Path $Dist 'lpve-agent.exe'
 $Reported = (& $Exe --version).Trim()
 if ($Reported -ne $Version) { throw "the built exe reports '$Reported', expected '$Version'" }
 

@@ -108,6 +108,11 @@ class AgentConnection:
         self.throttle = HelloThrottle()
         self.connected = asyncio.Event()
         self.restart_requested = False
+        # For the tray's About box (tray_manager): the name the server gave us, since when we are connected, and
+        # why the last attempt failed. Never holds credentials.
+        self.agent_name: str | None = None
+        self.connected_since: float | None = None
+        self.last_error: str | None = None
 
     # --- sending -----------------------------------------------------------------------------------------
     async def send(self, msg: dict[str, Any]) -> None:
@@ -165,24 +170,32 @@ class AgentConnection:
                 log.info("connected to %s", self.url)
                 await self.send_hello()
                 self.connected.set()
+                self.connected_since = time.time()
+                self.last_error = None
                 await self._serve(ws)
                 code = ws.close_code
                 if code == CLOSE_UNAUTHORIZED:
                     log.error("credentials rejected (close 4401): agent revoked or disabled")
+                    self.last_error = "the server rejected this agent (revoked or disabled)"
                     return REJECTED_BACKOFF_S
                 if code == CLOSE_REPLACED:
                     log.warning("connection replaced by another one for this agent id (4409)")
                 log.info("connection closed (code %s)", code)
+                self.last_error = f"connection closed (code {code})"
         except (InvalidStatus, ConnectionClosed) as exc:
             if rejected(exc):
                 log.error("credentials rejected by the server: agent revoked or secret wrong")
+                self.last_error = "the server rejected this agent (revoked or disabled)"
                 return REJECTED_BACKOFF_S
             log.warning("connection failed: %s", exc)
+            self.last_error = "connection failed"
         except (OSError, InvalidHandshake, TimeoutError) as exc:
             log.warning("cannot connect to %s: %s", self.url, exc or type(exc).__name__)
+            self.last_error = "cannot reach the server"
         finally:
             self._ws = None
             self.connected.clear()
+            self.connected_since = None
             await self.dispatcher.cancel_all("cancelled")
         if opened is not None and time.monotonic() - opened > 60:
             self.backoff.reset()  # it was a healthy connection: start the backoff from 1 s again
@@ -219,6 +232,8 @@ class AgentConnection:
                     self.dispatcher.cancel(job_id)
             elif kind == "welcome":
                 self.backoff.reset()
+                name = msg.get("name")
+                self.agent_name = name if isinstance(name, str) and name else None
                 log.info("welcome: agent %s (%s)", msg.get("agent_id"), msg.get("name"))
             elif kind == "config":
                 if self._on_config is not None:

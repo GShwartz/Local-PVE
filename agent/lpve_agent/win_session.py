@@ -45,6 +45,34 @@ def active_session_id() -> int | None:
     return console
 
 
+def user_sessions() -> dict[int, str]:
+    """Every Active session with a logged-on user (console and RDP): ``{session id: "DOMAIN\\user"}``.
+    Session 0 (services) never has an interactive user."""
+    import win32ts
+
+    try:
+        sessions = win32ts.WTSEnumerateSessions(win32ts.WTS_CURRENT_SERVER_HANDLE)
+    except Exception:
+        return {}
+    out: dict[int, str] = {}
+    for s in sessions:
+        sid = int(s.get("SessionId", -1))
+        if sid <= 0 or s.get("State") != win32ts.WTSActive:
+            continue
+        user = session_user(sid)
+        if user:
+            out[sid] = user
+    return out
+
+
+def current_session_id() -> int:
+    """The session this process runs in."""
+    import win32api
+    import win32ts
+
+    return int(win32ts.ProcessIdToSessionId(win32api.GetCurrentProcessId()))
+
+
 def session_user(session_id: int) -> str | None:
     import win32ts
 
@@ -95,6 +123,14 @@ def helper_command(*args: str) -> list[str]:
     return [helper_python(), "-m", "lpve_agent.session_helper", *args]
 
 
+def agent_command(*args: str) -> list[str]:
+    """argv for an agent sub-command in a user session (the tray): ``lpve-agent.exe tray`` in the exe build, else
+    ``pythonw -m lpve_agent tray`` (no console window)."""
+    if getattr(sys, "frozen", False):
+        return [sys.executable, *args]
+    return [helper_python(), "-m", "lpve_agent", *args]
+
+
 def helper_cwd() -> str:
     """Working directory for the helper: the exe's folder, or the one that holds the package."""
     if getattr(sys, "frozen", False):
@@ -102,8 +138,10 @@ def helper_cwd() -> str:
     return package_parent()
 
 
-def run_in_session(argv: list[str], *, wait: bool, timeout_s: float = 60.0, cwd: str | None = None) -> int | None:
-    """Start ``argv`` in the active console session as its user. Returns the exit code if ``wait``."""
+def run_in_session(
+    argv: list[str], *, wait: bool, timeout_s: float = 60.0, cwd: str | None = None, session_id: int | None = None
+) -> int | None:
+    """Start ``argv`` in a user session (default: the active one) as its user. Returns the exit code if ``wait``."""
     import pywintypes
     import win32con
     import win32event
@@ -111,7 +149,8 @@ def run_in_session(argv: list[str], *, wait: bool, timeout_s: float = 60.0, cwd:
     import win32profile
     import win32ts
 
-    session_id = active_session_id()
+    if session_id is None:
+        session_id = active_session_id()
     if session_id is None:
         raise ActionError("no_user_session", "no user is logged on at the console")
     try:

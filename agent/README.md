@@ -34,6 +34,7 @@ products flag PyInstaller one-file exes.
 **Build it** (on Windows, from `agent/`): `powershell -ExecutionPolicy Bypass -File .\build_exe.ps1` → 
 `dist\lpve-agent.exe` and `dist\lpve-agent.exe.json` (`{version, sha256, size, built_at}`; the backend serves the
 exe only while the sidecar matches it). Rebuild after every agent change and bump `__version__` so agents can update.
+`-DistPath build\dist-test` builds a test exe elsewhere without replacing the one the backend serves.
 
 > **Not yet verified:** that the one-file exe starts as a service. A one-file PyInstaller exe runs as two processes
 > (a launcher and the Python child), and some people report service error 1053 with that. If the first VM test
@@ -80,6 +81,7 @@ python -m lpve_agent enroll --server URL --token TOKEN [--no-verify-tls] [--inse
 python -m lpve_agent install-service [--no-start]     (admin / root)
 python -m lpve_agent uninstall-service                (admin / root)
 python -m lpve_agent status
+python -m lpve_agent tray [--log-file PATH] [--debug]  (Windows; the service starts it per session)
 ```
 - `run` is what the service runs. `run --foreground` is for a hand-started agent in a user's console: it logs to
   stderr too, and the screenshot and AnyDesk run in that session directly. `agent.update` is not offered then.
@@ -90,6 +92,7 @@ python -m lpve_agent status
   `install-service` / `uninstall-service`, and two internal ones: `service` (what the Service Control Manager
   starts) and `session-helper` (the screenshot helper started in the user's session). With no arguments it runs
   the interactive install.
+- `tray` (Windows, exe and Python) is the system-tray icon; the service starts one in each logged-on session.
 
 ## How it works
 - Connects to `ws(s)://<server>/ws/agent` with `Authorization: Bearer <agent_id>.<agent_secret>`, sends `hello`
@@ -104,6 +107,16 @@ python -m lpve_agent status
 - Windows service (session 0): `screenshot` and `anydesk.launch` run in the active console session through
   `WTSQueryUserToken` + `CreateProcessAsUser` (`python -m lpve_agent.session_helper`). No one logged on →
   `no_user_session`.
+- **Tray icon (Windows, 2.5.0):** the service starts `lpve-agent.exe tray` (or `pythonw -m lpve_agent tray`) in every
+  Active user session, console or RDP, with that user's token, and restarts it if it dies. The icon's dot shows the
+  state (green connected, amber not connected, grey service not running); the menu has **About** (version, agent
+  name and id, server, connection status), **Help** (a short text, then the server's page in the browser) and
+  **Check for updates**. The tray only reads `C:\ProgramData\LocalPVE-Agent\tray-status.json` (the service writes
+  it; users may read that one file, nothing else in the folder) and leaves requests in
+  `C:\Users\Public\LocalPVE-Agent`; the **service** asks the server for the version and, on "Update now", runs the
+  same update as `agent.update`. The tray never sees the agent secret and never touches the exe. It quits when the
+  service stops, and after an update the service starts the new version's tray. Its log:
+  `%LOCALAPPDATA%\LocalPVE-Agent\tray.log`. Details: `docs/AGENTS_DESIGN.md` §13.
 
 ### Actions
 `ping`, `sysinfo`, `processes.list`, `processes.kill`, `power.reboot`, `shell.run`, `screenshot`, `agent.update`,

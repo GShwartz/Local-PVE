@@ -10,6 +10,7 @@ import shutil
 import ssl
 import subprocess
 import sys
+import threading
 import urllib.request
 import zipfile
 from pathlib import Path, PurePosixPath
@@ -28,6 +29,21 @@ IS_WINDOWS = sys.platform == "win32"
 MAX_PACKAGE_BYTES = 50 * 1024 * 1024
 MAX_UNPACKED_BYTES = 200 * 1024 * 1024
 _VERSION_RE = re.compile(r"""^__version__\s*=\s*["']([^"']+)["']""", re.MULTILINE)
+# One update at a time: the backend's agent.update and the tray's "Update now" share the swap.
+_update_lock = threading.Lock()
+
+
+class _Exclusive:
+    def __enter__(self) -> None:
+        if not _update_lock.acquire(blocking=False):
+            raise ActionError("failed", "an update is already running")
+
+    def __exit__(self, *exc: object) -> None:
+        _update_lock.release()
+
+
+def update_running() -> bool:
+    return _update_lock.locked()
 
 
 def is_newer(candidate: str, current: str = __version__) -> bool:
@@ -87,7 +103,22 @@ def package_version(app_dir: Path) -> str:
     return match.group(1)
 
 
-def download(url: str, cfg: Config, max_bytes: int = MAX_PACKAGE_BYTES) -> bytes:
+def fetch_package_info(cfg: Config, timeout_s: float = 20.0) -> dict:
+    """``GET /agents/package/info`` with this agent's credentials: ``{version, sha256, ..., exe: {...} | None}``."""
+    import json
+
+    url = resolve_package_url(cfg.server_url, "/agents/package/info")
+    data = download(url, cfg, 256 * 1024, timeout_s=timeout_s)
+    try:
+        info = json.loads(data.decode("utf-8"))
+    except (UnicodeDecodeError, ValueError):
+        raise ActionError("failed", "the server sent an unreadable answer") from None
+    if not isinstance(info, dict):
+        raise ActionError("failed", "the server sent an unreadable answer")
+    return info
+
+
+def download(url: str, cfg: Config, max_bytes: int = MAX_PACKAGE_BYTES, *, timeout_s: float = 60.0) -> bytes:
     req = urllib.request.Request(url, headers={"Authorization": cfg.bearer(), "User-Agent": f"lpve-agent/{__version__}"})
     context = None
     if url.startswith("https://") and not cfg.verify_tls:
@@ -95,7 +126,7 @@ def download(url: str, cfg: Config, max_bytes: int = MAX_PACKAGE_BYTES) -> bytes
         context.check_hostname = False
         context.verify_mode = ssl.CERT_NONE
     try:
-        with urllib.request.urlopen(req, timeout=60, context=context) as resp:
+        with urllib.request.urlopen(req, timeout=timeout_s, context=context) as resp:
             data = resp.read(max_bytes + 1)
     except OSError as exc:
         raise ActionError("failed", f"download failed: {exc}") from None
@@ -161,6 +192,19 @@ def apply_update(
     pip_install: Callable[[Path, Path], None] | None = None,
 ) -> Path:
     """Blocking part of ``agent.update`` (run in a thread). Returns the new app dir."""
+    with _Exclusive():
+        return _apply_update(cfg, layout, params, progress=progress, fetch=fetch, pip_install=pip_install)
+
+
+def _apply_update(
+    cfg: Config,
+    layout: InstallLayout,
+    params: dict[str, str],
+    *,
+    progress: Callable[[str], None],
+    fetch: Callable[[str, Config], bytes] | None,
+    pip_install: Callable[[Path, Path], None] | None,
+) -> Path:
     if not is_newer(params["version"]):
         raise ActionError("bad_params", f"version {params['version']} is not newer than {__version__}")
     url = resolve_package_url(cfg.server_url, params["url"])
@@ -269,6 +313,19 @@ def apply_exe_update(
     version_of: Callable[[Path], str] | None = None,
 ) -> Path:
     """Blocking part of ``agent.update`` for the exe build. Returns the old exe's new path."""
+    with _Exclusive():
+        return _apply_exe_update(cfg, exe, params, progress=progress, fetch=fetch, version_of=version_of)
+
+
+def _apply_exe_update(
+    cfg: Config,
+    exe: Path,
+    params: dict[str, str],
+    *,
+    progress: Callable[[str], None],
+    fetch: Callable[[str, Config], bytes] | None,
+    version_of: Callable[[Path], str] | None,
+) -> Path:
     if not is_newer(params["version"]):
         raise ActionError("bad_params", f"version {params['version']} is not newer than {__version__}")
     url = resolve_package_url(cfg.server_url, params["url"])

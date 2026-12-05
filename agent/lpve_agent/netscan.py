@@ -89,14 +89,29 @@ def neighbor_table() -> dict[str, str]:
     return out
 
 
-def reverse_dns(ip: str) -> str | None:
+def own_mac(ip: str) -> str | None:
+    """MAC of the local interface holding ``ip`` (the agent's own entry is never in its ARP table)."""
     try:
-        socket.setdefaulttimeout(0.5)
+        import psutil
+
+        link = getattr(psutil, "AF_LINK", -1)
+        for addrs in psutil.net_if_addrs().values():
+            if any(a.family == socket.AF_INET and a.address == ip for a in addrs):
+                for a in addrs:
+                    if a.family == link and _MAC_RE.fullmatch(a.address or ""):
+                        return normalize_mac(a.address)
+    except Exception:  # psutil missing or the interface query failed: leave the MAC unknown
+        pass
+    return None
+
+
+def reverse_dns(ip: str) -> str | None:
+    # No socket.setdefaulttimeout here: it is process-wide (it would hit the agent's other sockets while a scan
+    # runs) and gethostbyaddr ignores it anyway.
+    try:
         return socket.gethostbyaddr(ip)[0]
     except (OSError, socket.herror):
         return None
-    finally:
-        socket.setdefaulttimeout(None)
 
 
 def scan(resolve_names: bool = False) -> dict[str, Any]:
@@ -117,7 +132,8 @@ def scan(resolve_names: bool = False) -> dict[str, Any]:
     if resolve_names:
         with ThreadPoolExecutor(max_workers=32) as pool:
             names = dict(zip(ips, pool.map(reverse_dns, ips)))
+    self_mac = own_mac(ip) if ip in ips and ip not in arp else None
     for d in ips:
-        devices.append({"ip": d, "mac": arp.get(d), "reachable": d in reachable,
+        devices.append({"ip": d, "mac": arp.get(d) or (self_mac if d == ip else None), "reachable": d in reachable,
                         "hostname": names.get(d), "is_self": d == ip})
     return {"subnet": str(net), "self_ip": ip, "scanned": len(hosts), "devices": devices, "count": len(devices)}

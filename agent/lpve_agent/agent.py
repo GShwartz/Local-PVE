@@ -46,6 +46,7 @@ def make_connection(
         on_config=manager.apply,
     )
     conn.watcher_manager = manager
+    conn.runtime = runtime
     return conn
 
 
@@ -67,6 +68,13 @@ async def run_agent(cfg: Config, *, foreground: bool, stop: asyncio.Event | None
     manager = getattr(conn, "watcher_manager", None)
     if manager is not None:
         manager.start()  # supervise the screenshot watcher (resumes from persisted state)
+    tray = None
+    if sys.platform == "win32" and not foreground:
+        # The tray icon in every logged-on session (the service itself has no desktop).
+        from .tray_manager import TrayManager
+
+        tray = TrayManager(conn, conn.runtime)
+        tray.start()
     loop = asyncio.get_running_loop()
     if sys.platform != "win32":
         for sig in (signal.SIGTERM, signal.SIGINT):
@@ -84,5 +92,7 @@ async def run_agent(cfg: Config, *, foreground: bool, stop: asyncio.Event | None
         watcher.cancel()
         if manager is not None:
             manager.stop()
+        if tray is not None:
+            tray.stop()
         await conn.dispatcher.cancel_all("cancelled")
         log.info("lpve-agent stopped")

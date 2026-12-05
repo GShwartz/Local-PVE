@@ -55,7 +55,8 @@ agent/
   tests/                       offline tests (fake server), no real system changes
 ```
 Python 3.11+ on the target. Drop PySimpleGUI (commercial now), `wget`, `pystray`. Use `websockets` (current major),
-`psutil` (current), `mss` (screenshots), `pywin32` (Windows only). No GUI.
+`psutil` (current), `mss` (screenshots), `pywin32` (Windows only). No GUI — except the Windows tray icon the user
+asked for on 2026-12-05 (§13), which is plain pywin32 (`Shell_NotifyIcon`), still without pystray.
 
 ### 2.2 Config
 `C:\ProgramData\LocalPVE-Agent\config.json` (ACL: SYSTEM + Administrators only) or `/etc/lpve-agent/config.json` (0600 root).
@@ -379,7 +380,7 @@ Live on the Windows 11 VM (service, exe 2.3.1) 2026-12-05 — **13/13**: firewal
 create/retype/read/delete (value and key); privacy flip + restore; apps.execute (notepad in the user session) + kill;
 apps.install/uninstall of a real package (jq) via winget, plus a graceful miss. All changes restored; VM cleaned up.
 
-## 11. Phase 3 — network scan, security audit (2026-12-05, built; VM run interrupted)
+## 11. Phase 3 — network scan, security audit (2026-12-05, built and VM-tested)
 ### 11.1 Actions
 - `net.scan {resolve_names?}` (every OS, `agent/lpve_agent/netscan.py`) → `{subnet, self_ip, scanned, count,
   devices:[{ip, mac, reachable, hostname, is_self}]}`. Pings the /24 around the agent's primary IPv4 (64 concurrent,
@@ -400,7 +401,17 @@ Offline: agent pytest (`test_phase3`), `check_agents.py` (214), `tsc` 0, Playwri
 PC (read-only): `net.scan` found 17 devices on 10.0.0.0/24 with MACs in 2 s; `security.audit` returned every section.
 **VM run interrupted:** while the 2.4.0 agent was mid-scan on the VM, the VM's agent was re-enrolled into the real
 backend on port 8000 (new agent id `3507e8af`, 03:20:00), which stopped the test service. Testing stopped there to
-leave that enrollment intact. Still to confirm on the VM: the scan as SYSTEM, and the audit's admin-only sections.
+leave that enrollment intact.
+
+**VM run completed (2026-12-05, exe 2.4.0, a second foreground agent on the VM → throwaway backend on 8001 through an
+SSH reverse tunnel; the installed service was left alone):** `net.scan` as the elevated user and as **SYSTEM** (a
+one-off scheduled task): 12 devices on 10.0.0.0/24 in ~5 s, matching the VM's `arp -a`; with `resolve_names` 11/12
+named. `security.audit` as both: all 10 sections populated (BitLocker and Secure Boot included) and checked against the
+VM directly. Backend: 4 concurrent jobs, cancel → `cancelled` at once, bad `resolve_names` → 400. `net.scan` always
+scans the agent's own /24 (no `subnet` parameter, by design). Two fixes from the run, in 2.5.0: the agent's own entry
+now gets its MAC from the local interface (`own_mac()`; its own IP is never in its ARP table), and `reverse_dns` no
+longer sets the process-wide `socket.setdefaulttimeout`. Known limit: under an AppLocker/WDAC ConstrainedLanguage
+policy the audit's `os` section would be `null`.
 
 ## 12. Backend landing page (GET /, 2026-12-05)
 A browser pointed at the server URL gets an install page instead of a 404 (`landing` in `routes/agents.py`, no auth,
@@ -410,3 +421,73 @@ the exe download with version/size/build time/SHA-256 and a `Get-FileHash` check
 Linux installers with their prerequisites; how to check the install worked; uninstall. Copy buttons use
 `navigator.clipboard` in a secure context and fall back to a selected textarea + `execCommand('copy')` over plain
 http (the usual case from another machine). Check: `.claude/scripts/check_landing.py` (TestClient + Playwright, 28).
+
+## 13. Windows tray icon (2026-12-05, built; partly VM-tested)
+The user asked for a tray icon on Windows agents with **About**, **Help** and **Check for updates**. Agent 2.5.0.
+- **Process:** `lpve-agent.exe tray` (source installs: `pythonw -m lpve_agent tray`), one per logged-on session (a
+  `Local\LPVEAgentTray` mutex), running with the user's own token (no admin). Plain pywin32: a hidden window,
+  `Shell_NotifyIcon`, a popup menu, message boxes, balloons; the icon is drawn in code at the size Windows asks for
+  (`tray_icon.py`: blue square + monitor + a status dot: green connected, amber not connected, grey service not
+  running). No pystray/Pillow, so the exe grows by ~0.1 MB only. Log: `%LOCALAPPDATA%\LocalPVE-Agent\tray.log`.
+- **Started by the service** (`tray_manager.py`, service mode only, not `run --foreground`): every 5 s it lists the
+  Active user sessions (console and RDP, `win_session.user_sessions()`) and starts a tray through
+  `WTSQueryUserToken` + `CreateProcessAsUser` (`run_in_session(..., session_id=…)`) where no fresh heartbeat exists.
+  Polling covers logon, unlock, RDP connect and a crashed tray without session-change notifications. Relaunches back
+  off (20 s grace, doubling to 5 min) so a crashing tray doesn't spawn a process every tick; a hung tray (stale
+  heartbeat, live pid that really is a tray in that session) is killed first.
+- **Files** (`tray_shared.py`):
+  - status `C:\ProgramData\LocalPVE-Agent\tray-status.json`, written by the service every 5 s (or at once on a
+    change): `state` (running/stopped), `ts`, `agent_version`, `agent_id`, `agent_name` (from `welcome`), `server_url`,
+    `connected`, `connected_since`, `last_error`, `packaging`, `can_update`, `log_path`, `replies`. **No secret.** The
+    folder stays admin-only; the file gets one extra ACE (Authenticated Users: read), so users open it by its full
+    path (bypass traverse checking) but can't list, change or replace anything there. It is rewritten in place to
+    keep that ACE.
+  - heartbeat `C:\Users\Public\LocalPVE-Agent\tray-alive-<session>.json` (tray → service; `exiting: true` when it
+    quits for a new version, so the service relaunches at once).
+  - request `…\tray-request-<session>.json` (tray → service): only `{id, action: check|update}` is read (≤ 4 KB,
+    reparse points skipped, deleted after reading). The reply lands in the status file's `replies[id]`.
+- **Check for updates:** the service (it holds the credentials) calls the existing `GET /agents/package/info` and
+  compares the build for its packaging (`exe` → `info.exe`, source → the package) with its own version → `up_to_date`
+  / `available` (+ `can_update`) / `unavailable` / `error`; answers are cached 10 s. **Update now** sends an `update`
+  request; the service re-asks the server (the tray never says what to install), then runs the same
+  `apply_exe_update` / `apply_update` + `restart_service` as `agent.update`. A lock in `update.py` keeps a tray update
+  and a backend `agent.update` from running at once; at most one tray-started update per 10 minutes. Not audited by
+  the backend (it sees the new version in the next `hello`). Any logged-on user may trigger it, but only towards the
+  server's own newer build.
+- **Stop / update:** on stop the service writes `state: "stopped"` and the trays quit. After an update the new service
+  reports another version; the old trays quit (leaving a notice the new tray shows as a balloon), and the manager
+  starts the new exe's tray and then deletes `lpve-agent.exe.old`. `install` / `uninstall` also end every tray
+  process (they hold the exe open) and `uninstall` removes the tray files.
+- **Help:** a short text, then offers to open the server's landing page (`GET /`, §12) in the browser.
+- **No backend change.**
+- **Verified:** agent pytest 168 (33 tray tests with fakes: file formats, planner, manager check/update/supervise,
+  controller flows); on the dev workstation the real tray process (source and the built exe) against a fake status
+  file, 11/11: window + icon, heartbeat, second instance exits, About text, Check → request → answer box, menu items,
+  quits on `stopped`. The ACL trick was checked in a scratch folder (read by path works, listing and writing refused).
+  **On the VM (2026-12-05):** the real service was upgraded in place 2.4.0 → 2.5.0 (`lpve-agent.exe install
+  --server …` without `--token` keeps the enrollment); it reconnected to the real backend and started the tray in the
+  RDP session (`tray started in session 1 (sandbox\gil)`), and `tray-status.json` was written (connected, no secret).
+  **Not yet verified:** the menu clicked by a user, a standard (non-admin) user, a second session, update from the
+  tray, stop/uninstall closing the trays.
+
+## 14. Phase 4 — Agents settings (2026-12-05, built; tested offline)
+Settings → **Agents** (`frontend/src/Components/Settings/AgentsSettings.tsx`, `CSS/agent-settings.css`; shown in Admin
+and Agent login modes). Two levels: **global defaults** and sparse **per-agent overrides** ("Inherit" per field).
+- **Storage:** new table `agent_settings` (`scope` PK, `value` JSONB, `updated_at`, `updated_by`): `scope = "global"`
+  holds the full defaults plus an optional global `screenshot_watcher`; `scope = <agent id>` holds an override (an
+  empty override deletes the row; deleting the agent removes it). The per-agent watcher stays in `agents.config`.
+  10 s in-process cache; built-in defaults if the DB is unreachable (writes then 503).
+- **Code:** `services/agent_settings_pure.py` (spec, validation, merging, `apply_action_defaults`),
+  `agent_settings_store.py` (SQL, cache, `apply_defaults`, `config_for_push`), `routes/agent_settings.py` (included by
+  the agents router): `GET /agent-settings`, `PUT /agent-settings` (admin), `GET /agent-settings/agents/{id}`,
+  `PUT /agent-settings/agents/{id}` (admin; `{}` clears). Writes audited (`agent_settings`, `agent_settings_agent`).
+- **Settings:** shell (Windows/Linux shell, timeout), script.run (interpreters, timeout), message.show (title, buttons,
+  auto-close), files (start folders, overwrite on upload), power.reboot delay, screenshot monitor, net.scan
+  resolve_names, apps.execute on the user's desktop, rdp.enable also for the signed-in user, global screenshot watcher.
+- **Effect:** `run_action` fills missing params with `apply_defaults` before `validate_action` (explicit params win);
+  cards pre-fill through `useAgentDefaults`/`useDefaulted` (`Agents/agentSettingsApi.ts`); agents without their own
+  watcher get the global one (on connect, and pushed to online agents when the global settings are saved).
+- **Also fixed:** `action_deadline_s` now follows the agent's own deadline + 30 s (before, `script.run`,
+  `message.show`, `apps.install`, `fs.*`, `net.scan` … timed out after the 30 s default); `screenshot` passes `monitor`.
+- **Verified offline:** `.claude/scripts/check_agent_settings.py` 112, `check_agents.py` 214, Playwright (mocked) 28/28.
+  **Not yet live:** the real Postgres table, a real agent receiving defaults and the global watcher.

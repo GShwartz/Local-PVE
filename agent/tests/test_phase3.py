@@ -46,6 +46,39 @@ def test_scan_merges(monkeypatch):
     assert ips["192.168.1.50"]["is_self"] is True
 
 
+def test_scan_fills_own_mac(monkeypatch):
+    # The agent's own IP is never in its ARP table; its MAC comes from the local interface (seen live on the VM).
+    import socket
+    from types import SimpleNamespace as NS
+
+    import psutil
+
+    link = getattr(psutil, "AF_LINK", -1)
+    monkeypatch.setattr(psutil, "net_if_addrs", lambda: {
+        "lo": [NS(family=socket.AF_INET, address="127.0.0.1")],
+        "eth0": [NS(family=link, address="00-0C-29-DB-B5-AB"), NS(family=socket.AF_INET, address="192.168.1.50")],
+    })
+    assert netscan.own_mac("192.168.1.50") == "00:0c:29:db:b5:ab"
+    assert netscan.own_mac("192.168.1.99") is None
+    monkeypatch.setattr(netscan, "primary_ipv4", lambda: "192.168.1.50")
+    monkeypatch.setattr(netscan, "ping", lambda ip, timeout_ms=500: ip in ("192.168.1.1", "192.168.1.50"))
+    monkeypatch.setattr(netscan, "neighbor_table", lambda: {"192.168.1.1": "aa:bb:cc:dd:ee:01"})
+    ips = {d["ip"]: d for d in netscan.scan()["devices"]}
+    assert ips["192.168.1.50"]["mac"] == "00:0c:29:db:b5:ab" and ips["192.168.1.50"]["is_self"]
+    assert ips["192.168.1.1"]["mac"] == "aa:bb:cc:dd:ee:01"
+
+
+def test_reverse_dns_leaves_default_timeout(monkeypatch):
+    import socket
+
+    before = socket.getdefaulttimeout()
+    monkeypatch.setattr(socket, "gethostbyaddr", lambda ip: ("host.lab", [], [ip]))
+    assert netscan.reverse_dns("10.0.0.1") == "host.lab"
+    monkeypatch.setattr(socket, "gethostbyaddr", lambda ip: (_ for _ in ()).throw(socket.herror("nope")))
+    assert netscan.reverse_dns("10.0.0.2") is None
+    assert socket.getdefaulttimeout() == before
+
+
 def test_net_scan_param():
     assert P.net_scan({"resolve_names": True}) == {"resolve_names": True}
     assert P.net_scan({}) == {"resolve_names": False}
