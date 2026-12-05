@@ -1,2 +1,4 @@
 # Shell scripts must keep LF line endings (they run on Linux/macOS even when checked out on Windows)
 install/*.sh text eol=lf
+# The Cloud-Init app templates are delivered to Linux VMs: keep LF (check_ci_templates.mjs checks it)
+frontend/src/cloudInit/templates/*.yaml text eol=lf
