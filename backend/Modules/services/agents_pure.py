@@ -11,6 +11,7 @@ from __future__ import annotations
 
 import hashlib
 import hmac
+import ipaddress
 import re
 import secrets
 import uuid
@@ -107,6 +108,18 @@ def vm_config_macs(config: Dict[str, Any]) -> List[str]:
     return out
 
 
+def vm_guest_agent_enabled(config: Dict[str, Any]) -> bool:
+    """A VM config's `agent` option ('1', 'enabled=1,fstrim_cloned_disks=1', '0', 1) -> on?"""
+    value = (config or {}).get("agent")
+    if value is None:
+        return False
+    for part in str(value).split(","):
+        k, eq, v = part.strip().partition("=")
+        if (not eq and k in ("1", "true", "yes", "on")) or (eq and k == "enabled" and v.strip() in ("1", "true", "yes", "on")):
+            return True
+    return False
+
+
 def match_vm(agent_macs: Iterable[str], vms: Iterable[Dict[str, Any]]) -> Optional[Dict[str, Any]]:
     """The VM ({node, vmid, name, macs}) sharing the most MACs with the agent; ties go to the
     lowest (node, vmid) so the answer is stable. None when nothing matches."""
@@ -125,6 +138,121 @@ def match_vm(agent_macs: Iterable[str], vms: Iterable[Dict[str, Any]]) -> Option
     if best is None:
         return None
     return {"node": best.get("node"), "vmid": best.get("vmid"), "name": best.get("name")}
+
+
+# Virtual NIC vendor prefixes (OUI). Only a hint for the UI: it explains why an agent has no
+# Proxmox VM (e.g. a VMware Workstation guest), it never links one.
+_VIRT_OUIS = {
+    "bc:24:11": "Proxmox",
+    "52:54:00": "QEMU/KVM",
+    "00:0c:29": "VMware", "00:50:56": "VMware", "00:05:69": "VMware", "00:1c:14": "VMware",
+    "08:00:27": "VirtualBox",
+    "00:15:5d": "Hyper-V",
+    "00:16:3e": "Xen",
+    "00:1c:42": "Parallels",
+}
+# Host-side adapters of a hypervisor installed on the machine (VMware Workstation's VMnet1/VMnet8):
+# they say nothing about the machine itself being a VM.
+_HOST_ADAPTER_PREFIXES = ("00:50:56:c0:",)
+# Hypervisors that a Proxmox VM's NIC never comes from (Proxmox itself and plain QEMU are excluded).
+# Hyper-V isn't here: a Proxmox Windows guest with WSL/Hyper-V has 00:15:5d vEthernet adapters too.
+FOREIGN_VIRT = frozenset({"VMware", "VirtualBox", "Xen", "Parallels"})
+
+
+def mac_vendor(mac: Any) -> Optional[str]:
+    """'VMware' / 'Proxmox' / … for a virtual NIC's MAC, None for anything else."""
+    m = normalize_mac(mac)
+    return _VIRT_OUIS.get(m[:8]) if m else None
+
+
+def _nic_macs(agent_macs: Any) -> List[str]:
+    """The MACs that can tell what the machine is: globally unique ones (locally administered MACs
+    are Docker/bridge/randomised software adapters), minus a hypervisor's host-side adapters."""
+    return [m for m in normalize_macs(agent_macs)
+            if not int(m[:2], 16) & 0x02 and not m.startswith(_HOST_ADAPTER_PREFIXES)]
+
+
+def virt_hint(agent_macs: Any) -> Optional[str]:
+    """The hypervisor the agent's NICs come from ('VMware', 'Proxmox', …), None for a physical machine
+    (any NIC with a non-virtual vendor) or no NICs. Hyper-V vEthernet adapters (WSL, Docker Desktop)
+    are skipped unless every NIC is one (then it's a Hyper-V guest)."""
+    macs = _nic_macs(agent_macs)
+    if not macs:
+        return None
+    vendors = [mac_vendor(m) for m in macs if mac_vendor(m) != "Hyper-V"]
+    if not vendors:
+        return "Hyper-V"
+    if any(v is None for v in vendors):
+        return None
+    return vendors[0]
+
+
+def all_foreign_virt(agent_macs: Any) -> bool:
+    """True when the agent's NICs all come from a non-Proxmox hypervisor (VMware, VirtualBox, Xen,
+    Parallels): such a machine isn't a Proxmox VM, so the IP fallback isn't worth a guest-agent call."""
+    macs = [m for m in _nic_macs(agent_macs) if mac_vendor(m) != "Hyper-V"]
+    return bool(macs) and all(mac_vendor(m) in FOREIGN_VIRT for m in macs)
+
+
+def _ipv4s(values: Any) -> List[str]:
+    out: List[str] = []
+    for v in values if isinstance(values, (list, tuple)) else []:
+        try:
+            addr = ipaddress.IPv4Address(str(v).strip())
+        except ValueError:
+            continue
+        if addr.is_loopback or addr.is_link_local or addr.is_unspecified or addr.is_multicast:
+            continue
+        if str(addr) not in out:
+            out.append(str(addr))
+    return out
+
+
+def match_vm_by_ip(agent_ips: Iterable[str], vms: Iterable[Dict[str, Any]]) -> Optional[Dict[str, Any]]:
+    """Fallback when no MAC matches (e.g. the guest overrides its MAC, or teams NICs): the VM
+    ({node, vmid, name, ips} with the guest agent's IPv4s) sharing the most IPv4s with the agent.
+    A tie between VMs is ambiguous -> None (never guess)."""
+    mine = set(_ipv4s(list(agent_ips or [])))
+    if not mine:
+        return None
+    scored = []
+    for vm in vms or []:
+        overlap = len(mine & set(_ipv4s(vm.get("ips") or [])))
+        if overlap:
+            scored.append((overlap, vm))
+    if not scored:
+        return None
+    scored.sort(key=lambda s: -s[0])
+    if len(scored) > 1 and scored[1][0] == scored[0][0]:
+        return None
+    best = scored[0][1]
+    return {"node": best.get("node"), "vmid": best.get("vmid"), "name": best.get("name")}
+
+
+def link_agents_to_vms(agents: Iterable[Dict[str, Any]], mac_vms: Iterable[Dict[str, Any]],
+                       ip_vms: Optional[Iterable[Dict[str, Any]]] = None) -> Dict[str, Optional[Dict[str, Any]]]:
+    """{agent id: {node, vmid, name, match: 'mac'|'ip'} or None}. MACs first; then, for agents
+    still unlinked, guest-agent IPv4s, skipping VMs another agent already holds by MAC."""
+    agents = list(agents or [])
+    mac_vms = list(mac_vms or [])
+    links: Dict[str, Optional[Dict[str, Any]]] = {}
+    taken = set()
+    for a in agents:
+        vm = match_vm(a.get("macs") or [], mac_vms)
+        links[a["id"]] = dict(vm, match="mac") if vm else None
+        if vm:
+            taken.add((str(vm["node"]), str(vm["vmid"])))
+    free = [v for v in (ip_vms or []) if (str(v.get("node")), str(v.get("vmid"))) not in taken]
+    for a in agents:
+        if links[a["id"]] is None and free and needs_ip_fallback(a):
+            vm = match_vm_by_ip(a.get("ips") or [], free)
+            links[a["id"]] = dict(vm, match="ip") if vm else None
+    return links
+
+
+def needs_ip_fallback(agent: Dict[str, Any]) -> bool:
+    """Worth looking up guest-agent IPs for this (MAC-unlinked) agent?"""
+    return bool(_ipv4s(agent.get("ips") or [])) and not all_foreign_virt(agent.get("macs") or [])
 
 
 # ── hello ────────────────────────────────────────────────────────────────────
@@ -169,7 +297,7 @@ def hello_fields(hello: Dict[str, Any]) -> Dict[str, Any]:
     os_ = str(hello.get("os") or "").lower()
     return {
         "hostname": _short(hello.get("hostname"), 255),
-        "os": os_ if os_ in ("windows", "linux") else (_short(os_, 16) or None),
+        "os": os_ if os_ in AGENT_OSES else (_short(os_, 16) or None),
         "os_name": _short(hello.get("os_name"), 128),
         "os_version": _short(hello.get("os_version"), 64),
         "agent_version": _short(hello.get("agent_version"), 32),
@@ -196,25 +324,43 @@ class ParamError(ValueError):
     """Bad action or params: the route answers 400."""
 
 
-WINDOWS_ONLY = {
-    "winupdate.status", "winupdate.run", "rdp.status", "rdp.enable", "rdp.disable",
-    "startup.list", "startup.set", "anydesk.launch",
-    "message.show",  # Phase 1: a popup in the user's session (Windows)
-    # Phase 2: system control (Windows)
-    "firewall.get", "firewall.set", "registry.get", "registry.set", "registry.delete",
-    "privacy.get", "privacy.set", "apps.list", "apps.install", "apps.uninstall", "apps.execute",
-    "security.audit",  # Phase 3
-    "rdp.tunnel",  # Remote Desktop (agent 2.6.0); started only by services/desktop_gateway.py
+AGENT_OSES = ("windows", "linux", "macos")  # macOS: agent 2.7.0 (docs/AGENTS_DESIGN.md §15)
+_WIN = frozenset({"windows"})
+_WIN_MAC = frozenset({"windows", "macos"})
+_MAC = frozenset({"macos"})
+# Actions only some OSes have; every other action in ACTIONS runs everywhere. The agent's capabilities decide
+# what a given machine really offers; this map only refuses an action on an OS that can never have it.
+ACTION_OSES: Dict[str, frozenset] = {
+    **{a: _WIN for a in (
+        "winupdate.status", "winupdate.run", "rdp.status", "rdp.enable", "rdp.disable", "anydesk.launch",
+        # Phase 2: system control (Windows)
+        "registry.get", "registry.set", "registry.delete",
+        "privacy.get", "privacy.set", "apps.list", "apps.install", "apps.uninstall", "apps.execute",
+        "rdp.tunnel",  # Remote Desktop (agent 2.6.0); started only by services/desktop_gateway.py
+    )},
+    # Windows and macOS (same names and result shapes, so the same cards work)
+    **{a: _WIN_MAC for a in (
+        "startup.list", "startup.set",  # Windows: Run keys/Startup folders; macOS: launchd jobs
+        "message.show",  # Phase 1: a popup in the user's session
+        "firewall.get", "firewall.set",  # Windows Defender Firewall profiles; macOS: the application firewall
+        "security.audit",  # Phase 3
+    )},
+    # macOS only (agent 2.7.0)
+    **{a: _MAC for a in ("softwareupdate.list", "softwareupdate.install")},
 }
+# Kept for older callers and checks: the actions only Windows has.
+WINDOWS_ONLY = {a for a, oses in ACTION_OSES.items() if oses == _WIN}
 ACTIONS = {
     "ping", "sysinfo", "processes.list", "processes.kill", "power.reboot", "shell.run",
     "screenshot", "agent.update",
     "fs.list", "fs.read", "fs.write", "script.run",  # Phase 1: files and scripts (every OS)
     "net.scan",  # Phase 3: network device scan (every OS)
-} | WINDOWS_ONLY
-INTERPRETERS = ("powershell", "cmd", "bash", "sh", "python")
-SHELLS = {"windows": ("powershell", "cmd"), "linux": ("bash", "sh")}
+} | set(ACTION_OSES)
+INTERPRETERS = ("powershell", "cmd", "bash", "sh", "python", "zsh")
+SHELLS = {"windows": ("powershell", "cmd"), "linux": ("bash", "sh"), "macos": ("zsh", "bash", "sh")}
 FW_PROFILES = ("Domain", "Private", "Public", "All")
+MACOS_FW_PROFILES = ("Application", "All")  # one application firewall
+_SU_LABEL_RE = re.compile(r"^[^\x00-\x1f\x7f-][^\x00-\x1f\x7f]{0,199}$")  # softwareupdate labels; never an option
 FW_ACTIONS = ("Allow", "Block")
 REG_HIVES = ("HKLM", "HKCU", "HKCR", "HKU", "HKCC")
 REG_TYPES = ("string", "expand", "dword", "qword", "multi", "binary")
@@ -327,8 +473,10 @@ def validate_action(action: Any, params: Any, agent_os: Optional[str],
         raise ParamError(f"Unknown action: {action!r}")
     if action not in set(capabilities or []):
         raise ParamError(f"This agent does not support {action}")
-    if action in WINDOWS_ONLY and (agent_os or "") != "windows":
-        raise ParamError(f"{action} is Windows only")
+    oses = ACTION_OSES.get(action)
+    if oses is not None and (agent_os or "") not in oses:
+        names = {"windows": "Windows", "linux": "Linux", "macos": "macOS"}
+        raise ParamError(f"{action} is {' and '.join(names[o] for o in AGENT_OSES if o in oses)} only")
     if params is None:
         params = {}
     if not isinstance(params, dict):
@@ -337,8 +485,16 @@ def validate_action(action: Any, params: Any, agent_os: Optional[str],
 
     if action in ("ping", "sysinfo", "processes.list", "winupdate.status", "rdp.status",
                   "rdp.disable", "startup.list", "firewall.get", "privacy.get", "apps.list",
-                  "security.audit"):
+                  "security.audit", "softwareupdate.list"):
         return {}
+    if action == "softwareupdate.install":
+        labels = p.get("labels") or []
+        if not isinstance(labels, list) or len(labels) > 100:
+            raise ParamError("labels must be a list (max 100)")
+        if not all(isinstance(x, str) and _SU_LABEL_RE.match(x) for x in labels):
+            raise ParamError("each label must be 1-200 printable characters and not start with '-'")
+        return {"labels": list(dict.fromkeys(labels)), "all": bool(_bool(p, "all", False)),
+                "restart": bool(_bool(p, "restart", False))}
     if action == "net.scan":
         return {"resolve_names": bool(_bool(p, "resolve_names", False))}
     if action == "processes.kill":
@@ -406,8 +562,10 @@ def validate_action(action: Any, params: Any, agent_os: Optional[str],
         return {"title": _text(p, "title", 200), "body": _text(p, "body", 4000),
                 "buttons": buttons, "timeout_s": _int(p, "timeout_s", 0, 0, 86400)}
     if action == "firewall.set":
-        if p.get("profile") not in FW_PROFILES:
-            raise ParamError(f"profile must be one of: {', '.join(FW_PROFILES)}")
+        macos = agent_os == "macos"
+        profiles = MACOS_FW_PROFILES if macos else FW_PROFILES
+        if p.get("profile") not in profiles:
+            raise ParamError(f"profile must be one of: {', '.join(profiles)}")
         out = {"profile": p["profile"]}
         if p.get("enabled") is not None:
             out["enabled"] = bool(_bool(p, "enabled", True))
@@ -416,8 +574,14 @@ def validate_action(action: Any, params: Any, agent_os: Optional[str],
                 if p[key] not in FW_ACTIONS:
                     raise ParamError(f"{key} must be Allow or Block")
                 out[key] = p[key]
+        if macos and out.get("outbound", "Allow") != "Allow":
+            raise ParamError("the macOS application firewall doesn't filter outbound traffic")
+        if p.get("stealth") is not None:  # macOS: stealth mode (no answer to pings/probes)
+            if not macos:
+                raise ParamError("stealth is macOS only")
+            out["stealth"] = bool(_bool(p, "stealth", False))
         if len(out) == 1:
-            raise ParamError("give at least one of enabled, inbound, outbound")
+            raise ParamError("give at least one of enabled, inbound, outbound" + (", stealth" if macos else ""))
         return out
     if action in ("registry.get", "registry.delete"):
         hive = (p.get("hive") or "").strip().upper()
@@ -489,6 +653,7 @@ _AGENT_DEADLINES_S = {
     "firewall.get": 60, "firewall.set": 60, "registry.get": 60, "registry.set": 60, "registry.delete": 60,
     "privacy.get": 60, "privacy.set": 60, "apps.list": 120, "apps.install": 1800, "apps.uninstall": 1800,
     "apps.execute": 60, "security.audit": 150,
+    "softwareupdate.list": 900, "softwareupdate.install": 7500,  # macOS (agent 2.7.0): 2 h + 5 min
     "rdp.tunnel": 0,  # the agent's own is 25 s and ends at pairing; the backend waits 30 s in total (below)
 }
 
@@ -524,7 +689,8 @@ def audit_details(agent_id: str, action: str, params: Dict[str, Any]) -> Dict[st
         d.update({k: params[k] for k in ("pid", "name") if k in params})
     elif action in ("agent.update",):
         d["version"] = params.get("version")
-    elif action in ("startup.set", "winupdate.run", "power.reboot", "rdp.enable", "anydesk.launch"):
+    elif action in ("startup.set", "winupdate.run", "power.reboot", "rdp.enable", "anydesk.launch",
+                    "firewall.set", "softwareupdate.install"):
         d["params"] = params
     elif action == "rdp.tunnel":
         d["session_id"] = params.get("session_id")  # never the token

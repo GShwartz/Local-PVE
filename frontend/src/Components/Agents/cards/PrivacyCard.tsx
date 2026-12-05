@@ -1,6 +1,8 @@
 import { runActionResult, agentActionKey } from '../agentsApi';
 import { useAgentRunner } from '../useAgentJob';
-import { CardHead, ErrorNote, Loading, OfflineNote, ReloadButton, Spinner, readError, useAgentRead, type AgentCardProps } from './common';
+import {
+  CardHead, ErrorNote, HelpList, HelpP, Loading, OfflineNote, ReloadButton, Spinner, readError, useAgentRead, type AgentCardProps,
+} from './common';
 
 interface PrivacySetting { key: string; label: string; enabled: boolean | null }
 interface PrivacyResult { settings: PrivacySetting[] }
@@ -23,7 +25,15 @@ const PrivacyCard = ({ agent, isAdmin, addAlert }: AgentCardProps) => {
 
   return (
     <section aria-labelledby={titleId} className="w-full text-left">
-      <CardHead id={titleId} title="Privacy">
+      <CardHead id={titleId} title="Privacy"
+        help={<>
+          <HelpP>Windows data-collection settings: telemetry, advertising ID, location, activity history and app diagnostics (<code>privacy.get</code>).</HelpP>
+          <HelpList items={[
+            <>Each switch (<code>privacy.set</code>) writes one machine-wide registry value as SYSTEM, for every user of the machine.</>,
+            '"Enabled" means Windows may collect that data or use that feature. "Not set" means Windows uses its own default.',
+            'Some settings apply only after the user signs out or the machine restarts. Windows Settings may show them as "managed by your organization".',
+          ]} />
+        </>}>
         {can && <ReloadButton label="Reload privacy settings" onClick={() => q.refetch()} spinning={q.isFetching} />}
       </CardHead>
       {!agent.online && <div className="mb-3"><OfflineNote what="Privacy settings" /></div>}
@@ -41,7 +51,8 @@ const PrivacyCard = ({ agent, isAdmin, addAlert }: AgentCardProps) => {
                   {s.enabled === null && <span className="ml-2 text-xs text-gray-400">(not set — OS default)</span>}
                 </span>
                 {b ? <Spinner /> : (
-                  <label className="flex items-center gap-2 text-xs text-gray-600">
+                  <label className="flex items-center gap-2 text-xs text-gray-600"
+                    title={`Allow (ticked) or turn off ${s.label} for the whole machine`}>
                     <input type="checkbox" checked={on} disabled={!can} onChange={(e) => toggle(s.key, e.target.checked)} className="h-4 w-4" />
                     {on ? 'Enabled' : 'Disabled'}
                   </label>

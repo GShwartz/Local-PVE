@@ -16,6 +16,34 @@ type SortKey = 'status' | 'name' | 'os' | 'vm' | 'version' | 'seen';
 
 const collator = new Intl.Collator(undefined, { numeric: true, sensitivity: 'base' });
 
+/** Hypervisors whose guests can be Proxmox VMs (the backend's `virt` hint). */
+const PROXMOX_VIRT = new Set(['Proxmox', 'QEMU/KVM']);
+
+/** The VM column: the linked Proxmox VM; else the other hypervisor the agent's NIC comes from
+ *  (e.g. a VMware Workstation guest), so "—" is left for machines that are no VM at all. */
+function VmCell({ agent: a }: { agent: Agent }) {
+  if (a.vm) {
+    const how = a.vm.match === 'ip' ? '\nLinked by IP address (no network card MAC matched)' : '';
+    return (
+      <span className="lp-ag-clip" title={`VM ${a.vm.vmid} ${a.vm.name} on ${a.vm.node}${how}`}>
+        <span className="font-semibold text-blue-700">{a.vm.vmid}</span> {a.vm.name}
+      </span>
+    );
+  }
+  if (a.virt && !PROXMOX_VIRT.has(a.virt)) {
+    return (
+      <span className="lp-ag-clip text-gray-500 italic"
+        title={`Not a Proxmox VM: its network card is a ${a.virt} one (${(a.macs ?? []).join(', ')}). Only Proxmox VMs are linked here.`}>
+        {a.virt}
+      </span>
+    );
+  }
+  const why = a.virt
+    ? 'Its network card looks like a Proxmox VM\'s, but none of the VMs you can see has it (deleted VM, another cluster, or no access)'
+    : 'No Proxmox VM\'s network card or address matches this machine';
+  return <span className="text-gray-400" title={why}>—</span>;
+}
+
 const sortValue = (a: Agent, key: SortKey): string | number => {
   switch (key) {
     case 'status': return (a.online ? 0 : 2) + (a.enabled ? 0 : 1);
@@ -70,7 +98,8 @@ const AgentsTable = ({
       || osLabel(a).toLowerCase().includes(q)
       || a.current_user?.toLowerCase().includes(q)
       || a.ips?.some((ip) => ip.toLowerCase().includes(q))
-      || (a.vm && (`${a.vm.vmid}`.includes(q) || a.vm.name?.toLowerCase().includes(q))));
+      || (a.vm && (`${a.vm.vmid}`.includes(q) || a.vm.name?.toLowerCase().includes(q)))
+      || (!a.vm && !!a.virt && a.virt.toLowerCase().includes(q)));
     const f = sort.dir === 'ascending' ? 1 : -1;
     return [...list].sort((a, b) => {
       const av = sortValue(a, sort.key);
@@ -159,7 +188,7 @@ const AgentsTable = ({
 
       {total === 0 && !agents.error ? (
         <div className="flex flex-col items-center justify-center gap-3 py-20 text-gray-500 text-sm text-center">
-          <p>No agents yet. An agent is a small service on a machine (Windows or Linux) that lets you manage it from here.</p>
+          <p>No agents yet. An agent is a small service on a machine (Windows, Linux or macOS) that lets you manage it from here.</p>
           {isAdmin && onOpenAgentsPage && (
             <button type="button" onClick={onOpenAgentsPage}
               className="px-3 py-1.5 rounded-lg bg-blue-600 hover:bg-blue-700 text-white text-xs font-semibold">
@@ -224,11 +253,7 @@ const AgentsTable = ({
                           </span>
                         )}
                       </td>
-                      <td data-col="vm" data-label="VM">
-                        {a.vm
-                          ? <span className="lp-ag-clip" title={`VM ${a.vm.vmid} ${a.vm.name} on ${a.vm.node}`}><span className="font-semibold text-blue-700">{a.vm.vmid}</span> {a.vm.name}</span>
-                          : <span className="text-gray-400" title="No VM's network card matches this machine">—</span>}
-                      </td>
+                      <td data-col="vm" data-label="VM"><VmCell agent={a} /></td>
                       <td data-col="user" data-label="User">
                         {a.current_user ? <span className="lp-ag-clip" title={a.current_user}>{a.current_user}</span> : <span className="text-gray-400">—</span>}
                       </td>

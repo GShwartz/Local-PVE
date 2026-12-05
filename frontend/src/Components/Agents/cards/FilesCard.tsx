@@ -5,7 +5,9 @@ import {
 } from '../agentsApi';
 import { useAgentRunner } from '../useAgentJob';
 import { useAgentDefaults } from '../agentSettingsApi';
-import { CardButton, CardHead, ErrorNote, OfflineNote, Spinner, type AgentCardProps } from './common';
+import {
+  CardButton, CardHead, ErrorNote, HelpList, HelpP, OfflineNote, Spinner, type AgentCardProps,
+} from './common';
 
 interface FsListResult { path: string; entries: FsEntry[]; truncated?: boolean }
 
@@ -39,8 +41,12 @@ const fmtSize = (n: number) => {
 const FilesCard = ({ agent, isAdmin, addAlert }: AgentCardProps) => {
   // Start folder: Settings → Agents (per-agent override, else global); the first listing waits for it.
   const { defaults, ready } = useAgentDefaults(agent.id, isAdmin);
-  const home = defaults?.files[agent.os === 'windows' ? 'windows_start_path' : 'linux_start_path']
-    ?? (agent.os === 'windows' ? 'C:\\Users' : '/home');
+  // A Mac gets the Linux setting (Settings → Agents has no macOS field); /home is an empty autofs mount there, so a
+  // Mac starts in /Users unless the setting was changed.
+  const setting = defaults?.files[agent.os === 'windows' ? 'windows_start_path' : 'linux_start_path'];
+  const home = agent.os === 'macos'
+    ? (setting && setting !== '/home' ? setting : '/Users')
+    : setting ?? (agent.os === 'windows' ? 'C:\\Users' : '/home');
   const [path, setPath] = useState(home);
   const [input, setInput] = useState(home);
   const [entries, setEntries] = useState<FsEntry[] | null>(null);
@@ -88,10 +94,19 @@ const FilesCard = ({ agent, isAdmin, addAlert }: AgentCardProps) => {
 
   return (
     <section aria-labelledby={titleId} className="w-full text-left">
-      <CardHead id={titleId} title="Files">
+      <CardHead id={titleId} title="Files"
+        help={<>
+          <HelpP>Browse folders on this machine, download files from it and upload files to it.</HelpP>
+          <HelpList items={[
+            <>Runs with the agent's rights ({agent.os === 'windows' ? 'SYSTEM' : 'root'}), so it can read and write almost any file, system files included.</>,
+            <>Listing is <code>fs.list</code>. Download (<code>fs.read</code>) and upload (<code>fs.write</code>) pass through the Local-PVE server, up to 200 MB a file, and are checked by SHA-256.</>,
+            'Upload puts the file in the folder shown. A file with the same name is replaced unless Settings → Agents says otherwise.',
+          ]} />
+          <HelpP>Start folder: Settings → Agents.</HelpP>
+        </>}>
         <input ref={fileRef} type="file" className="sr-only"
           onChange={(e) => { const f = e.target.files?.[0]; if (f) void onUpload(f); e.target.value = ''; }} />
-        <CardButton tone="gray" onClick={() => fileRef.current?.click()} disabled={!can || busy.has('upload')} busy={busy.has('upload')} title="Upload a file into this directory">
+        <CardButton tone="gray" onClick={() => fileRef.current?.click()} disabled={!can || busy.has('upload')} busy={busy.has('upload')} title="Upload a file from this computer into the folder shown (same name: replaced)">
           <Upload size={13} aria-hidden="true" /> Upload here
         </CardButton>
       </CardHead>
@@ -100,13 +115,14 @@ const FilesCard = ({ agent, isAdmin, addAlert }: AgentCardProps) => {
 
       <form onSubmit={(e) => { e.preventDefault(); void list(input.trim()); }} className="flex items-center gap-2 mb-2">
         <button type="button" onClick={() => up && void list(up)} disabled={!can || !up || loading}
-          title="Parent directory" aria-label="Parent directory"
+          title="Go up to the parent folder" aria-label="Parent directory"
           className="p-2 rounded-lg text-gray-500 hover:bg-gray-200 disabled:opacity-40">
           <ArrowUp size={15} aria-hidden="true" />
         </button>
         <input value={input} onChange={(e) => setInput(e.target.value)} disabled={!can} spellCheck={false} autoCapitalize="off"
+          aria-label="Folder path" title="A folder on the machine; Enter lists it"
           className="flex-1 min-w-0 px-3 py-1.5 font-mono text-sm border border-gray-300 rounded-lg focus:outline-none focus:ring-2 focus:ring-blue-500/30 focus:border-blue-500" />
-        <button type="submit" disabled={!can || loading} title="List" aria-label="List"
+        <button type="submit" disabled={!can || loading} title="List this folder again" aria-label="List"
           className="p-2 rounded-lg text-gray-500 hover:bg-gray-200 disabled:opacity-40">
           <RefreshCw size={15} className={loading ? 'animate-spin' : ''} aria-hidden="true" />
         </button>
@@ -133,7 +149,7 @@ const FilesCard = ({ agent, isAdmin, addAlert }: AgentCardProps) => {
                     </span>}
                 {!e.is_dir && (
                   <button type="button" onClick={() => void download(e)} disabled={!can || busy.has(`dl:${e.name}`)}
-                    title={`Download ${e.name}`} aria-label={`Download ${e.name}`}
+                    title={`Download ${e.name} to this computer`} aria-label={`Download ${e.name}`}
                     className="p-1.5 rounded-md text-gray-500 hover:bg-gray-200 disabled:opacity-40 shrink-0">
                     {busy.has(`dl:${e.name}`) ? <Spinner /> : <Download size={14} aria-hidden="true" />}
                   </button>

@@ -41,16 +41,17 @@ from Modules.services.agent_hub import AgentOffline, hub
 from Modules.services.agent_store import get_agent_store
 from Modules.services.agent_transfers import MAX_TRANSFER_BYTES, get_transfer_store
 from Modules.services.agents_pure import (
-    ParamError, audit_details, hello_fields, hello_info, match_vm, new_agent_secret,
+    ParamError, audit_details, hello_fields, hello_info, link_agents_to_vms, needs_ip_fallback, new_agent_secret,
     new_enrollment_token, normalize_macs, parse_bearer, sha256_hex, validate_action, validate_agent_config,
-    verify_secret,
+    verify_secret, virt_hint,
 )
+from Modules.services.agents_pure import AGENT_OSES  # windows, linux, macos (agent 2.7.0)
 
 router = APIRouter()
 
 REPO_ROOT = os.path.dirname(os.path.dirname(os.path.dirname(os.path.dirname(os.path.abspath(__file__)))))
 AGENT_DIR = os.path.join(REPO_ROOT, "agent")
-INSTALLERS = {"windows": "install-windows.ps1", "linux": "install-linux.sh"}
+INSTALLERS = {"windows": "install-windows.ps1", "linux": "install-linux.sh", "macos": "install-macos.sh"}
 TOKEN_PLACEHOLDER = "<TOKEN>"
 # The Windows exe build (agent/build_exe.ps1 writes the exe and its sidecar {version, sha256, size, built_at}).
 EXE_NAME = "lpve-agent.exe"
@@ -131,16 +132,29 @@ def _agent_out(agent: Dict[str, Any], vm: Optional[Dict[str, Any]], with_info: b
         "enabled": bool(agent.get("enabled")),
         "packaging": (agent.get("info") or {}).get("packaging") or "source",
         "vm": vm,
+        # Hypervisor judged from the MAC vendor prefix ('VMware', 'Proxmox', …) or None: explains an
+        # agent that is a VM but not a Proxmox one (e.g. a VMware Workstation guest).
+        "virt": virt_hint(agent.get("macs") or []),
     }
     if with_info:
         out["info"] = agent.get("info")
     return out
 
 
-async def _vms_for(agents: List[Dict[str, Any]], ticket: str) -> List[Dict[str, Any]]:
-    if not any(a.get("macs") for a in agents):
-        return []
-    return await pve_lookup.vm_mac_index(ticket)
+async def _vm_links(agents: List[Dict[str, Any]], ticket: str) -> Dict[str, Optional[Dict[str, Any]]]:
+    """{agent id: {node, vmid, name, match} | None}: by NIC MAC first; agents left over (and not
+    plainly another hypervisor's guest) by the running VMs' guest-agent IPv4s."""
+    if not any(a.get("macs") or a.get("ips") for a in agents):
+        return {a["id"]: None for a in agents}
+    mac_vms = await pve_lookup.vm_mac_index(ticket)
+    links = link_agents_to_vms(agents, mac_vms)
+    if mac_vms and any(links[a["id"]] is None and needs_ip_fallback(a) for a in agents):
+        links = link_agents_to_vms(agents, mac_vms, await pve_lookup.vm_ip_index(ticket))
+    return links
+
+
+async def _vm_link(agent: Dict[str, Any], ticket: str) -> Optional[Dict[str, Any]]:
+    return (await _vm_links([agent], ticket)).get(agent["id"])
 
 
 def _token_out(t: Dict[str, Any]) -> Dict[str, Any]:
@@ -295,7 +309,11 @@ def _install_commands(hint: str) -> Dict[str, str]:
         f"Invoke-WebRequest -UseBasicParsing -Uri '{hint}{EXE_URL_PATH}' -OutFile $f; "
         f"& $f install --server '{hint}' --token '{TOKEN_PLACEHOLDER}'"
     )
-    return {"windows_command": win, "linux_command": linux, "windows_exe_command": exe,
+    macos = (
+        f"curl -fsSL '{hint}/agents/install/macos' -o /tmp/lpve-agent-install.sh && "
+        f"sudo bash /tmp/lpve-agent-install.sh --server '{hint}' --token '{TOKEN_PLACEHOLDER}'"
+    )
+    return {"windows_command": win, "linux_command": linux, "macos_command": macos, "windows_exe_command": exe,
             "windows_exe_url": f"{hint}{EXE_URL_PATH}",
             "windows_exe_args": f"install --server {hint} --token {TOKEN_PLACEHOLDER}"}
 
@@ -338,8 +356,8 @@ class TokenCreate(BaseModel):
 async def enroll_agent(body: EnrollRequest, store=Depends(get_agent_store)):
     os_ = body.os.strip().lower()
     hostname = body.hostname.strip()
-    if os_ not in ("windows", "linux") or not hostname:
-        raise HTTPException(status_code=400, detail="hostname and os (windows|linux) are required")
+    if os_ not in AGENT_OSES or not hostname:
+        raise HTTPException(status_code=400, detail="hostname and os (windows|linux|macos) are required")
     agent_id = str(uuid.uuid4())
     secret = new_agent_secret()
     agent = await store.enroll(sha256_hex(body.token.strip()), _now(), {
@@ -513,13 +531,13 @@ async def package_download(request: Request, store=Depends(get_agent_store)):
 async def installer(os_name: str):
     name = INSTALLERS.get(os_name)
     if name is None:
-        raise HTTPException(status_code=404, detail="Unknown OS (windows or linux)")
+        raise HTTPException(status_code=404, detail="Unknown OS (windows, linux or macos)")
     path = os.path.join(AGENT_DIR, "install", name)
     try:
         data = await asyncio.to_thread(lambda: open(path, "rb").read())
     except OSError:
         raise HTTPException(status_code=503, detail="The installer is not available on this server.")
-    if os_name == "linux":
+    if os_name in ("linux", "macos"):
         data = data.replace(b"\r\n", b"\n")  # a CRLF checkout would break bash
     return Response(data, media_type="text/plain; charset=utf-8",
                     headers={"Content-Disposition": f'attachment; filename="{name}"'})
@@ -701,14 +719,27 @@ async def landing(request: Request):
         '<h2>Uninstall</h2><ul>'
         f'<li>Exe: <code>"C:\\Program Files\\LocalPVE-Agent\\{EXE_NAME}" uninstall</code> (administrator prompt)</li>'
         '<li>Windows with Python: <code>install-windows.ps1 -Uninstall</code> (administrator PowerShell)</li>'
-        '<li>Linux: <code>sudo bash install-linux.sh --uninstall</code></li></ul>'
+        '<li>Linux: <code>sudo bash install-linux.sh --uninstall</code></li>'
+        '<li>macOS: <code>sudo bash install-macos.sh --uninstall</code></li></ul>'
         '<p>Then remove the agent on the app\'s Agents page as well.</p>'
         '<p id="copy-status" class="sr-only" role="status" aria-live="polite"></p>'
+        + '<h3>macOS</h3>'
+        '<p class="muted">Run in Terminal; it asks for your password (<code>sudo</code>). Needs Python 3.11 or newer '
+        'from <a href="https://www.python.org/downloads/macos/">python.org</a> or Homebrew '
+        '(<code>brew install python@3.12</code>): the <code>python3</code> that comes with macOS is too old. The agent '
+        'runs as a LaunchDaemon (<code>com.localpve.agent</code>).</p>'
+        + block("cmd-macos", "macOS install command", cmds["macos_command"])
+        + '<div class="note"><p>Screenshots on a Mac need the <strong>Screen Recording</strong> permission: System '
+        'Settings → Privacy &amp; Security → Screen &amp; System Audio Recording → +, then add the Python the installer '
+        'names at the end. Without it the screenshot shows only the desktop background, or fails. Software updates '
+        'of macOS itself on Apple silicon also need an owner\'s password, which the agent does not ask for.</p></div>'
         f'<script>{_LANDING_JS}</script></body>'
     )
     page = ('<!DOCTYPE html><html lang="en"><head><meta charset="utf-8">'
             '<meta name="viewport" content="width=device-width, initial-scale=1">'
             '<meta name="color-scheme" content="light dark"><title>Install the Local-PVE agent</title>'
+        '<li>macOS: <code>sudo launchctl print system/com.localpve.agent</code> shows <code>state = running</code>. '
+        'Log: <code>/Library/Logs/LocalPVE-Agent/agent.log</code></li>'
             f'<style>{_LANDING_CSS}</style></head>' + body + '</html>')
     return HTMLResponse(page)
 
@@ -781,8 +812,8 @@ async def agent_download(transfer_id: str, request: Request, store=Depends(get_a
 @router.get("/agents")
 async def list_agents(ticket: str, caller=Depends(get_caller), store=Depends(get_agent_store)):
     agents = await store.list_agents()
-    vms = await _vms_for(agents, ticket)
-    return {"agents": [_agent_out(a, match_vm(a.get("macs") or [], vms)) for a in agents]}
+    links = await _vm_links(agents, ticket)
+    return {"agents": [_agent_out(a, links.get(a["id"])) for a in agents]}
 
 
 @router.get("/agents/enrollment-tokens")
@@ -859,8 +890,7 @@ async def _get_agent_or_404(store, agent_id: str) -> Dict[str, Any]:
 @router.get("/agents/{agent_id}")
 async def get_agent(agent_id: str, ticket: str, caller=Depends(get_caller), store=Depends(get_agent_store)):
     agent = await _get_agent_or_404(store, agent_id)
-    vms = await _vms_for([agent], ticket)
-    return _agent_out(agent, match_vm(agent.get("macs") or [], vms), with_info=True)
+    return _agent_out(agent, await _vm_link(agent, ticket), with_info=True)
 
 
 @router.get("/agents/{agent_id}/config")
@@ -904,8 +934,7 @@ async def patch_agent(agent_id: str, body: AgentPatch, ticket: str, caller=Depen
         await _audit(store, "agent_rename", who, {"agent_id": agent_id, "name": fields["name"]})
     if "enabled" in fields:
         await _audit(store, "agent_enable" if fields["enabled"] else "agent_disable", who, {"agent_id": agent_id})
-    vms = await _vms_for([agent], ticket)
-    return _agent_out(agent, match_vm(agent.get("macs") or [], vms))
+    return _agent_out(agent, await _vm_link(agent, ticket))
 
 
 @router.delete("/agents/{agent_id}")

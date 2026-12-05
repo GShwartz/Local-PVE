@@ -7,7 +7,9 @@ import {
 } from '../agentsApi';
 import { useAgentRunner } from '../useAgentJob';
 import { agentSettingsAgentKey, useAgentDefaults } from '../agentSettingsApi';
-import { CardButton, CardHead, ErrorNote, Loading, OfflineNote, Spinner, type AgentCardProps } from './common';
+import {
+  CardButton, CardHead, ErrorNote, HelpList, HelpP, Loading, OfflineNote, Spinner, type AgentCardProps,
+} from './common';
 
 const PRESETS = [30, 60, 120, 300];
 const DEFAULT_DIR = 'C:\\lpve-agent\\screenshots';
@@ -83,6 +85,15 @@ const ScreenshotWatcherCard = ({ agent, isAdmin, addAlert }: AgentCardProps) => 
   return (
     <section aria-labelledby={titleId} className="w-full text-left">
       <CardHead id={titleId} title="Screenshot watcher"
+        help={<>
+          <HelpP>Makes the agent take screenshots by itself when the user stops using the mouse and keyboard, and once when they come back. The user isn't told.</HelpP>
+          <HelpList items={[
+            'Runs in the active user session, Remote Desktop sessions included, while the agent runs.',
+            <>Shots are saved as PNG files on the machine, in the save folder (names start with <code>pointer-static-60sec</code> or <code>pointer-active-1sec</code>, then the date and time). They are not sent anywhere: <strong>View saved shots</strong> lists them for download. Nothing deletes old shots.</>,
+            'Save stores the settings on the server and pushes them to the agent, which keeps them across restarts.',
+            'An agent without its own settings uses the global watcher from Settings → Agents.',
+          ]} />
+        </>}
         badge={(cfgQuery.data?.screenshot_watcher ?? inherited)?.enabled
           ? <span className="px-2 py-0.5 rounded-full text-xs font-semibold bg-emerald-100 text-emerald-800">On</span>
           : <span className="px-2 py-0.5 rounded-full text-xs font-semibold bg-gray-100 text-gray-600">Off</span>} />
@@ -128,10 +139,12 @@ const ScreenshotWatcherCard = ({ agent, isAdmin, addAlert }: AgentCardProps) => 
       </fieldset>
 
       <div className="mt-3 flex flex-wrap items-center gap-2">
-        <CardButton onClick={save} disabled={!canEdit || busy.has('save')} busy={busy.has('save')}>
+        <CardButton onClick={save} disabled={!canEdit || busy.has('save')} busy={busy.has('save')}
+          title="Save these settings on the server and send them to the agent">
           <Save size={13} aria-hidden="true" /> Save
         </CardButton>
-        <CardButton tone="gray" onClick={() => void loadShots()} disabled={!agent.online || busy.has('shots')} busy={busy.has('shots')}>
+        <CardButton tone="gray" onClick={() => void loadShots()} disabled={!agent.online || busy.has('shots')} busy={busy.has('shots')}
+          title="List the PNG files in the save folder on the machine">
           <Camera size={13} aria-hidden="true" /> View saved shots
         </CardButton>
       </div>

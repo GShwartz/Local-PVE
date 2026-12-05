@@ -7,7 +7,8 @@ import {
 import { formatBytes, formatDateTime } from '../agentUtils';
 import { jobStateError, useAgentJob } from '../useAgentJob';
 import {
-  CardButton, CardHead, ErrorNote, Loading, OfflineNote, ReloadButton, Spinner, readError, useAgentRead, type AgentCardProps,
+  CardButton, CardHead, ErrorNote, HelpList, HelpP, Loading, OfflineNote, ReloadButton, Spinner, readError, useAgentRead,
+  type AgentCardProps,
 } from './common';
 
 /** The id `winupdate.run` takes in `kb_ids`: the KB number when there is one. */
@@ -60,9 +61,18 @@ const WinUpdateCard = ({ agent, isAdmin, addAlert }: AgentCardProps) => {
   return (
     <section aria-labelledby={titleId} className="w-full text-left">
       <CardHead id={titleId} title="Windows Update"
+        help={<>
+          <HelpP>The updates Windows Update offers this machine, and installing them.</HelpP>
+          <HelpList items={[
+            <>The list comes from <code>winupdate.status</code>: a search through the Windows Update service that can take a few minutes. ↻ searches again.</>,
+            <><strong>Install selected</strong> / <strong>Install all</strong> run <code>winupdate.run</code> as SYSTEM (download, then install; up to 2 hours) with live progress.</>,
+            'Cancel stops after the update being installed; updates already installed stay installed.',
+            'The machine is not restarted for you. When an update needs a restart, a notice appears: use the Power card when it suits the users.',
+          ]} />
+        </>}
         badge={status.data && <span className="text-xs text-gray-500">{pending.length} pending</span>}>
         {can && (
-          <ReloadButton label="Search for updates again" onClick={() => status.refetch()} spinning={status.isFetching} disabled={status.isFetching || running} />
+          <ReloadButton label="Search for updates again (can take a few minutes)" onClick={() => status.refetch()} spinning={status.isFetching} disabled={status.isFetching || running} />
         )}
       </CardHead>
 
@@ -124,15 +134,18 @@ const WinUpdateCard = ({ agent, isAdmin, addAlert }: AgentCardProps) => {
       {canRun && status.data && pending.length > 0 && (
         <div className="flex flex-wrap items-center gap-2 mt-3">
           {running ? (
-            <CardButton tone="red" onClick={() => void job.cancel()} disabled={state.cancelling || !state.jobId} busy={state.cancelling}>
+            <CardButton tone="red" onClick={() => void job.cancel()} disabled={state.cancelling || !state.jobId} busy={state.cancelling}
+              title="Stop after the update being installed; installed updates stay">
               <Square size={13} aria-hidden="true" /> Cancel
             </CardButton>
           ) : (
             <>
-              <CardButton onClick={() => void install([...selected])} disabled={selected.size === 0}>
+              <CardButton onClick={() => void install([...selected])} disabled={selected.size === 0}
+                title="Download and install the ticked updates (no automatic restart)">
                 <Download size={13} aria-hidden="true" /> Install selected ({selected.size})
               </CardButton>
-              <CardButton tone="gray" onClick={() => void install([])}>Install all</CardButton>
+              <CardButton tone="gray" onClick={() => void install([])}
+                title="Download and install every pending update (no automatic restart)">Install all</CardButton>
             </>
           )}
         </div>

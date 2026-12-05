@@ -3,7 +3,9 @@ Async Proxmox lookups for the agents and SSH routes, all with the caller's own t
 - `resolve_caller(ticket)`: live-ticket check + app role (UserAdminService.role_for_ticket),
   cached 60 s per ticket. A bad ticket -> HTTP 401.
 - `vm_mac_index(ticket)`: every QEMU VM the caller can see, with its NIC MACs, cached 60 s per
-  Proxmox user (for agent <-> VM matching).
+  Proxmox user (for agent <-> VM matching); a failed read is cached only 10 s.
+- `vm_ip_index(ticket)`: guest-agent IPv4s of the running VMs (GET only, 4 s per VM), cached 60 s per
+  user; the fallback link for agents whose MACs match no VM (routes/agents.py asks only then).
 - `guest_ipv4s(node, vmid, ticket, csrf_token)`: the VM's IPv4s from the QEMU guest agent.
 
 App sessions (sign-in without Proxmox: local agent-only accounts, remembered logins while Proxmox
@@ -32,7 +34,7 @@ from urllib.parse import quote
 import httpx
 from fastapi import HTTPException
 
-from Modules.services.agents_pure import vm_config_macs
+from Modules.services.agents_pure import vm_config_macs, vm_guest_agent_enabled
 from Modules.services.app_auth_pure import is_app_token
 from Modules.services.pve_users import display_name, userid_from_ticket
 
@@ -177,27 +179,80 @@ async def _fetch_vm_macs(ticket: str) -> List[Dict[str, Any]]:
                     cfg = r.json().get("data") or {}
                 except (httpx.HTTPError, ValueError, TypeError):
                     return None
-            return {"node": node, "vmid": vmid, "name": vm.get("name"), "macs": vm_config_macs(cfg)}
+            return {"node": node, "vmid": vmid, "name": vm.get("name"), "macs": vm_config_macs(cfg),
+                    "status": vm.get("status"), "guest_agent": vm_guest_agent_enabled(cfg)}
 
         found = await asyncio.gather(*(one(v) for v in vms))
     return [f for f in found if f and f["macs"]]
 
 
+FAILED_TTL_S = 10.0  # a failed read (Proxmox down, expired ticket) is retried soon, not after a minute
+
+
 async def vm_mac_index(ticket: str) -> List[Dict[str, Any]]:
-    """[{node, vmid, name, macs}] for the caller's visible VMs; [] when Proxmox can't be read (or for an app session)."""
+    """[{node, vmid, name, macs, status, guest_agent}] for the caller's visible VMs; [] when Proxmox
+    can't be read (or for an app session)."""
     if is_app_token(ticket):
         return []
     key = userid_from_ticket(ticket) or _key(ticket)
     hit = _vm_index.get(key)
     if hit and hit[0] > time.monotonic():
         return hit[1]
+    ttl = CACHE_TTL_S
     try:
         vms = await _fetch_vm_macs(ticket)
     except (httpx.HTTPError, ValueError):
-        vms = []
-    _vm_index[key] = (time.monotonic() + CACHE_TTL_S, vms)
+        vms, ttl = [], FAILED_TTL_S
+    _vm_index[key] = (time.monotonic() + ttl, vms)
     _prune(_vm_index)
     return vms
+
+
+# Guest-agent IPv4s of the running VMs (fallback agent <-> VM link when no MAC matches).
+_vm_ips: Dict[str, Tuple[float, List[Dict[str, Any]]]] = {}
+GUEST_IP_TIMEOUT_S = 4.0
+
+
+async def _fetch_vm_ips(ticket: str, vms: List[Dict[str, Any]]) -> List[Dict[str, Any]]:
+    cookies = {"PVEAuthCookie": ticket}
+    wanted = [v for v in vms if v.get("status") == "running" and v.get("guest_agent")]
+    if not wanted:
+        return []
+    sem = asyncio.Semaphore(8)
+    async with _client(GUEST_IP_TIMEOUT_S) as c:
+        async def one(vm: Dict[str, Any]) -> Optional[Dict[str, Any]]:
+            url = (f"{PROXMOX_BASE_URL}/nodes/{quote(str(vm['node']), safe='')}/qemu/{int(vm['vmid'])}"
+                   f"/agent/network-get-interfaces")
+            async with sem:
+                try:
+                    r = await c.get(url, cookies=cookies)
+                    if r.status_code != 200:
+                        return None
+                    ips = usable_ipv4s(r.json().get("data"))
+                except (httpx.HTTPError, ValueError, TypeError):
+                    return None
+            return {"node": vm["node"], "vmid": vm["vmid"], "name": vm.get("name"), "ips": ips} if ips else None
+
+        found = await asyncio.gather(*(one(v) for v in wanted))
+    return [f for f in found if f]
+
+
+async def vm_ip_index(ticket: str) -> List[Dict[str, Any]]:
+    """[{node, vmid, name, ips}] for the caller's running VMs whose QEMU guest agent answers (GET only),
+    cached 60 s per Proxmox user; [] for an app session or when Proxmox can't be read."""
+    if is_app_token(ticket):
+        return []
+    key = userid_from_ticket(ticket) or _key(ticket)
+    hit = _vm_ips.get(key)
+    if hit and hit[0] > time.monotonic():
+        return hit[1]
+    try:
+        ips = await _fetch_vm_ips(ticket, await vm_mac_index(ticket))
+    except (httpx.HTTPError, ValueError):
+        ips = []
+    _vm_ips[key] = (time.monotonic() + CACHE_TTL_S, ips)
+    _prune(_vm_ips)
+    return ips
 
 
 # ── guest-agent IPs ──────────────────────────────────────────────────────────

@@ -5,7 +5,9 @@ import { agentsKey } from '../agentsApi';
 import { formatDateTime, formatRelative } from '../agentUtils';
 import { jobStateError, useAgentJob } from '../useAgentJob';
 import type { useAgentAdmin } from '../useAgentAdmin';
-import { CardButton, CardHead, ErrorNote, InfoLine, Spinner, type AgentCardProps } from './common';
+import {
+  CardButton, CardHead, ErrorNote, HelpList, HelpP, InfoLine, Spinner, type AgentCardProps,
+} from './common';
 
 /*
  * The agent itself: version, connection, capabilities; for admins update, rename, disable/enable
@@ -19,6 +21,8 @@ const AgentInfoCard = ({ agent, isAdmin, addAlert, admin }: AgentCardProps & { a
   const titleId = `ag-agent-${agent.id}`;
   const canUpdate = isAdmin && agent.online && agent.capabilities.includes('agent.update');
   const err = jobStateError(update.state);
+  // Hypervisor guessed from the MAC vendor prefix; anything but Proxmox/QEMU explains why no VM is linked.
+  const otherVirt = !!agent.virt && !/^(proxmox|qemu)/i.test(agent.virt);
 
   const runUpdate = async () => {
     const final = await update.start('agent.update', {}, { waitS: 25, streamOutput: false });
@@ -31,6 +35,17 @@ const AgentInfoCard = ({ agent, isAdmin, addAlert, admin }: AgentCardProps & { a
   return (
     <section aria-labelledby={titleId} className="w-full text-left">
       <CardHead id={titleId} title="Agent"
+        help={<>
+          <HelpP>The Local-PVE agent program on this machine: its version, how it was installed, its connection, its ID, the Proxmox VM it belongs to (matched by MAC address, else by the VM's guest-agent IP addresses) and the actions it supports.</HelpP>
+          {isAdmin && (
+            <HelpList items={[
+              <><strong>Update</strong> installs the server's agent package if it is newer. The agent restarts and reconnects by itself after a few seconds; jobs still running are lost.</>,
+              <><strong>Rename</strong> changes only the name shown in Local-PVE, not the machine's hostname.</>,
+              <><strong>Disable</strong> closes its connection and refuses it until you enable it again; nothing on the machine changes.</>,
+              <><strong>Remove</strong> deletes its record. The program stays installed but can't connect again until it is enrolled with a new token.</>,
+            ]} />
+          )}
+        </>}
         badge={!agent.enabled && <span className="px-2 py-0.5 rounded-full text-xs font-semibold bg-amber-100 text-amber-800">Disabled</span>} />
       <dl className="lp-ag-info">
         <InfoLine label="Version"><span className="font-mono">{agent.agent_version || '—'}</span></InfoLine>
@@ -40,9 +55,14 @@ const AgentInfoCard = ({ agent, isAdmin, addAlert, admin }: AgentCardProps & { a
           ? <InfoLine label="Connected since">{formatDateTime(agent.connected_since)}</InfoLine>
           : <InfoLine label="Last seen"><span title={formatDateTime(agent.last_seen)}>{formatRelative(agent.last_seen)}</span></InfoLine>}
         <InfoLine label="Agent ID"><code className="text-[11px] break-all">{agent.id}</code></InfoLine>
-        <InfoLine label="Linked VM">{agent.vm ? `${agent.vm.vmid} ${agent.vm.name} (${agent.vm.node})` : <span className="text-gray-500">None (no MAC match)</span>}</InfoLine>
+        <InfoLine label="Linked VM">
+          {agent.vm
+            ? <>{agent.vm.vmid} {agent.vm.name} ({agent.vm.node}){agent.vm.match === 'ip' && <span className="text-gray-500" title="No network card matched by MAC address; the VM's guest agent reports one of this machine's IP addresses"> · linked by IP address</span>}</>
+            : <span className="text-gray-500">{otherVirt ? `Not a Proxmox VM (${agent.virt} network card)` : 'None (no MAC match)'}</span>}
+        </InfoLine>
         <InfoLine label="Capabilities">
           <button type="button" className="text-xs font-semibold text-blue-700 hover:underline" aria-expanded={showCaps}
+            title="The actions this agent reported it can run" 
             onClick={() => setShowCaps((v) => !v)}>
             {agent.capabilities.length} actions {showCaps ? '(hide)' : '(show)'}
           </button>
@@ -59,19 +79,20 @@ const AgentInfoCard = ({ agent, isAdmin, addAlert, admin }: AgentCardProps & { a
       {isAdmin && (
         <div className="flex flex-wrap gap-2 mt-4">
           <CardButton onClick={() => void runUpdate()} disabled={!canUpdate || update.running} busy={update.running}
-            title={agent.online ? 'Install the backend\'s agent package if it is newer' : 'Needs the agent online'}>
+            title={agent.online ? 'Install the server\'s agent package if it is newer; the agent restarts and reconnects' : 'Needs the agent online'}>
             {!update.running && <ArrowUpCircle size={13} aria-hidden="true" />} Update
           </CardButton>
           <CardButton tone="gray" onClick={() => admin.openRename(agent)} busy={admin.busy.has(`rename-${agent.id}`)}
-            disabled={admin.busy.has(`rename-${agent.id}`)}>
+            disabled={admin.busy.has(`rename-${agent.id}`)} title="Change the name shown in Local-PVE (not the machine's hostname)">
             <Pencil size={13} aria-hidden="true" /> Rename
           </CardButton>
           <CardButton tone="gray" onClick={() => admin.toggleEnabled(agent)} busy={admin.busy.has(`enable-${agent.id}`)}
-            disabled={admin.busy.has(`enable-${agent.id}`)}>
+            disabled={admin.busy.has(`enable-${agent.id}`)}
+            title={agent.enabled ? 'Close its connection and refuse it until enabled again (asks first)' : 'Let the agent connect and run actions again'}>
             <Power size={13} aria-hidden="true" /> {agent.enabled ? 'Disable' : 'Enable'}
           </CardButton>
           <CardButton tone="red" onClick={() => admin.openRemove(agent)} busy={admin.busy.has(`remove-${agent.id}`)}
-            disabled={admin.busy.has(`remove-${agent.id}`)}>
+            disabled={admin.busy.has(`remove-${agent.id}`)} title="Delete this agent's record; it needs a new enrollment token to come back (asks first)">
             <Trash2 size={13} aria-hidden="true" /> Remove
           </CardButton>
         </div>

@@ -11,6 +11,7 @@ from ..runtime import Runtime
 from . import common
 
 IS_WINDOWS = sys.platform == "win32"
+IS_MACOS = sys.platform == "darwin"
 
 
 def _shell_timeout(params: dict[str, Any]) -> float:
@@ -20,6 +21,12 @@ def _shell_timeout(params: dict[str, Any]) -> float:
 
 def _script_timeout(params: dict[str, Any]) -> float:
     return float(params.get("timeout_s", P.SHELL_TIMEOUT_DEFAULT)) + 60
+
+
+def _softwareupdate_install_timeout(params: dict[str, Any]) -> float:
+    from .macos import SOFTWAREUPDATE_INSTALL_TIMEOUT_S
+
+    return SOFTWAREUPDATE_INSTALL_TIMEOUT_S + 300
 
 
 def _message_timeout(params: dict[str, Any]) -> float:
@@ -40,13 +47,16 @@ def _can_host_rdp(windows_module: Any) -> bool:
         return True  # unknown edition: offer it; rdp.tunnel checks again and answers not_supported on Home
 
 
-def build_actions(runtime: Runtime, *, windows: bool = IS_WINDOWS) -> dict[str, ActionSpec]:
+def build_actions(runtime: Runtime, *, windows: bool = IS_WINDOWS, macos: bool | None = None) -> dict[str, ActionSpec]:
+    """The actions this machine offers (they become ``capabilities`` in ``hello``). ``macos`` defaults to "this is a
+    Mac" when ``windows`` is false; the tests pass both to build another OS's table."""
+    macos = (IS_MACOS if macos is None else macos) and not windows
     specs = [
         ActionSpec("ping", common.ping, P.no_params, 10),
         ActionSpec("processes.list", common.processes_list, P.no_params, 60),
         ActionSpec("processes.kill", common.processes_kill, P.processes_kill, 30),
         ActionSpec("power.reboot", common.power_reboot, P.power_reboot, 30),
-        ActionSpec("shell.run", common.shell_run, P.make_shell_run(windows), _shell_timeout),
+        ActionSpec("shell.run", common.shell_run, P.make_shell_run(windows, macos), _shell_timeout),
         # Phase 1: files and scripts (every OS; transfers go through the backend).
         ActionSpec("fs.list", common.fs_list, P.fs_list, 60),
         ActionSpec("fs.read", common.make_fs_read(runtime), P.fs_read, 300),
@@ -94,6 +104,25 @@ def build_actions(runtime: Runtime, *, windows: bool = IS_WINDOWS) -> dict[str, 
             ActionSpec("apps.execute", WS.apps_execute, P.apps_execute, 60),
             # Phase 3: security audit (read-only report)
             ActionSpec("security.audit", WS.security_audit, P.no_params, 150),
+        ]
+    elif macos:
+        from . import macos as M
+
+        specs += [
+            ActionSpec("sysinfo", common.make_sysinfo(M.sysinfo_extra), P.no_params, 150),
+            # screencapture / osascript in the console user's session (launchctl asuser); no_user_session otherwise.
+            ActionSpec("screenshot", M.make_screenshot(runtime), P.screenshot, 60),
+            ActionSpec("message.show", M.make_message_show(runtime), P.message_show, _message_timeout),
+            # Same names and result shapes as on Windows, so the existing cards work.
+            ActionSpec("startup.list", M.startup_list, P.no_params, 60),
+            ActionSpec("startup.set", M.startup_set, P.startup_set, 60),
+            ActionSpec("firewall.get", M.firewall_get, P.no_params, 60),
+            ActionSpec("firewall.set", M.firewall_set, P.firewall_set_macos, 60),
+            ActionSpec("security.audit", M.security_audit, P.no_params, 150),
+            # macOS only
+            ActionSpec("softwareupdate.list", M.softwareupdate_list, P.no_params, 900),
+            ActionSpec("softwareupdate.install", M.softwareupdate_install, P.softwareupdate_install,
+                       _softwareupdate_install_timeout),
         ]
     else:
         from . import linux as L

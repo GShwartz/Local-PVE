@@ -1,8 +1,8 @@
 import { useState } from 'react';
 import { showsAgents, showsPve, type LoginMode } from '../../mode';
-import { LayoutDashboard, Users, ClipboardList, Settings, Plus, Github, Linkedin, Globe, ChevronDown, Monitor, Box, Layers, Plug, Rocket, ShieldCheck, Bot, type LucideIcon } from 'lucide-react';
+import { LayoutDashboard, Users, ClipboardList, Settings, Plus, Github, Linkedin, Globe, ChevronDown, Monitor, Box, Layers, Plug, Rocket, ShieldCheck, Bot, BookOpen, type LucideIcon } from 'lucide-react';
 
-export type Page = 'dashboard' | 'users' | 'audit' | 'settings' | 'integrations' | 'firewall' | 'agents';
+export type Page = 'dashboard' | 'users' | 'audit' | 'settings' | 'integrations' | 'firewall' | 'agents' | 'docs';
 export type Role = 'admin' | 'operator' | 'viewer';
 
 interface SidebarProps {
@@ -29,6 +29,7 @@ const allNavItems: { page: Page; label: string; icon: LucideIcon; minRole: Role;
   { page: 'agents',       label: 'Agents',           icon: Bot,             minRole: 'admin', area: 'agent' },
   { page: 'integrations', label: 'Integrations',     icon: Plug,            minRole: 'admin', area: 'pve'   },
   { page: 'settings',     label: 'Settings',         icon: Settings,        minRole: 'admin', area: 'any'   },
+  { page: 'docs',         label: 'Documentation',    icon: BookOpen,        minRole: 'viewer', area: 'any'  },
 ];
 
 const roleRank: Record<Role, number> = { viewer: 0, operator: 1, admin: 2 };
@@ -158,6 +159,7 @@ const Sidebar = ({ activePage, onNavigate, onCreateClick, onCreateLXCClick, onCr
                 <li key={page}>
                   <button
                     onClick={() => onNavigate(page)}
+                    aria-current={isActive ? 'page' : undefined}
                     className={`w-full flex items-center gap-3 px-3 py-2.5 rounded-lg text-sm font-medium
                                transition-all duration-150 group focus:outline-none
                                ${isActive

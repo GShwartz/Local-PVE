@@ -5,8 +5,17 @@ from .agent_service import AgentService
 from .vm_create_payload import (
     PayloadError, build_create_payload, redact, parse_size_gb, resolve_cloud_image,
     cloud_image_volid, cloud_image_file, cloud_image_storage, cloud_image_env_var,
-    snippet_settings, CLOUD_IMAGES, ISO_ONLY_IMAGES,
+    snippet_settings, CLOUD_IMAGES, ISO_ONLY_IMAGES, normalize_bus, resolve_iso_volid,
 )
+from .os_catalog import describe_iso, match_file, pick_cloud_file, pick_best_iso, installers_info
+from .autoinstall_pure import UnattendedError, validate_input, plan_unattended, new_token
+from . import seed_iso
+from .autoinstall_service import (
+    AutoinstallProxmox, autoinstall_base_url, cleanup_after_delete, drop_http_seeds, is_seed_volid,
+    register_http_seed, seed_file_name, seed_storage, start_install_driver,
+)
+import hashlib
+import threading
 from Modules.logger import init_logger
 from fastapi import HTTPException
 import requests
@@ -19,6 +28,17 @@ import re
 
 urllib3.disable_warnings(urllib3.exceptions.InsecureRequestWarning)
 PROXMOX_BASE_URL = "https://pve.home.lab:8006/api2/json"
+
+# ISO listings per (node, caller), so the Create VM form stays quick with hundreds of ISOs on many storages.
+_ISO_CACHE_TTL_S = 15.0
+_iso_cache: Dict[tuple, tuple] = {}
+_iso_cache_lock = threading.Lock()
+
+
+def _forget_isos(node: str) -> None:
+    with _iso_cache_lock:
+        for k in [k for k in _iso_cache if k[0] == node]:
+            _iso_cache.pop(k, None)
 
 class VMService:
     def __init__(self, log_file: str):
@@ -234,11 +254,13 @@ class VMService:
             raise HTTPException(status_code=400, detail=str(e))
 
         is_cloud = (vm_create.create_mode or "qcow2").strip().lower() == "qcow2"
+        cloud_volid = None
         if is_cloud:
             image = resolve_cloud_image(vm_create.source)
-            volid = cloud_image_volid(image.id)
             storage = cloud_image_storage()
             present = {c.get("volid") for c in self._storage_volids(node, storage, "import", headers)}
+            volid = self._cloud_volid(image.id, present, storage)
+            cloud_volid = volid
             if volid not in present:
                 raise HTTPException(
                     status_code=400,
@@ -255,6 +277,8 @@ class VMService:
         if user_data and not snippet_dir:
             self.logger.warning("user_data ignored: SNIPPETS_PATH is not set, so custom Cloud-Init scripts are disabled")
             user_data = ""
+
+        ua = self._prepare_unattended(node, vm_create, is_cloud, csrf_token, ticket)
 
         # nextid can race when several instances are created at once; retry on "already exists".
         response = None
@@ -281,13 +305,28 @@ class VMService:
                                 f"does not see it as {snippet_volid}. SNIPPETS_PATH must be the same folder as the "
                                 f"snippets folder of storage '{snippet_storage}' on the node."),
                     )
-            plan = build_create_payload(vm_create, vmid, snippet_volid)
+            seed_volid = None
+            ua_plan = None
+            if ua:
+                ua_plan, seed_volid = self._stage_unattended(node, vmid, ua, csrf_token, ticket)
+            try:
+                plan = build_create_payload(
+                    vm_create, vmid, snippet_volid, cloud_volid=cloud_volid,
+                    seed_volid=seed_volid, virtio_volid=ua["virtio_volid"] if ua else None,
+                    ostype=ua["os"].ostype if ua else None, force_start=bool(ua),
+                    description=self._unattended_note(ua, ua_plan, seed_volid) if ua else None,
+                )
+            except PayloadError as e:
+                self._unstage_unattended(node, vmid, seed_volid, csrf_token, ticket)
+                raise HTTPException(status_code=400, detail=str(e))
             self.logger.info(f"Proxmox create payload: {redact(plan.data)}")
 
             response = self.session.post(f"{PROXMOX_BASE_URL}/nodes/{node}/qemu", data=plan.data, headers=headers)
             self.logger.info(f"VM creation response status code: {response.status_code}")
             if response.ok:
                 break
+            if ua:
+                self._unstage_unattended(node, vmid, seed_volid, csrf_token, ticket)
             if snippet_file:
                 try:
                     os.remove(os.path.join(snippet_dir, snippet_file))
@@ -302,6 +341,9 @@ class VMService:
 
         upid = response.json().get("data")
         if plan.mode == "iso":
+            if ua and ua_plan is not None:
+                start_install_driver(node, plan.data["vmid"], upid, ua_plan.boot_keys, ua_plan.boot_wait_s,
+                                     ticket, csrf_token, self.logger.info)
             return upid
 
         # Cloud image: wait for the import, grow the disk, then start if asked.
@@ -329,8 +371,119 @@ class VMService:
             upid = resp.json().get("data") or upid
         return upid
 
+    # ── Unattended install (ISO mode) ────────────────────────────────────────
+
+    @staticmethod
+    def _cloud_volid(image_id: str, present: set, storage: str) -> str:
+        """The staged file for a cloud image: the .env override if set, else the best catalog match in
+        <storage>:import/ (debian-12-genericcloud-amd64.qcow2, noble-server-cloudimg-amd64.img, ...), else the
+        default '<id>.qcow2' name (reported as missing)."""
+        if os.getenv(cloud_image_env_var(image_id), "").strip():
+            return cloud_image_volid(image_id)
+        prefix = f"{storage}:import/"
+        names = [v[len(prefix):] for v in present if isinstance(v, str) and v.startswith(prefix)]
+        picked = pick_cloud_file(image_id, names)
+        return f"{prefix}{picked}" if picked else cloud_image_volid(image_id)
+
+    def _prepare_unattended(self, node: str, vm_create: VMCreateRequest, is_cloud: bool,
+                            csrf_token: str, ticket: str) -> Optional[Dict[str, Any]]:
+        """Validate the unattended options before anything touches Proxmox; None when not requested."""
+        opts = vm_create.unattended
+        if is_cloud or opts is None or not opts.enabled:
+            return None
+        try:
+            iso = resolve_iso_volid(vm_create.source)
+            bus = normalize_bus(vm_create.disk_controller)
+        except PayloadError as e:
+            raise HTTPException(status_code=400, detail=str(e))
+        os_match = match_file(iso.split("/", 1)[-1], "iso")
+        if not os_match or not os_match.unattended:
+            note = (os_match.note if os_match else None) or "Local-PVE doesn't recognise this ISO."
+            raise HTTPException(status_code=400, detail=f"No unattended install for {iso.split('/', 1)[-1]}: {note}")
+        try:
+            inp = validate_input(opts, vm_create.name, os_match)
+        except UnattendedError as e:
+            raise HTTPException(status_code=400, detail=str(e))
+        delivery = (installers_info().get(os_match.installer) or {}).get("delivery")
+        if delivery == "seed_iso" and not seed_iso.available():
+            raise HTTPException(status_code=503, detail="The server can't build the seed CD: the Python package "
+                                "'pycdlib' is missing (pip install -r backend/requirements.txt, then restart the backend).")
+        virtio_volid = None
+        if os_match.installer == "windows":
+            drivers = [i for i in self.list_isos(node, csrf_token, ticket) if (i.get("os") or {}).get("role") == "drivers"]
+            best = pick_best_iso(drivers)
+            virtio_volid = best["volid"] if best else None
+        base_url = autoinstall_base_url() if delivery == "http" else None
+        ua = {"os": os_match, "input": inp, "bus": bus, "virtio_volid": virtio_volid, "base_url": base_url,
+              "uefi": bool(vm_create.uefi), "nics": [n.model for n in (vm_create.nics or [])] or ["virtio"]}
+        try:
+            self._plan(ua, new_token())   # dry run: template, URL and key errors surface as 400 now
+        except UnattendedError as e:
+            raise HTTPException(status_code=400, detail=str(e))
+        self.logger.info(f"Unattended install requested: {os_match.name} via {os_match.installer}, {inp!r}")
+        return ua
+
+    @staticmethod
+    def _plan(ua: Dict[str, Any], token: str):
+        return plan_unattended(ua["input"], ua["os"], uefi=ua["uefi"], disk_bus=ua["bus"],
+                               http_base_url=ua["base_url"], token=token,
+                               has_virtio=bool(ua["virtio_volid"]), nic_models=ua["nics"])
+
+    def _stage_unattended(self, node: str, vmid: int, ua: Dict[str, Any], csrf_token: str, ticket: str):
+        """Render this VM's answer file and put it where the installer will look: upload the seed CD and/or
+        register the HTTP answer file. Returns (plan, seed volid or None)."""
+        token = new_token()
+        try:
+            ua_plan = self._plan(ua, token)
+        except UnattendedError as e:
+            raise HTTPException(status_code=400, detail=str(e))
+        self.logger.info(f"Unattended plan for VM {vmid}: {ua_plan.summary()}")
+        seed_volid = None
+        if ua_plan.seed_files:
+            try:
+                data = seed_iso.build_seed_iso(ua_plan.seed_files, ua_plan.seed_label or "LPVESEED")
+                px = AutoinstallProxmox(ticket, csrf_token, self.logger.warning)
+                seed_volid = px.upload_seed(node, seed_storage(), seed_file_name(vmid, token), data)
+            except (seed_iso.SeedIsoError, RuntimeError, httpx.HTTPError) as e:
+                raise HTTPException(status_code=502, detail=f"Could not prepare the unattended install: {e}")
+            _forget_isos(node)
+        if ua_plan.http_files:
+            register_http_seed(token, ua_plan.http_files, node, vmid)
+        return ua_plan, seed_volid
+
+    def _unstage_unattended(self, node: str, vmid: int, seed_volid: Optional[str], csrf_token: str, ticket: str) -> None:
+        drop_http_seeds(node, vmid)
+        if seed_volid:
+            AutoinstallProxmox(ticket, csrf_token, self.logger.warning).delete_volume(node, seed_volid)
+            _forget_isos(node)
+
+    @staticmethod
+    def _unattended_note(ua: Dict[str, Any], ua_plan, seed_volid: Optional[str]) -> str:
+        label = (installers_info().get(ua["os"].installer) or {}).get("label", ua["os"].installer)
+        where = f"seed CD {seed_volid} (ide3; removed when the VM is deleted)" if seed_volid else "answer file served over HTTP by Local-PVE"
+        return (f"Unattended install by Local-PVE: {ua['os'].name} ({label}), host {ua_plan.hostname}, "
+                f"user {ua['input'].username}; {where}.")
+
     def list_isos(self, node: str, csrf_token: str, ticket: str) -> List[Dict[str, Any]]:
-        """ISO images on every enabled storage of the node that holds ISO content."""
+        """
+        ISO images on every enabled storage of the node that holds ISO content, each with `os`: what the OS
+        catalog makes of the file name (backend/helpers/autoinstall/catalog.json), including whether Local-PVE can
+        install it unattended. Cached for a few seconds per node and caller.
+        """
+        key = (node, hashlib.sha256((ticket or "").encode()).hexdigest()[:16])
+        now = time.monotonic()
+        with _iso_cache_lock:
+            hit = _iso_cache.get(key)
+            if hit and now - hit[0] < _ISO_CACHE_TTL_S:
+                return hit[1]
+        isos = self._list_isos_uncached(node, csrf_token, ticket)
+        with _iso_cache_lock:
+            if len(_iso_cache) > 256:
+                _iso_cache.clear()
+            _iso_cache[key] = (now, isos)
+        return isos
+
+    def _list_isos_uncached(self, node: str, csrf_token: str, ticket: str) -> List[Dict[str, Any]]:
         headers = self.set_auth_headers(csrf_token, ticket)
         resp = self.session.get(f"{PROXMOX_BASE_URL}/nodes/{node}/storage", params={"content": "iso", "enabled": 1}, headers=headers)
         if not resp.ok:
@@ -339,11 +492,15 @@ class VMService:
         for st in resp.json().get("data", []) or []:
             for item in self._storage_volids(node, st["storage"], "iso", headers):
                 volid = item.get("volid", "")
+                name = volid.split("/", 1)[-1]
+                if is_seed_volid(volid):
+                    continue   # Local-PVE's own seed CDs are not install media
                 isos.append({
                     "volid": volid,
-                    "name": volid.split("/", 1)[-1],
+                    "name": name,
                     "storage": st["storage"],
                     "size": item.get("size"),
+                    "os": describe_iso(name),
                 })
         return sorted(isos, key=lambda i: (i["name"].lower(), i["storage"]))
 
@@ -359,13 +516,13 @@ class VMService:
         images = []
         for image in CLOUD_IMAGES.values():
             try:
-                volid = cloud_image_volid(image.id)
+                volid = self._cloud_volid(image.id, present, storage)
             except PayloadError as e:
                 images.append({"id": image.id, "available": False, "error": str(e)})
                 continue
             images.append({
                 "id": image.id,
-                "file": cloud_image_file(image.id),
+                "file": volid.split("/", 1)[-1],
                 "volid": volid,
                 "available": volid in present,
                 "default_user": image.default_user,
@@ -482,6 +639,17 @@ class VMService:
     def delete_vm(self, node: str, vmid: int, csrf_token: str, ticket: str) -> str:
         self.logger.info(f"Deleting VM {vmid} on node {node}")
         headers = self.set_auth_headers(csrf_token, ticket)
+        # Seed CDs of an unattended install (ide3 = lpve-seed-*.iso) go with the VM; read them before it's gone.
+        seeds: List[str] = []
+        try:
+            cfg = self.session.get(f"{PROXMOX_BASE_URL}/nodes/{node}/qemu/{vmid}/config", headers=headers)
+            if cfg.ok:
+                for v in (cfg.json().get("data") or {}).values():
+                    vol = v.split(",", 1)[0] if isinstance(v, str) else ""
+                    if is_seed_volid(vol) and vol not in seeds:
+                        seeds.append(vol)
+        except (requests.RequestException, ValueError) as e:
+            self.logger.warning(f"Could not read VM {vmid}'s config before deleting it: {e}")
 
         response = self.session.delete(
             f"{PROXMOX_BASE_URL}/nodes/{node}/qemu/{vmid}",
@@ -490,8 +658,13 @@ class VMService:
         )
         if response.status_code != 200:
             raise HTTPException(status_code=response.status_code, detail=response.text)
-        
-        return response.json().get("data")
+
+        upid = response.json().get("data")
+        cleanup_after_delete(node, vmid, seeds, upid if isinstance(upid, str) else None,
+                             ticket, csrf_token, self.logger.info)
+        if seeds:
+            _forget_isos(node)
+        return upid
 
     def upload_iso(self, node: str, filename: str, file_obj: BinaryIO, csrf_token: str, ticket: str) -> Any:
         """
@@ -511,6 +684,7 @@ class VMService:
                 files={"filename": (filename, file_obj, "application/octet-stream")},
             )
         self.logger.info(f"ISO upload response: {response.status_code}")
+        _forget_isos(node)
         if response.status_code != 200:
             err = response.text
             try:

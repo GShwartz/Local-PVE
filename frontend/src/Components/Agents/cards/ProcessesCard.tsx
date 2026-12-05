@@ -6,7 +6,8 @@ import { agentActionKey, runActionResult, type ProcessInfo } from '../agentsApi'
 import { formatBytes } from '../agentUtils';
 import { useAgentRunner } from '../useAgentJob';
 import {
-  CardHead, ErrorNote, Loading, OfflineNote, ReloadButton, Spinner, readError, useAgentRead, type AgentCardProps,
+  CardHead, ErrorNote, HelpList, HelpP, Loading, OfflineNote, ReloadButton, Spinner, readError, useAgentRead,
+  type AgentCardProps,
 } from './common';
 
 type SortKey = 'name' | 'pid' | 'user' | 'cpu_percent' | 'memory_rss';
@@ -74,6 +75,13 @@ const ProcessesCard = ({ agent, isAdmin, addAlert }: AgentCardProps) => {
   return (
     <section aria-labelledby={titleId} className="w-full text-left">
       <CardHead id={titleId} title="Processes"
+        help={<>
+          <HelpP>Every process running on the machine, with its user, CPU and memory (<code>processes.list</code>). The list is a snapshot: ↻ reads it again.</HelpP>
+          <HelpList items={[
+            'Click a column heading to sort; the filter matches name, PID, user and command line.',
+            <><strong>End</strong> (<code>processes.kill</code>, asks first) stops the process at once, like Task Manager's End task: it gets no chance to save its work. Ending a system process can make the machine unstable.</>,
+          ]} />
+        </>}
         badge={list.data && <span className="text-xs text-gray-500">{filter ? `${rows.length} of ${total}` : total}</span>}>
         {can && (
           <ReloadButton label="Reload processes" onClick={() => list.refetch()} spinning={list.isFetching} disabled={list.isFetching} />
@@ -142,7 +150,7 @@ const ProcessesCard = ({ agent, isAdmin, addAlert }: AgentCardProps) => {
                             onClick={() => { if (!killing) setConfirm(p); }}
                             aria-disabled={killing || undefined}
                             aria-label={`End ${p.name} (PID ${p.pid})`}
-                            title={`End ${p.name}`}
+                            title={`End ${p.name} now (asks first; unsaved work in it is lost)`}
                             className="inline-flex items-center gap-1 px-2 py-1 rounded-md text-xs font-semibold text-red-700 hover:bg-red-50 aria-disabled:opacity-50 aria-disabled:cursor-wait"
                           >
                             {killing ? <Spinner /> : <FiXOctagon aria-hidden="true" />} End

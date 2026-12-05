@@ -1,4 +1,4 @@
-import { useState, useEffect } from 'react';
+import { useState, useEffect, lazy, Suspense } from 'react';
 import { useQuery, useQueryClient, keepPreviousData } from '@tanstack/react-query';
 import api, { startTicketRenewal } from './src/api';
 import { startIdleLogout, clearActivity } from './src/idleLogout';
@@ -17,6 +17,8 @@ import SettingsView from './src/Components/Settings/SettingsView';
 import IntegrationsView from './src/Components/Integrations/IntegrationsView';
 import FirewallAdminView from './src/Components/Firewall/FirewallAdminView';
 import AgentsPage from './src/Components/Agents/AgentsPage';
+// Lazy: markdown-it and the pages load only when the Documentation page opens.
+const DocsPage = lazy(() => import('./src/Components/Docs/DocsPage'));
 import AgentsTable from './src/Components/Agents/AgentsTable';
 import DashboardViewSwitch, { useDashboardView } from './src/Components/Agents/DashboardViewSwitch';
 import './src/CSS/agents.css';
@@ -50,6 +52,7 @@ const pageTitles: Record<Page, string> = {
   settings:     'Settings',
   firewall:     'Firewall',
   agents:       'Agents',
+  docs:         'Documentation',
 };
 
 const fetchVMs = async (node: string): Promise<VM[]> => {
@@ -76,7 +79,8 @@ function App() {
   const [alerts, setAlerts] = useState<Alert[]>([]);
   const [alertHistory, setAlertHistory] = useState<Alert[]>([]);
   const [_selectedVMId, setSelectedVMId] = useState<number | null>(null);
-  const [activePage, setActivePage] = useState<Page>('dashboard');
+  // `?doc=<page>` (a Documentation link opened in a new tab, or a reload there) opens the Documentation page.
+  const [activePage, setActivePage] = useState<Page>(() => (new URLSearchParams(window.location.search).has('doc') ? 'docs' : 'dashboard'));
   const [dashboardView, setDashboardView] = useDashboardView();
   const [isNarrow, setIsNarrow] = useState(isNarrowNow);
   // Agents-only session (local account, or a remembered login while Proxmox was down): no Proxmox ticket.
@@ -373,6 +377,13 @@ function App() {
 
             {activePage === 'integrations' && role === 'admin' && pve && (
               <IntegrationsView addAlert={addAlert} />
+            )}
+
+            {/* Documentation: every role, every login mode (no backend calls). */}
+            {activePage === 'docs' && (
+              <Suspense fallback={<p className="text-sm text-gray-500" role="status">Loading documentation…</p>}>
+                <DocsPage />
+              </Suspense>
             )}
 
             {activePage === 'settings' && role === 'admin' && (

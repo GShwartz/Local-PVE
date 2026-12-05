@@ -1,0 +1,138 @@
+/* ── HelpTip (src/Components/common/HelpTip.tsx): a rounded "i" button + its help window ──
+   Own file, imported by the component. Colours come from the palette (--lp-* variables, light-dark()),
+   so light and dark both work without dark: variants. The window is a popover (top layer), so a card's
+   overflow never clips it. */
+
+.lp-help {
+  display: inline-flex;
+  align-items: center;
+  vertical-align: middle;
+  flex: none;
+}
+
+.lp-help-btn {
+  display: inline-grid;
+  place-items: center;
+  inline-size: 1.125rem;
+  block-size: 1.125rem;
+  /* A bigger hit area than the glyph, without changing the layout. */
+  margin: -0.1875rem;
+  border: 0.1875rem solid transparent;
+  background-clip: padding-box;
+  box-sizing: content-box;
+  border-radius: 9999px;
+  box-shadow: inset 0 0 0 1px var(--lp-gray-300);
+  color: var(--lp-gray-600);
+  background-color: var(--lp-surface);
+  font: italic 700 0.6875rem/1 Georgia, 'Times New Roman', serif;
+  cursor: help;
+  transition: background-color 120ms, color 120ms, box-shadow 120ms;
+}
+.lp-help-btn:hover,
+.lp-help-btn[aria-expanded='true'] {
+  color: var(--lp-gray-900);
+  background-color: var(--lp-gray-100);
+  box-shadow: inset 0 0 0 1px var(--lp-gray-500);
+}
+.lp-help-btn:focus-visible {
+  outline: 2px solid light-dark(#2563eb, #60a5fa);
+  outline-offset: 1px;
+}
+
+/* Hover/focus opens it after a short pause where interest invokers are native. */
+.lp-help-btn[interestfor] {
+  interest-delay-start: 0.35s;
+  interest-delay-end: 0.25s;
+}
+
+.lp-help-pop {
+  position: fixed;
+  margin: 0;
+  box-sizing: border-box;
+  inline-size: max-content;
+  max-inline-size: min(24rem, calc(100vw - 1rem));
+  max-block-size: min(28rem, calc(100vh - 1rem));
+  overflow: auto;
+  padding: 0.625rem 0.75rem;
+  border: 1px solid var(--lp-gray-300);
+  border-radius: 0.625rem;
+  background: var(--lp-surface-raised);
+  color: var(--lp-gray-800);
+  box-shadow: 0 10px 24px -6px rgb(0 0 0 / 0.28), 0 2px 6px rgb(0 0 0 / 0.12);
+  font: 400 0.8125rem/1.45 system-ui, -apple-system, 'Segoe UI', sans-serif;
+  text-align: start;
+  white-space: normal;
+  text-transform: none;
+  letter-spacing: normal;
+  z-index: 60; /* only matters for the no-popover fallback */
+}
+/* Hidden until opened: the UA hides [popover]; the fallback uses `hidden` / data-open. */
+.lp-help-pop:is(:popover-open, [data-open]) {
+  display: block;
+}
+
+@supports (position-area: block-end) {
+  .lp-help-pop {
+    inset: auto;
+    margin-block: 6px;
+    position-area: block-end span-inline-end;
+    /* Below and to the right of the button; else flipped; on a narrow screen, centred across it. */
+    position-try-fallbacks: flip-inline, flip-block, flip-block flip-inline, --lp-help-wide, --lp-help-wide flip-block;
+  }
+}
+@position-try --lp-help-wide {
+  position-area: block-end span-all;
+  justify-self: center;
+}
+@supports not (position-area: block-end) {
+  /* Placed from script on open (placeUnderAnchor). */
+  .lp-help-pop {
+    inset: auto;
+  }
+}
+
+.lp-help-title {
+  display: block;
+  margin-block-end: 0.25rem;
+  font-weight: 650;
+  color: var(--lp-gray-900);
+}
+.lp-help-p {
+  display: block;
+}
+.lp-help-p + .lp-help-p,
+.lp-help-p + .lp-help-list,
+.lp-help-list + .lp-help-p {
+  margin-block-start: 0.4rem;
+}
+.lp-help-list {
+  display: block;
+  padding-inline-start: 1.1rem;
+}
+.lp-help-list > [role='listitem'] {
+  display: list-item;
+  list-style: disc;
+}
+.lp-help-list > [role='listitem'] + [role='listitem'] {
+  margin-block-start: 0.15rem;
+}
+.lp-help-pop code {
+  font: 0.75rem/1.3 ui-monospace, SFMono-Regular, Consolas, monospace;
+  padding: 0 0.2rem;
+  border-radius: 0.25rem;
+  background: var(--lp-gray-100);
+  color: var(--lp-gray-900);
+}
+.lp-help-pop strong {
+  font-weight: 650;
+  color: var(--lp-gray-900);
+}
+
+@media (prefers-reduced-motion: no-preference) {
+  .lp-help-pop:popover-open {
+    animation: lp-help-in 120ms ease-out;
+  }
+  @keyframes lp-help-in {
+    from { opacity: 0; translate: 0 -2px; }
+  }
+}

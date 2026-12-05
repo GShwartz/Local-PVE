@@ -91,7 +91,7 @@ When the agent is started by hand in a user console (`run --foreground`), the he
 ## 3. Protocol (agent ↔ backend), JSON text frames
 ### 3.1 `hello` (agent → backend, first frame)
 ```json
-{ "type": "hello", "agent_version": "2.0.0", "os": "windows|linux", "os_name": "Windows 11 Pro", "os_version": "10.0.26100",
+{ "type": "hello", "agent_version": "2.0.0", "os": "windows|linux|macos", "os_name": "Windows 11 Pro", "os_version": "10.0.26100",
   "hostname": "WIN-01", "fqdn": "…", "current_user": "gil" , "users": ["gil"], "boot_time": "2026-12-04T08:00:00Z",
   "macs": ["bc:24:11:aa:bb:cc"], "ips": ["10.0.0.51"], "capabilities": ["ping","sysinfo", "…"] }
 ```
@@ -109,7 +109,7 @@ The agent re-sends `hello` (same shape) when `current_user` or the IPs change, a
 - Unknown fields are ignored on both sides.
 
 ### 3.3 Actions
-`params` → `result`. "W" = Windows only, "L" = Linux only.
+`params` → `result`. "W" = Windows only, "L" = Linux only. macOS (agent 2.7.0): see §15.
 
 | Action | Params | Result |
 |---|---|---|
@@ -538,3 +538,69 @@ and Agent login modes). Two levels: **global defaults** and sparse **per-agent o
   `message.show`, `apps.install`, `fs.*`, `net.scan` … timed out after the 30 s default); `screenshot` passes `monitor`.
 - **Verified offline:** `.claude/scripts/check_agent_settings.py` 112, `check_agents.py` 214, Playwright (mocked) 28/28.
   **Not yet live:** the real Postgres table, a real agent receiving defaults and the global watcher.
+
+## 15. macOS agent (2026-12-05, agent 2.7.0; built and tested offline, **not run on a real Mac**)
+The user asked for macOS support "with whatever options you think should be in place, including screenshots". Same
+Python package as Linux (`agent/lpve_agent`, Python 3.11+); `sys.platform == "darwin"` selects the macOS paths.
+`hello.os` is `"macos"` (backend: `AGENT_OSES`; `/agents/enroll` accepts it).
+
+### 15.1 Install and layout
+- `agent/install/install-macos.sh --server URL --token T` (root via `sudo`; LF; also `--source`, `--python PATH`,
+  `--no-verify-tls`, `--insecure`, `--uninstall`). Served at `GET /agents/install/macos` (CRLF stripped like Linux);
+  `/agents/install-info` adds `macos_command`; the landing page (§12) and the Agents page show it.
+- Needs Python 3.11+ from python.org or Homebrew (macOS's own `/usr/bin/python3` is 3.9, and without the Command
+  Line Tools it is a stub that opens an install dialog, so the installer never runs it).
+- Program `/usr/local/lpve-agent/{app,venv}`; config `/Library/Application Support/LocalPVE-Agent/config.json`
+  (0600 root); log `/Library/Logs/LocalPVE-Agent/agent.log` (+ `launchd.log` for launchd's stdout/stderr);
+  LaunchDaemon `/Library/LaunchDaemons/com.localpve.agent.plist` (root:wheel 0644; `RunAtLoad`, `KeepAlive`,
+  `ThrottleInterval` 10 s) written by `python -m lpve_agent install-service` (`service_macos.py`: `launchctl
+  bootstrap system`, `bootout`, `print` for `status`).
+- Enrollment sends the MACs of the `en*` hardware ports only. `hello`/`sysinfo` skip AirDrop (`awdl`), `llw`,
+  `utun`, `bridge`, `ap*` and similar virtual interfaces (`macos_pure.skip_interface`).
+- `agent.update` (Python install only, no exe on macOS): the same package swap; the restart is `os._exit(1)` and
+  launchd's `KeepAlive` starts the new files (about 10 s later).
+
+### 15.2 Actions on macOS
+| Action | How | Notes |
+|---|---|---|
+| `ping`, `processes.*`, `fs.*`, `net.scan` | as on Linux | `processes.kill` also refuses launchd, kernel_task, WindowServer, loginwindow, opendirectoryd, configd, securityd, logd. `net.scan` uses BSD `ping -W <ms>` and `arp -an` (MACs padded: macOS prints `0:11:22:3:44:55`). |
+| `sysinfo` | psutil + `sw_vers`, `system_profiler SPHardwareDataType -json`, `sysctl hw.model / kern.hv_vmm_present` | extra keys `macos {product, version, build, name}`, `hardware {model_name, model_id, chip, cpu, memory, serial_number, processors}`, `model`, `virtual_machine`. APFS helper volumes (`/System/Volumes/*` except Data) are left out of `disks`. `os_name` = "macOS Sonoma 14.2.1". |
+| `shell.run` | `zsh` (default) / `bash` (3.2) / `sh` | backend `SHELLS["macos"]`; Settings → Agents uses the *Linux* defaults for Macs (bash). |
+| `script.run` | interpreters as before plus `zsh` | `python` runs the agent's own Python on macOS (not the CLT stub). |
+| `power.reboot` | `/sbin/shutdown -r now` after `delay_s` | |
+| `screenshot` | `launchctl asuser <uid> sudo -n -u <user> screencapture -x -t png [-D n] <file>` in the console user's session; `sips --resampleWidth` scales it under the 1 MB frame | Nobody at the screen (login window: `/dev/console` owned by root) → `no_user_session`. A refused capture → `failed` with how to grant **Screen Recording** to the real Python binary (the installer prints its path). Without the permission macOS may still return an image of only the wallpaper: when `CGPreflightScreenCaptureAccess()` says no, the result carries a `warning`. `monitor` 0 = the main display. |
+| `message.show` | `osascript` `display dialog` (title/body passed as arguments, never inside the script) in the console user's session | same params/result as Windows; nobody signed in → `response: "no_user_session"`; a cancel kills the dialog. |
+| `startup.list` / `startup.set` | launchd jobs in `/Library/LaunchDaemons` (`LaunchDaemons`), `/Library/LaunchAgents` (`LaunchAgents`, switched for the signed-in user) and each user's `~/Library/LaunchAgents` (`LaunchAgents_User`) | Windows item shape plus `path`, `run_at_load`, `keep_alive`. Ids `LaunchDaemons:<label>`, `LaunchAgents:<label>`, `LaunchAgents_User:<user>:<label>`. `enabled` = the `launchctl print-disabled` override, else the plist's `Disabled`. `startup.set` = `launchctl enable|disable system/<label>` or `gui/<uid>/<label>`: persistent, takes effect at the next boot/sign-in (a running job keeps running). Apple's own jobs in `/System` are not listed. |
+| `firewall.get` / `firewall.set` | `socketfilterfw` (application firewall) | one profile `{name: "Application", enabled, inbound_default: Block (= block all incoming) / Allow, outbound_default: "Allow"}` so the Firewall card works, plus `block_all`, `stealth`, `allow_signed`, `allow_signed_downloaded`. `firewall.set {profile: "Application" (or "All"), enabled?, inbound?, stealth?}`; `outbound: Block` is refused (it never filters outbound). |
+| `security.audit` | read-only | shared keys in the Windows shape: `os`, `patch` (newest Apple update from `/Library/Receipts/InstallHistory.plist`, plus `security_data` = newest XProtect/Gatekeeper data), `firewall`, `local_admins` (`dscl` admin group), `listening_ports` (psutil). macOS keys: `filevault` (`fdesetup status`), `gatekeeper` (`spctl --status`), `sip` (`csrutil status`), `auto_updates` (SoftwareUpdate + App Store prefs; `null` = macOS default), `xprotect {version}`, `remote_login` / `screen_sharing` (launchd overrides of sshd / screensharing), `firewall_detail`, `platform: "macos"`. `pending_reboot`, `secure_boot`, `rdp` are `null`. |
+| `softwareupdate.list` (macOS only) | `softwareupdate --list` (asks Apple: can take minutes; agent 900 s) | `{updates: [{label, title, version, size, recommended, restart}], count, restart_required, checked_at}` |
+| `softwareupdate.install` (macOS only) | `{labels?: [] , all?: false, restart?: false}` → `softwareupdate --install <labels…> \| --recommended \| --all [--restart]`, streamed | labels can't start with `-` (no option injection); 2 h limit (agent 2 h 5 min, backend +30 s). **Apple silicon:** macOS updates themselves need a volume owner's password (`--user/--stdinpass`), which this action doesn't take, so they fail with softwareupdate's own message; other updates install. |
+
+Not on macOS: `winupdate.*`, `rdp.*`, `registry.*`, `privacy.*`, `apps.*` (no winget; Homebrew refuses to run as
+root), `anydesk.launch`, the screenshot watcher, the tray icon, the exe.
+
+### 15.3 Backend and frontend
+- `agents_pure.ACTION_OSES` maps each OS-limited action to its OSes (Windows only / Windows + macOS / macOS only);
+  `WINDOWS_ONLY` is derived from it (only the Windows-only ones now). `validate_action` refuses e.g. `message.show` on
+  Linux ("… is Windows and macOS only"). `firewall.set` on macOS takes `Application|All` and `stealth`; `stealth` on
+  Windows is refused. Deadlines: `softwareupdate.list` 930 s, `softwareupdate.install` 7530 s.
+- Frontend: cards were already capability-gated, so a Mac gets Power, Command shell, Processes, Startup apps,
+  Screenshot, Files, Run a script, Popup message, Firewall, Network scan and Security audit. `AgentOs` includes
+  `macos`; `osLabel` says "macOS"; Settings → Agents shows the Linux fields for a Mac's override and labels it macOS;
+  the Agents page shows the macOS install command.
+- **Not done (cards belong to the card work running in parallel):** the Security audit card shows only the shared
+  rows for a Mac (FileVault, Gatekeeper, SIP, auto-updates, XProtect, Remote Login/Screen Sharing are in the result
+  but not drawn; its "Pending reboot" row reads "no" for `null`); the Startup card's texts say "with Windows"; the
+  Files card starts in `/home` (use `/Users`); no card for `softwareupdate.*` (use the API or the shell).
+
+### 15.4 Verified
+Offline only (no Mac available): agent pytest 286 (51 new in `tests/test_macos.py`: every parser, argv builder and
+action with fake runners and monkeypatched platform switches, the LaunchDaemon plist, the installer's LF/flags),
+`check_agents.py` 214, `check_agent_settings.py` 166, `check_landing.py` 29/29 (macOS block), a scratch backend
+check (29: validation per OS, enroll `os=macos`, `/agents/install/macos`, `macos_command`, landing), `tsc` 0,
+`bash -n install-macos.sh`.
+**Untested on real macOS:** everything that touches the OS — the installer and LaunchDaemon, `launchctl asuser` +
+`sudo -u` for screenshots and dialogs, how TCC attributes Screen Recording to a root daemon's Python, `osascript`
+dialogs from a daemon, `socketfilterfw` writes (wording differs between releases; the parsers accept the known
+variants), `softwareupdate` output on current releases, `launchctl print-disabled` for `gui/<uid>` of a user who isn't
+signed in, the self-update restart through `KeepAlive`, psutil `net_connections` as root.

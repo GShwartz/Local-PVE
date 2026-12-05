@@ -1,9 +1,12 @@
 // OsSourceSection.tsx — choose a cloud image (qcow2) or an ISO (one already on the node, or upload a new one)
-import React, { useState } from 'react';
-import { FileCode, Upload, Check, Disc } from 'lucide-react';
+import React, { useEffect, useState } from 'react';
+import { FileCode, Upload, Check } from 'lucide-react';
 import OsDropdown from './OsDropdown';
-import { useNodeIsos } from './useNodeProvisioning';
+import { useDescribeIso, useInstallers, useNodeIsos } from './useNodeProvisioning';
 import IsoFolderScan from './IsoFolderScan';
+import IsoPicker from './IsoPicker';
+import UnattendedCard, { UnattendedState } from './UnattendedCard';
+import { IsoOsInfo } from '../../../types';
 
 interface OsSourceSectionProps {
   isoMode: 'qcow2' | 'iso';
@@ -18,6 +21,15 @@ interface OsSourceSectionProps {
   isoVolid: string;
   setIsoVolid: (volid: string) => void;
   node: string;
+  /** Unattended install (ISO mode) */
+  ua: UnattendedState;
+  setUa: (patch: Partial<UnattendedState>) => void;
+  vmName: string;
+  instanceCount: number;
+  uefi: boolean;
+  diskController: string;
+  /** What the OS catalog makes of the chosen ISO (null: none chosen / unknown yet). */
+  onIsoOsChange?: (os: IsoOsInfo | null) => void;
 }
 
 const fieldBase = 'w-full border rounded-xl px-4 py-2.5 text-sm text-gray-800 bg-white focus:outline-none focus:ring-4 focus:ring-blue-500/10 focus:border-blue-500 transition-all border-gray-200 shadow-sm';
@@ -36,10 +48,36 @@ const OsSourceSection = ({
   isoVolid,
   setIsoVolid,
   node,
+  ua,
+  setUa,
+  vmName,
+  instanceCount,
+  uefi,
+  diskController,
+  onIsoOsChange,
 }: OsSourceSectionProps) => {
   const [uploadNew, setUploadNew] = useState(false);
   const [isDragging, setIsDragging] = useState(false);
-  const isos = useNodeIsos(node, isoMode === 'iso');
+  // Also read in cloud mode: the OS list offers OSes that are on the node only as an ISO.
+  const isos = useNodeIsos(node);
+  const installers = useInstallers(isoMode === 'iso');
+  const described = useDescribeIso(isoMode === 'iso' && uploadNew ? isoFile?.name : null);
+  const chosenOs: IsoOsInfo | null = isoMode !== 'iso' ? null
+    : uploadNew ? (described.data ?? null)
+    : (isos.data?.find(i => i.volid === isoVolid)?.os ?? null);
+  const nodeHasVirtio = !!isos.data?.some(i => i.os?.role === 'drivers');
+
+  useEffect(() => { onIsoOsChange?.(chosenOs); }, [chosenOs?.key, chosenOs?.unattended, chosenOs?.installer, chosenOs?.name]);
+  // Windows editions differ per release: go back to the default when the ISO changes.
+  useEffect(() => { if (ua.edition) setUa({ edition: '' }); }, [isoVolid, isoFile?.name]);
+
+  // The OS list picked an OS that is only on the node as an ISO: switch to ISO mode with that file.
+  const pickIsoFromOsList = (volid: string) => {
+    setIsoFile(null);
+    setUploadNew(false);
+    setIsoVolid(volid);
+    setIsoMode('iso');
+  };
 
   // Picking an ISO on the node and uploading a file are mutually exclusive: switching clears the other value
   const toggleUpload = () => {
@@ -47,9 +85,6 @@ const OsSourceSection = ({
     else setIsoVolid('');
     setUploadNew(!uploadNew);
   };
-
-  const formatSize = (bytes?: number) =>
-    bytes ? `${(bytes / 1024 ** 3).toFixed(1)} GB` : '';
 
   const handleDrop = (e: React.DragEvent<HTMLButtonElement>) => {
     e.preventDefault();
@@ -116,7 +151,7 @@ const OsSourceSection = ({
 
       {isoMode === 'qcow2' ? (
         <div className="relative animate-in fade-in slide-in-from-top-2">
-          <OsDropdown value={osVersion} onSelect={setOsVersion} addAlert={addAlert} node={node} />
+          <OsDropdown value={osVersion} onSelect={setOsVersion} addAlert={addAlert} node={node} onPickIso={pickIsoFromOsList} />
         </div>
       ) : (
         <div className="animate-in fade-in slide-in-from-top-2 space-y-3">
@@ -138,29 +173,13 @@ const OsSourceSection = ({
               <span className="text-[10px] text-gray-400 font-medium">Uploaded to the node's local storage when you deploy</span>
             </button>
           ) : (
-            <div className="relative">
-              <div className="absolute inset-y-0 left-0 pl-3.5 flex items-center pointer-events-none">
-                <Disc size={18} className="text-gray-400" />
-              </div>
-              <select
-                value={isoVolid}
-                onChange={(e) => setIsoVolid(e.target.value)}
-                disabled={isos.isLoading || isos.isError}
-                className={`${fieldBase} pl-11 cursor-pointer disabled:cursor-not-allowed disabled:bg-gray-50`}
-              >
-                <option value="">
-                  {isos.isLoading ? 'Loading ISOs from the node…'
-                    : isos.isError ? 'Could not list ISOs on the node'
-                    : isos.data?.length ? 'Choose an ISO on the node…'
-                    : 'No ISOs on the node: upload one'}
-                </option>
-                {isos.data?.map(iso => (
-                  <option key={iso.volid} value={iso.volid}>
-                    {iso.name} ({iso.storage}{iso.size ? `, ${formatSize(iso.size)}` : ''})
-                  </option>
-                ))}
-              </select>
-            </div>
+            <IsoPicker
+              isos={isos.data}
+              loading={isos.isLoading}
+              error={isos.isError}
+              value={isoVolid}
+              onChange={setIsoVolid}
+            />
           )}
 
           <IsoFolderScan
@@ -180,6 +199,21 @@ const OsSourceSection = ({
               {uploadNew ? '← Choose an ISO on the node' : 'Upload a new ISO'}
             </button>
           </div>
+
+          {(isoVolid || (uploadNew && isoFile)) && (
+            <UnattendedCard
+              os={chosenOs}
+              checking={uploadNew ? described.isLoading : false}
+              installers={installers.data}
+              ua={ua}
+              setUa={setUa}
+              vmName={vmName}
+              instanceCount={instanceCount}
+              uefi={uefi}
+              diskController={diskController}
+              nodeHasVirtio={nodeHasVirtio}
+            />
+          )}
 
           <input
             ref={isoFileRef}

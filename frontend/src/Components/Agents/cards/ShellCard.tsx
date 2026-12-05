@@ -3,11 +3,25 @@ import { Eraser, Play, Square } from 'lucide-react';
 import type { ShellResult } from '../agentsApi';
 import { useAgentJob, jobStateError } from '../useAgentJob';
 import { useAgentDefaults, useDefaulted, withValue } from '../agentSettingsApi';
-import { CardButton, CardHead, ErrorNote, OfflineNote, Spinner, type AgentCardProps } from './common';
+import {
+  CardButton, CardHead, ErrorNote, HelpList, HelpP, OfflineNote, Spinner, type AgentCardProps,
+} from './common';
 
 const SHELLS = {
-  windows: [{ id: 'powershell', label: 'PowerShell' }, { id: 'cmd', label: 'cmd' }],
-  linux: [{ id: 'bash', label: 'bash' }, { id: 'sh', label: 'sh' }],
+  windows: [
+    { id: 'powershell', label: 'PowerShell', tip: 'Run the command with Windows PowerShell' },
+    { id: 'cmd', label: 'cmd', tip: 'Run the command with the Command Prompt (cmd.exe)' },
+  ],
+  linux: [
+    { id: 'bash', label: 'bash', tip: 'Run the command with bash' },
+    { id: 'sh', label: 'sh', tip: 'Run the command with the POSIX shell (sh)' },
+  ],
+  // macOS (agent 2.7.0): zsh is the Mac's default shell; its bash is the old 3.2.
+  macos: [
+    { id: 'zsh', label: 'zsh', tip: 'Run the command with zsh (the macOS default shell)' },
+    { id: 'bash', label: 'bash', tip: 'Run the command with bash (version 3.2 on macOS)' },
+    { id: 'sh', label: 'sh', tip: 'Run the command with the POSIX shell (sh)' },
+  ],
 } as const;
 
 const TIMEOUTS = [30, 60, 300, 900, 1800, 3600];
@@ -19,10 +33,13 @@ const TIMEOUTS = [30, 60, 300, 900, 1800, 3600];
  */
 const ShellCard = ({ agent, isAdmin }: AgentCardProps) => {
   const uid = useId();
-  const shells = SHELLS[agent.os === 'windows' ? 'windows' : 'linux'];
-  // Pre-filled from Settings → Agents (per-agent override, else global).
+  const mac = agent.os === 'macos';
+  const shells = SHELLS[agent.os === 'windows' ? 'windows' : mac ? 'macos' : 'linux'];
+  // Pre-filled from Settings → Agents (per-agent override, else global). Settings has no macOS shell field (a Mac
+  // gets the Linux values, bash), so a Mac starts in zsh, its own default.
   const { defaults } = useAgentDefaults(agent.id, isAdmin);
-  const [shell, setShell] = useDefaulted<string>(defaults?.shell[agent.os === 'windows' ? 'windows_shell' : 'linux_shell'], shells[0].id);
+  const [shell, setShell] = useDefaulted<string>(
+    mac ? undefined : defaults?.shell[agent.os === 'windows' ? 'windows_shell' : 'linux_shell'], shells[0].id);
   const [command, setCommand] = useState('');
   const [timeout, setTimeoutS] = useDefaulted<number>(defaults?.shell.timeout_s, 300);
   const [ran, setRan] = useState<{ shell: string; command: string } | null>(null);
@@ -33,6 +50,8 @@ const ShellCard = ({ agent, isAdmin }: AgentCardProps) => {
   const [now, setNow] = useState(Date.now());
   const titleId = `ag-shell-${agent.id}`;
   const can = isAdmin && agent.online;
+  const win = agent.os === 'windows';
+  const runsAs = win ? 'SYSTEM' : 'root';
 
   // Elapsed time while the command runs.
   useEffect(() => {
@@ -69,7 +88,18 @@ const ShellCard = ({ agent, isAdmin }: AgentCardProps) => {
   return (
     <section aria-labelledby={titleId} className="w-full text-left">
       <CardHead id={titleId} title="Command shell"
-        badge={<span className="text-xs text-gray-500">Runs as {agent.os === 'windows' ? 'SYSTEM' : 'root'}</span>} />
+        help={<>
+          <HelpP>Runs one command on this machine with the agent's <code>shell.run</code> action and streams its output here as it arrives.</HelpP>
+          <HelpList items={[
+            win
+              ? <>Runs as <strong>SYSTEM</strong> (the agent service's account) in the background session: nothing appears on the user's screen and the user isn't told.</>
+              : <>Runs as <strong>root</strong> (the account the agent service runs as).</>,
+            'There is no keyboard input: a command that waits for input or a prompt hangs until the time limit.',
+            'Time limit stops the command if it is still running; Cancel stops it now. Output over 2 MB keeps only the latest part.',
+            'The command text is written to the audit log; its output is not.',
+          ]} />
+          <HelpP>Default shell and time limit: Settings → Agents.</HelpP>
+        </>} />
 
       {!agent.online && <div className="mb-3"><OfflineNote what="Commands" /></div>}
 
@@ -81,13 +111,14 @@ const ShellCard = ({ agent, isAdmin }: AgentCardProps) => {
           <div className="flex flex-wrap items-end gap-3">
             <div className="lp-seg lp-seg-sm" role="radiogroup" aria-label="Shell">
               {shells.map((s) => (
-                <label key={s.id}>
+                <label key={s.id} title={s.tip}>
                   <input type="radio" name={`${uid}-shell`} value={s.id} checked={shell === s.id} onChange={() => setShell(s.id)} />
                   <span>{s.label}</span>
                 </label>
               ))}
             </div>
-            <label className="flex items-center gap-2 text-xs text-gray-600">
+            <label className="flex items-center gap-2 text-xs text-gray-600"
+              title="The command is stopped if it is still running after this long">
               Time limit
               <select value={timeout} onChange={(e) => setTimeoutS(Number(e.target.value))}
                 className="px-2 py-1 text-xs border border-gray-300 rounded-md">
@@ -114,18 +145,21 @@ const ShellCard = ({ agent, isAdmin }: AgentCardProps) => {
 
         <div className="flex flex-wrap items-center gap-2">
           {running ? (
-            <CardButton tone="red" onClick={() => void job.cancel()} disabled={state.cancelling || !state.jobId} busy={state.cancelling}>
+            <CardButton tone="red" onClick={() => void job.cancel()} disabled={state.cancelling || !state.jobId} busy={state.cancelling}
+              title="Ask the agent to stop the running command now">
               <Square size={13} aria-hidden="true" /> Cancel
             </CardButton>
           ) : (
-            <CardButton type="submit" disabled={!can || !command.trim()}>
+            <CardButton type="submit" disabled={!can || !command.trim()}
+              title={`Run the command on ${agent.name || agent.hostname} as ${runsAs} (Ctrl+Enter)`}>
               <Play size={13} aria-hidden="true" /> Run
             </CardButton>
           )}
-          <CardButton tone="gray" onClick={() => { job.reset(); setRan(null); }} disabled={running || state.phase === 'idle'}>
+          <CardButton tone="gray" onClick={() => { job.reset(); setRan(null); }} disabled={running || state.phase === 'idle'}
+            title="Clear the output shown here (nothing changes on the machine)">
             <Eraser size={13} aria-hidden="true" /> Clear
           </CardButton>
-          <span id={`${uid}-hint`} className="text-xs text-gray-500">Ctrl+Enter runs the command.</span>
+          <span id={`${uid}-hint`} className="text-xs text-gray-500">Ctrl+Enter runs the command · runs as {runsAs}.</span>
         </div>
       </form>
 

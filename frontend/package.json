@@ -4,8 +4,12 @@
   "version": "0.0.0",
   "type": "module",
   "scripts": {
+    "predev": "node scripts/sync-wiki.mjs",
     "dev": "vite",
+    "prebuild": "node scripts/sync-wiki.mjs",
     "build": "vite build",
+    "wiki:sync": "node scripts/sync-wiki.mjs",
+    "wiki:check": "node scripts/sync-wiki.mjs --check",
     "lint": "eslint . --ext js,jsx --report-unused-disable-directives --max-warnings 0",
     "preview": "vite preview"
   },
@@ -18,6 +22,7 @@
     "@xterm/xterm": "^6.0.0",
     "axios": "^1.22.0",
     "lucide-react": "^0.536.0",
+    "markdown-it": "^14.3.3",
     "react": "^18.2.0",
     "react-dom": "^18.2.0",
     "react-hot-toast": "^2.5.2",
@@ -25,6 +30,7 @@
   },
   "devDependencies": {
     "@tanstack/react-query-devtools": "^5.83.0",
+    "@types/markdown-it": "^14.2.0",
     "@types/node": "^24.1.0",
     "@types/novnc__novnc": "^1.6.0",
     "@types/react": "^18.3.23",

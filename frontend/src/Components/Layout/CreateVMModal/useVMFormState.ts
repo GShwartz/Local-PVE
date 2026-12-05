@@ -1,6 +1,7 @@
 import { useState, useMemo, useEffect } from 'react';
 import { useDraggable } from '../../../hooks/useDraggable';
 import { defaultUserFor } from './OsDropdown';
+import { initialUnattended, UnattendedState } from './UnattendedCard';
 
 export interface NodeOption { id: string; label: string }
 
@@ -56,6 +57,9 @@ export const useVMFormState = (node: string) => {
   const [optionalOpen, setOptionalOpen] = useState(false);
   const [ciTemplateId, setCiTemplateId] = useState('');
   const [nameError, setNameError] = useState(true);
+  /** Unattended install answers (ISO mode). */
+  const [ua, setUaRaw] = useState<UnattendedState>(initialUnattended);
+  const setUa = (patch: Partial<UnattendedState>) => setUaRaw(prev => ({ ...prev, ...patch }));
 
   const nodeOptions = useMemo(() => buildNodeOptions(node), [node]);
 
@@ -92,6 +96,7 @@ export const useVMFormState = (node: string) => {
     setOptionalOpen(false);
     setCiTemplateId('');
     setNameError(true);
+    setUaRaw(initialUnattended());
     mainDraggable.resetPosition();
     optDraggable.resetPosition();
   };
@@ -104,7 +109,7 @@ export const useVMFormState = (node: string) => {
       diskController, setDiskController, diskSizeGb, setDiskSizeGb, extraDisks, setExtraDisks,
       nics, setNics, powerOn, setPowerOn, password, setPassword, isPasswordValid, setIsPasswordValid,
       sshKey, setSshKey, ciUser, setCiUser, optionalOpen, setOptionalOpen, ciTemplateId, setCiTemplateId,
-      nameError, setNameError
+      nameError, setNameError, ua, setUa
     },
     nodeOptions,
     draggables: { main: mainDraggable, opt: optDraggable },

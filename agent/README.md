@@ -1,6 +1,7 @@
 # Local-PVE agent
 
-A small service for Windows and Linux machines (usually Local-PVE VMs). It connects **out** to the Local-PVE
+A small service for Windows, Linux and macOS machines (usually Local-PVE VMs; macOS since 2.7.0, see
+`docs/AGENTS_DESIGN.md` §15). It connects **out** to the Local-PVE
 backend over a WebSocket and runs the admin actions the backend sends it: system info, processes, a remote
 shell, screenshots, reboot, Windows Update, RDP, startup apps, AnyDesk and self-update.
 The protocol and the action list are in `docs/AGENTS_DESIGN.md` §2–§3.
@@ -49,18 +50,26 @@ powershell -ExecutionPolicy Bypass -File install-windows.ps1 -Server http://10.0
 ```bash
 sudo bash install-linux.sh --server http://10.0.0.5:8000 --token <token>
 ```
-Both installers enroll, download the agent package from the backend with the new credentials (its sha256 is
+**macOS** (`sudo`; needs Python 3.11+ from python.org or Homebrew, not Apple's 3.9 `/usr/bin/python3`):
+```bash
+sudo bash install-macos.sh --server http://10.0.0.5:8000 --token <token>
+```
+It runs the agent as the LaunchDaemon `com.localpve.agent`. For screenshots, give the Python it names at the end
+**Screen Recording** permission (System Settings > Privacy & Security > Screen & System Audio Recording). Not yet
+tried on a real Mac.
+
+All three installers enroll, download the agent package from the backend with the new credentials (its sha256 is
 checked against `/agents/package/info`), create a venv, write the config and start the service.
 Options: `-Source <dir>` / `--source <dir>` installs from a local copy of this folder instead of downloading,
 `-NoVerifyTls` / `--no-verify-tls` accepts a self-signed certificate, `-Insecure` / `--insecure` allows plain
 `http://` to a public address.
 
-| | Windows | Linux |
-|---|---|---|
-| Program | `C:\Program Files\LocalPVE-Agent\{app,venv}` | `/opt/lpve-agent/{app,venv}` |
-| Config | `C:\ProgramData\LocalPVE-Agent\config.json` (SYSTEM + Administrators only) | `/etc/lpve-agent/config.json` (0600 root) |
-| Log | `C:\ProgramData\LocalPVE-Agent\agent.log` (5 x 1 MB) | `/var/log/lpve-agent.log` (5 x 1 MB) |
-| Service | `LPVEAgent` ("Local-PVE Agent"), LocalSystem, automatic, restarts on failure | `lpve-agent.service`, root, `Restart=always` |
+| | Windows | Linux | macOS |
+|---|---|---|---|
+| Program | `C:\Program Files\LocalPVE-Agent\{app,venv}` | `/opt/lpve-agent/{app,venv}` | `/usr/local/lpve-agent/{app,venv}` |
+| Config | `C:\ProgramData\LocalPVE-Agent\config.json` (SYSTEM + Administrators only) | `/etc/lpve-agent/config.json` (0600 root) | `/Library/Application Support/LocalPVE-Agent/config.json` (0600 root) |
+| Log | `C:\ProgramData\LocalPVE-Agent\agent.log` (5 x 1 MB) | `/var/log/lpve-agent.log` (5 x 1 MB) | `/Library/Logs/LocalPVE-Agent/agent.log` (5 x 1 MB) |
+| Service | `LPVEAgent` ("Local-PVE Agent"), LocalSystem, automatic, restarts on failure | `lpve-agent.service`, root, `Restart=always` | LaunchDaemon `com.localpve.agent`, root, `KeepAlive` |
 
 `app\` holds the `lpve_agent` package; a `lpve_agent.pth` file in the venv's site-packages points at it.
 
@@ -70,8 +79,9 @@ powershell -ExecutionPolicy Bypass -File install-windows.ps1 -Uninstall
 ```
 ```bash
 sudo bash install-linux.sh --uninstall
+sudo bash install-macos.sh --uninstall
 ```
-This removes the service, the program folder, the config and (Linux) the log. Also delete or disable the agent
+This removes the service, the program folder, the config and (Linux, macOS) the log. Also delete or disable the agent
 in Local-PVE: that revokes its secret.
 
 ## Command line

@@ -2,7 +2,9 @@ import { useMemo, useState } from 'react';
 import { Download, Play, Square, Trash2 } from 'lucide-react';
 import { type ShellResult } from '../agentsApi';
 import { useAgentJob, jobStateError } from '../useAgentJob';
-import { CardButton, CardHead, ErrorNote, Loading, OfflineNote, ReloadButton, readError, useAgentRead, type AgentCardProps } from './common';
+import {
+  CardButton, CardHead, ErrorNote, HelpList, HelpP, Loading, OfflineNote, ReloadButton, readError, useAgentRead, type AgentCardProps,
+} from './common';
 
 interface InstalledApp { name: string; version: string; publisher: string; id: string; uninstall: string }
 interface AppsResult { apps: InstalledApp[]; count: number }
@@ -50,6 +52,14 @@ const AppsCard = ({ agent, isAdmin }: AgentCardProps) => {
   return (
     <section aria-labelledby={titleId} className="w-full text-left">
       <CardHead id={titleId} title="Applications"
+        help={<>
+          <HelpP>Installed programs, installing and removing them, and starting a program on the machine.</HelpP>
+          <HelpList items={[
+            <>The list (<code>apps.list</code>) comes from Windows' uninstall registry keys, the same as Settings → Apps.</>,
+            <><strong>Install</strong> (<code>apps.install</code>) and the 🗑 uninstall button (<code>apps.uninstall</code>) run <strong>winget</strong> as SYSTEM, silently, for the whole machine, with its output shown here. Find ids with <code>winget search</code> or on winget.run. Apps that winget doesn't know report an error.</>,
+            <><strong>Run a program</strong> (<code>apps.execute</code>) starts it on the signed-in user's desktop, so they see it (Settings → Agents can make it run hidden as SYSTEM instead). It doesn't wait for the program to finish.</>,
+          ]} />
+        </>}
         badge={q.data && <span className="text-xs text-gray-500">{q.data.count} installed</span>}>
         {can && <ReloadButton label="Reload apps" onClick={() => q.refetch()} spinning={q.isFetching} />}
       </CardHead>
@@ -62,7 +72,8 @@ const AppsCard = ({ agent, isAdmin }: AgentCardProps) => {
             <input value={wingetId} onChange={(e) => setWingetId(e.target.value)} placeholder="Mozilla.Firefox" disabled={!can || busy}
               className="mt-1 w-full px-3 py-1.5 text-sm border border-gray-300 rounded-lg focus:outline-none focus:ring-2 focus:ring-blue-500/30 focus:border-blue-500" />
           </label>
-          <CardButton type="submit" disabled={!can || busy || !wingetId.trim()}><Download size={13} aria-hidden="true" /> Install</CardButton>
+          <CardButton type="submit" disabled={!can || busy || !wingetId.trim()}
+            title="Install this winget package silently for the whole machine"><Download size={13} aria-hidden="true" /> Install</CardButton>
         </form>
         <form onSubmit={(e) => { e.preventDefault(); void runExec(); }} className="flex items-end gap-2">
           <label className="flex-1 text-xs text-gray-600">Run a program
@@ -70,15 +81,17 @@ const AppsCard = ({ agent, isAdmin }: AgentCardProps) => {
               className="mt-1 w-full px-3 py-1.5 font-mono text-sm border border-gray-300 rounded-lg focus:outline-none focus:ring-2 focus:ring-blue-500/30 focus:border-blue-500" />
           </label>
           <input value={execArgs} onChange={(e) => setExecArgs(e.target.value)} placeholder="args" disabled={!can || execJob.running}
-            className="w-20 mt-auto px-2 py-1.5 text-sm border border-gray-300 rounded-lg" aria-label="Program arguments" />
-          <CardButton type="submit" tone="gray" disabled={!can || execJob.running || !execPath.trim()}><Play size={13} aria-hidden="true" /> Run</CardButton>
+            className="w-20 mt-auto px-2 py-1.5 text-sm border border-gray-300 rounded-lg" aria-label="Program arguments"
+            title="Arguments for the program; quote one that contains spaces" />
+          <CardButton type="submit" tone="gray" disabled={!can || execJob.running || !execPath.trim()}
+            title="Start this program on the machine (on the signed-in user's desktop by default)"><Play size={13} aria-hidden="true" /> Run</CardButton>
         </form>
       </div>
 
       {(job.state.phase !== 'idle') && (
         <div className="mb-3 space-y-1.5">
           <div className="flex items-center gap-2 text-xs" role="status">
-            {busy && <CardButton tone="red" onClick={() => void job.cancel()} disabled={job.state.cancelling}><Square size={12} aria-hidden="true" /> Cancel</CardButton>}
+            {busy && <CardButton tone="red" onClick={() => void job.cancel()} disabled={job.state.cancelling} title="Stop winget now"><Square size={12} aria-hidden="true" /> Cancel</CardButton>}
             <span className="font-semibold text-gray-700">{busy ? 'Working…' : job.state.result?.ok ? 'Done' : `Finished (exit ${job.state.result?.exit_code ?? '?'})`}</span>
           </div>
           {jobErr && <ErrorNote>{jobErr}</ErrorNote>}
@@ -109,7 +122,7 @@ const AppsCard = ({ agent, isAdmin }: AgentCardProps) => {
                     <span className="text-xs text-gray-400">{[a.version, a.publisher].filter(Boolean).join(' · ')}</span>
                   </span>
                   <button type="button" onClick={() => uninstall(a.id)} disabled={!can || busy}
-                    title={`Uninstall ${a.name}`} aria-label={`Uninstall ${a.name}`}
+                    title={`Uninstall ${a.name} with winget (silently, no confirmation)`} aria-label={`Uninstall ${a.name}`}
                     className="p-1.5 rounded-md text-red-600 hover:bg-red-50 disabled:opacity-40 shrink-0">
                     <Trash2 size={14} aria-hidden="true" />
                   </button>

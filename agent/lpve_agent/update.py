@@ -158,7 +158,7 @@ def restart_service() -> None:
     The frozen exe service exits abnormally so the Service Control Manager's failure action restarts it — this is
     reliable, unlike a child process trying to stop/start its own service (the child is torn down with the service's
     job). The venv/source Windows service, started from pythonservice.exe, uses a detached stop/start that breaks
-    away from the job. Linux uses systemd.
+    away from the job. Linux uses systemd; macOS exits and lets launchd's KeepAlive start it again.
     """
     if IS_WINDOWS and getattr(sys, "frozen", False):
         log.info("exiting so the SCM restarts the service on the new version")
@@ -178,6 +178,12 @@ def restart_service() -> None:
                 return
             except OSError:
                 continue
+    elif sys.platform == "darwin":
+        # The LaunchDaemon has KeepAlive: launchd starts the new files once this process is gone (after its
+        # ThrottleInterval, 10 s). Asking launchctl to kickstart us from a child would race with our own exit.
+        log.info("exiting so launchd restarts the agent on the new version")
+        logging.shutdown()
+        os._exit(1)
     else:
         subprocess.Popen(["systemctl", "--no-block", "restart", SYSTEMD_UNIT], start_new_session=True)
 

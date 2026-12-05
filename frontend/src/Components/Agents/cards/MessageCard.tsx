@@ -2,7 +2,9 @@ import { useId, useState } from 'react';
 import { MessageSquare, Send } from 'lucide-react';
 import { useAgentJob, jobStateError } from '../useAgentJob';
 import { useAgentDefaults, useDefaulted, withValue } from '../agentSettingsApi';
-import { CardButton, CardHead, ErrorNote, OfflineNote, Spinner, type AgentCardProps } from './common';
+import {
+  CardButton, CardHead, ErrorNote, HelpList, HelpP, OfflineNote, Spinner, type AgentCardProps,
+} from './common';
 
 interface MessageResult {
   response: 'ok' | 'yes' | 'no' | 'timeout' | 'cancelled' | 'closed' | 'no_user_session';
@@ -51,6 +53,17 @@ const MessageCard = ({ agent, isAdmin }: AgentCardProps) => {
   return (
     <section aria-labelledby={titleId} className="w-full text-left">
       <CardHead id={titleId} title="Popup message"
+        help={<>
+          <HelpP>Shows a message box on the screen of the user signed in now (<code>message.show</code>) and reports which button they pressed, so you know they saw it.</HelpP>
+          <HelpList items={[
+            agent.os === 'macos'
+              ? 'On a Mac it is a dialog (osascript) in the session of the user signed in at the screen.'
+              : 'It appears in the active user session, Remote Desktop sessions included, on top of other windows.',
+            'This card waits for the answer. Auto-close dismisses the box after that time and reports "Timed out".',
+            'With nobody signed in, nothing is shown and the result says so.',
+          ]} />
+          <HelpP>Default title, buttons and auto-close: Settings → Agents.</HelpP>
+        </>}
         badge={<span className="text-xs text-gray-500">Shown to the logged-on user</span>} />
       {!agent.online && <div className="mb-3"><OfflineNote what="Messages" /></div>}
 
@@ -66,7 +79,7 @@ const MessageCard = ({ agent, isAdmin }: AgentCardProps) => {
               className="mt-1 w-full px-3 py-2 text-sm border border-gray-300 rounded-lg resize-y focus:outline-none focus:ring-2 focus:ring-blue-500/30 focus:border-blue-500" />
           </label>
           <div className="flex flex-wrap items-end gap-3">
-            <div className="lp-seg lp-seg-sm" role="radiogroup" aria-label="Buttons">
+            <div className="lp-seg lp-seg-sm" role="radiogroup" aria-label="Buttons" title="The buttons the user can answer with">
               {([['ok', 'OK'], ['yesno', 'Yes / No']] as const).map(([v, label]) => (
                 <label key={v}>
                   <input type="radio" name={`${uid}-btns`} value={v} checked={buttons === v} onChange={() => setButtons(v)} />
@@ -74,7 +87,8 @@ const MessageCard = ({ agent, isAdmin }: AgentCardProps) => {
                 </label>
               ))}
             </div>
-            <label className="flex items-center gap-2 text-xs text-gray-600">
+            <label className="flex items-center gap-2 text-xs text-gray-600"
+              title="Close the message by itself after this long if nobody answers">
               Auto-close
               <select value={timeoutS} onChange={(e) => setTimeoutS(Number(e.target.value))}
                 className="px-2 py-1 text-xs border border-gray-300 rounded-md">
@@ -84,7 +98,8 @@ const MessageCard = ({ agent, isAdmin }: AgentCardProps) => {
             </label>
           </div>
         </fieldset>
-        <CardButton type="submit" disabled={!can || running || !bodyText.trim()} busy={running}>
+        <CardButton type="submit" disabled={!can || running || !bodyText.trim()} busy={running}
+          title="Show the message on the user's screen and wait for the answer">
           {running ? <Spinner /> : <Send size={13} aria-hidden="true" />} Show message
         </CardButton>
       </form>

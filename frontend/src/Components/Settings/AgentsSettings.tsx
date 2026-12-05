@@ -380,7 +380,8 @@ const SettingsForm = ({ agent, global, builtin, agentData, readOnly, addAlert }:
       <div ref={announcerRef} aria-live="polite" className="sr-only" />
       <fieldset disabled={readOnly || saving} className="lp-as-grid">
         {groups.map((g) => {
-          const fields = g.fields.filter((f) => !agentMode || !f.os || f.os === os);
+          // macOS agents (2.7.0) take the Linux shell/interpreter/start-folder defaults, as the backend does.
+          const fields = g.fields.filter((f) => !agentMode || !f.os || f.os === (os === 'macos' ? 'linux' : os));
           return (
             <fieldset key={g.id} className="lp-as-group">
               <legend>{g.title} <code>{g.action}</code></legend>
@@ -530,7 +531,7 @@ const AgentsSettings = ({ addAlert }: { addAlert: (msg: string, type: string) =>
             <option value="global">All agents (global defaults)</option>
             {agents.map((a) => (
               <option key={a.id} value={a.id}>
-                {a.name} ({a.os === 'windows' ? 'Windows' : 'Linux'}){withOverrides.has(a.id) ? ' · has overrides' : ''}
+                {a.name} ({a.os === 'windows' ? 'Windows' : a.os === 'macos' ? 'macOS' : 'Linux'}){withOverrides.has(a.id) ? ' · has overrides' : ''}
               </option>
             ))}
           </select>

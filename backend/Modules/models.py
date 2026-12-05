@@ -21,6 +21,26 @@ class ExtraNic(BaseModel):
     bridge: str = "vmbr0"
     model: str = "virtio"
 
+class UnattendedOptions(BaseModel):
+    """Unattended OS install (ISO mode): answers for the installer. Validated in services/autoinstall_pure.py."""
+    enabled: bool = True
+    hostname: Optional[str] = None       # default: from the VM name
+    username: Optional[str] = None       # Linux: required; Windows: default Administrator
+    password: Optional[str] = None
+    ssh_key: Optional[str] = None        # one OpenSSH public key per line (Linux)
+    locale: Optional[str] = None         # en_US.UTF-8
+    timezone: Optional[str] = None       # Etc/UTC
+    keyboard: Optional[str] = None       # us
+    windows_edition: Optional[str] = None
+    product_key: Optional[str] = None
+    rdp: Optional[bool] = True           # Windows: turn on Remote Desktop
+
+    def __repr__(self) -> str:
+        fields = self.model_dump(exclude={"password", "product_key"})
+        return f"UnattendedOptions({fields!r}, password={'***' if self.password else None})"
+
+    __str__ = __repr__
+
 class VMCreateRequest(BaseModel):
     name: str
     cpus: int
@@ -40,9 +60,12 @@ class VMCreateRequest(BaseModel):
     password: Optional[str] = None
     ssh_key: Optional[str] = None
     user_data: Optional[str] = None  # written as a vendor-data snippet when SNIPPETS_PATH is set
+    # Unattended install (ISO mode only)
+    unattended: Optional[UnattendedOptions] = None
 
     def __repr__(self) -> str:  # never log the password or the script body (it may hold secrets)
-        fields = self.model_dump(exclude={"password", "user_data"})
+        fields = self.model_dump(exclude={"password": True, "user_data": True,
+                                          "unattended": {"password": True, "product_key": True}})
         return (f"VMCreateRequest({fields!r}, password={'***' if self.password else None}, "
                 f"user_data={f'<{len(self.user_data)} chars>' if self.user_data else None})")
 

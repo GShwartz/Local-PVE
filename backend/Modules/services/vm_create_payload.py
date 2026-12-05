@@ -12,6 +12,7 @@ import os
 import re
 
 from Modules.models import VMCreateRequest
+from .os_catalog import match_file
 
 
 class PayloadError(ValueError):
@@ -46,12 +47,13 @@ def normalize_bus(label: str) -> str:
 class _SlotAllocator:
     """Hands out scsi0, scsi1, ... per bus, skipping reserved slots."""
 
-    def __init__(self) -> None:
+    def __init__(self, reserved: Optional[set] = None) -> None:
         self._next: Dict[str, int] = {}
+        self._reserved = set(_RESERVED_SLOTS) | set(reserved or ())
 
     def take(self, bus: str) -> str:
         idx = self._next.get(bus, 0)
-        while f"{bus}{idx}" in _RESERVED_SLOTS:
+        while f"{bus}{idx}" in self._reserved:
             idx += 1
         if idx > _BUS_MAX_INDEX[bus]:
             raise PayloadError(f"Too many disks on the {bus.upper()} controller (max {_BUS_MAX_INDEX[bus] + 1}).")
@@ -136,6 +138,9 @@ def resolve_cloud_image(source: str) -> CloudImage:
 
 # ── ISO ──────────────────────────────────────────────────────────────────────
 
+_IMPORT_VOLID = re.compile(r"^[A-Za-z0-9][A-Za-z0-9_.-]*:import/[A-Za-z0-9][A-Za-z0-9_.-]*$")
+_OSTYPES = {"other", "wxp", "w2k", "w2k3", "w2k8", "wvista", "win7", "win8", "win10", "win11", "l24", "l26", "solaris"}
+
 _ISO_VOLID = re.compile(r"^[A-Za-z0-9][A-Za-z0-9_.-]*:iso/[^,;=\s/\\]+\.iso$", re.IGNORECASE)
 _ISO_NAME = re.compile(r"^[^,;=\s/\\:]+\.iso$", re.IGNORECASE)
 
@@ -154,8 +159,18 @@ def resolve_iso_volid(source: str) -> str:
 
 
 def iso_ostype(volid: str) -> str:
-    # 'win11' covers Windows 11 / Server 2022 / 2025 in Proxmox.
-    return "win11" if "win" in volid.split("/", 1)[-1].lower() else "l26"
+    """Proxmox ostype from the OS catalog (backend/helpers/autoinstall/catalog.json); unknown files keep the old
+    guess ('win11' covers Windows 11 / Server 2022 / 2025 in Proxmox)."""
+    name = volid.split("/", 1)[-1]
+    hit = match_file(name, "iso")
+    if hit and hit.role == "os" and hit.family not in ("other",):
+        return hit.ostype
+    return "win11" if "win" in name.lower() else "l26"
+
+
+# Second CD drives for an unattended install (ide2 stays the install ISO).
+SEED_SLOT = "ide3"          # the generated seed CD (cidata / OEMDRV / autounattend)
+VIRTIO_SLOT = "sata5"       # the virtio-win driver ISO for Windows
 
 
 # ── Payload ──────────────────────────────────────────────────────────────────
@@ -181,11 +196,23 @@ class CreatePlan:
     start_after: bool = False         # cloud mode: start after the disk is resized
 
 
-def build_create_payload(req: VMCreateRequest, vmid: int, snippet_volid: Optional[str] = None) -> CreatePlan:
+def build_create_payload(req: VMCreateRequest, vmid: int, snippet_volid: Optional[str] = None, *,
+                         seed_volid: Optional[str] = None, virtio_volid: Optional[str] = None,
+                         ostype: Optional[str] = None, cloud_volid: Optional[str] = None,
+                         force_start: bool = False, description: Optional[str] = None) -> CreatePlan:
     """
     Build the Proxmox create payload. `snippet_volid` (e.g. 'vms:snippets/lpve-123-vendor.yaml') is
     passed only when the custom Cloud-Init script was written to the shared snippets folder.
+
+    Unattended ISO installs add `seed_volid` (the generated seed CD, on ide3), optionally `virtio_volid`
+    (virtio-win for Windows, on sata5), the catalog's `ostype` and `force_start` (the installer must boot now).
+    `cloud_volid` overrides the default '<storage>:import/<id>.qcow2' with the file actually staged on the node.
     """
+    reserved = set()
+    if seed_volid:
+        reserved.add(SEED_SLOT)
+    if virtio_volid:
+        reserved.add(VIRTIO_SLOT)
     mode = (req.create_mode or "qcow2").strip().lower()
     if mode not in ("qcow2", "iso"):
         raise PayloadError(f"Unknown create_mode '{req.create_mode}'. Use 'qcow2' or 'iso'.")
@@ -195,7 +222,7 @@ def build_create_payload(req: VMCreateRequest, vmid: int, snippet_volid: Optiona
     if req.serial0 not in (None, "", "socket"):
         raise PayloadError("serial0 only supports 'socket'.")
 
-    slots = _SlotAllocator()
+    slots = _SlotAllocator(reserved)
     main_bus = normalize_bus(req.disk_controller)
     boot_disk = slots.take(main_bus)
     uses_scsi = main_bus == "scsi"
@@ -213,13 +240,22 @@ def build_create_payload(req: VMCreateRequest, vmid: int, snippet_volid: Optiona
         iso = resolve_iso_volid(req.source)
         data[boot_disk] = f"{DEFAULT_STORAGE}:{disk_gb}{_disk_opts(main_bus)}"
         data["ide2"] = f"{iso},media=cdrom"
-        data["ostype"] = iso_ostype(iso)
+        data["ostype"] = ostype or iso_ostype(iso)
+        if ostype and ostype not in _OSTYPES:
+            raise PayloadError(f"Unknown ostype '{ostype}'.")
+        if seed_volid:
+            data[SEED_SLOT] = f"{resolve_iso_volid(seed_volid)},media=cdrom"
+        if virtio_volid:
+            data[VIRTIO_SLOT] = f"{resolve_iso_volid(virtio_volid)},media=cdrom"
         # Blank disk first: the firmware falls through to the CD-ROM until an OS is installed.
         boot_order = [boot_disk, "ide2"]
     else:
         image = resolve_cloud_image(req.source)
         # Size 0 + import-from copies the image; the service grows it to disk_gb afterwards.
-        data[boot_disk] = f"{DEFAULT_STORAGE}:0,import-from={cloud_image_volid(image.id)}{_disk_opts(main_bus)}"
+        src = cloud_volid or cloud_image_volid(image.id)
+        if not _IMPORT_VOLID.match(src):
+            raise PayloadError(f"Invalid cloud image volume '{src}'.")
+        data[boot_disk] = f"{DEFAULT_STORAGE}:0,import-from={src}{_disk_opts(main_bus)}"
         data["ostype"] = image.ostype
         data["ide2"] = f"{DEFAULT_STORAGE}:cloudinit"
         data["serial0"] = "socket"   # many cloud images expect a serial console
@@ -271,9 +307,12 @@ def build_create_payload(req: VMCreateRequest, vmid: int, snippet_volid: Optiona
             data["cicustom"] = f"vendor={snippet_volid}"
         start_after = bool(req.start)
     else:
-        if req.start:
+        if req.start or force_start:
             data["start"] = 1
         start_after = False
+
+    if description:
+        data["description"] = description[:8000]
 
     return CreatePlan(
         data=data, mode=mode, boot_disk=boot_disk, disk_size_gb=disk_gb,

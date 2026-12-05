@@ -10,12 +10,14 @@ import api from '../../api';
 
 // ── Types ─────────────────────────────────────────────────────────────────────
 
-export type AgentOs = 'windows' | 'linux';
+export type AgentOs = 'windows' | 'linux' | 'macos'; // macos: agent 2.7.0
 
 export interface AgentVmLink {
   node: string;
   vmid: number;
   name: string;
+  /** How the backend linked it: a NIC MAC, or (fallback) the guest agent's IPv4s. */
+  match?: 'mac' | 'ip';
 }
 
 /** The agent's last `hello` frame (§3.1), returned by GET /agents/{id} as `info`. */
@@ -54,6 +56,8 @@ export interface Agent {
   /** How the agent is installed: the single exe, or the Python package (installer scripts). */
   packaging?: 'exe' | 'source';
   vm: AgentVmLink | null;
+  /** Hypervisor judged from the MAC vendor prefix ('VMware', 'Proxmox', 'Hyper-V', …), null for none. */
+  virt?: string | null;
 }
 
 export interface AgentDetail extends Agent {
@@ -222,6 +226,8 @@ export interface InstallInfo {
   token_placeholder?: string;
   windows_command: string;
   linux_command: string;
+  /** install-macos.sh (backend with macOS support; older backends don't send it). */
+  macos_command?: string;
   /** The single-exe build (no Python on the machine): download URL, a PowerShell one-liner, and the
    *  arguments for running the downloaded exe by hand. `windows_exe` is null until the server has a build. */
   windows_exe_command?: string;

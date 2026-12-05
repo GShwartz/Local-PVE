@@ -135,7 +135,7 @@ const AgentsPage = ({ addAlert }: { addAlert: (msg: string, type: string) => voi
       <div>
         <h2 className="text-xl font-bold text-gray-900">Agents</h2>
         <p className="text-sm text-gray-500 mt-0.5">
-          Install the Local-PVE agent on Windows or Linux machines to manage them from the dashboard (Dashboard → Agents).
+          Install the Local-PVE agent on Windows, Linux or macOS machines to manage them from the dashboard (Dashboard → Agents).
         </p>
       </div>
 
@@ -265,6 +265,10 @@ const AgentsPage = ({ addAlert }: { addAlert: (msg: string, type: string) => voi
                 command={fillToken(install.data.windows_command, freshToken, install.data.token_placeholder)} />
               <CommandBlock id={`${uid}-lin`} label="Linux (as root)"
                 command={fillToken(install.data.linux_command, freshToken, install.data.token_placeholder)} />
+              {install.data.macos_command && (
+                <CommandBlock id={`${uid}-mac`} label="macOS (Terminal; asks for your password; needs Python 3.11+ from python.org or Homebrew)"
+                  command={fillToken(install.data.macos_command, freshToken, install.data.token_placeholder)} />
+              )}
               {!freshToken && (
                 <p className="text-xs text-gray-500">
                   Replace <code>{install.data.token_placeholder ?? '<TOKEN>'}</code> with a token, or create one and the commands fill it in.

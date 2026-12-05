@@ -10,7 +10,8 @@ import { agentLabel, hasCap } from '../agentUtils';
 import { useAgentRunner } from '../useAgentJob';
 import { useAgentDefaults, useDefaulted } from '../agentSettingsApi';
 import {
-  CardButton, CardHead, ErrorNote, InfoLine, Loading, OfflineNote, ReloadButton, readError, useAgentRead, type AgentCardProps,
+  CardButton, CardHead, ErrorNote, HelpList, HelpP, InfoLine, Loading, OfflineNote, ReloadButton, readError, useAgentRead,
+  type AgentCardProps,
 } from './common';
 
 const YesNo = ({ on, yes = 'Yes', no = 'No' }: { on: boolean; yes?: string; no?: string }) => (
@@ -62,6 +63,16 @@ const RdpCard = ({ agent, isAdmin, addAlert }: AgentCardProps) => {
   return (
     <section aria-labelledby={titleId} className="w-full text-left">
       <CardHead id={titleId} title="Windows RDP settings"
+        help={<>
+          <HelpP>Whether this machine accepts Remote Desktop connections, who may connect, and who is signed in (<code>rdp.status</code>).</HelpP>
+          <HelpList items={[
+            <><strong>Allow Remote Desktop</strong> on (<code>rdp.enable</code>) turns on Remote Desktop and opens Windows Firewall's "Remote Desktop" rules for every network profile. "Also allow" adds the signed-in user to the Remote Desktop Users group.</>,
+            'Turning it off (asks first) refuses new connections and closes those firewall rules; people connected now may be disconnected.',
+            <><strong>Open remote desktop</strong> opens a browser viewer in a new tab, through the agent's own connection (no firewall rule needed). You sign in with a Windows account each time; nothing is stored. It is refused while someone else is actively using the machine.</>,
+            'Changes apply at once and are made as SYSTEM in the registry and firewall.',
+          ]} />
+          <HelpP>Default for "Also allow": Settings → Agents.</HelpP>
+        </>}
         badge={s && (
           <span className={`px-2 py-0.5 rounded-full text-xs font-semibold ${s.enabled ? 'bg-emerald-100 text-emerald-800' : 'bg-gray-200 text-gray-700'}`}>
             {s.enabled ? 'On' : 'Off'}
@@ -72,7 +83,8 @@ const RdpCard = ({ agent, isAdmin, addAlert }: AgentCardProps) => {
 
       {canOpen && (
         <div className="mb-3">
-          <CardButton onClick={() => openDesktop({ kind: 'agent', agent_id: agent.id, name: agentLabel(agent) })}>
+          <CardButton onClick={() => openDesktop({ kind: 'agent', agent_id: agent.id, name: agentLabel(agent) })}
+            title="Open this machine's desktop in a new browser tab (asks for a Windows sign-in)">
             <MonitorSmartphone size={14} aria-hidden="true" /> Open remote desktop
           </CardButton>
         </div>
@@ -88,7 +100,8 @@ const RdpCard = ({ agent, isAdmin, addAlert }: AgentCardProps) => {
               <Switch label="Allow Remote Desktop" checked={s.enabled} busy={busy.has('rdp')}
                 onChange={(on) => { if (on) void setEnabled(true); else setConfirmOff(true); }} />
               {!s.enabled && s.current_user && (
-                <label htmlFor={`${uid}-cu`} className="flex items-center gap-2 text-xs text-gray-600">
+                <label htmlFor={`${uid}-cu`} className="flex items-center gap-2 text-xs text-gray-600"
+                  title="When turning Remote Desktop on, also add this user to the Remote Desktop Users group">
                   <input id={`${uid}-cu`} type="checkbox" checked={includeUser} onChange={(e) => setIncludeUser(e.target.checked)} />
                   Also allow {s.current_user}
                 </label>

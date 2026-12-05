@@ -17,7 +17,8 @@ import psutil
 log = logging.getLogger(__name__)
 
 IS_WINDOWS = sys.platform == "win32"
-OS_KEY = "windows" if IS_WINDOWS else "linux"
+IS_MACOS = sys.platform == "darwin"
+OS_KEY = "windows" if IS_WINDOWS else "macos" if IS_MACOS else "linux"
 
 _MAC_HEX = re.compile(r"^[0-9a-f]{12}$")
 
@@ -52,9 +53,13 @@ def usable_ip(addr: str) -> str | None:
 
 
 def collect_network(
-    if_addrs: dict[str, list[Any]] | None = None, if_stats: dict[str, Any] | None = None
+    if_addrs: dict[str, list[Any]] | None = None, if_stats: dict[str, Any] | None = None,
+    skip: Any = None,
 ) -> tuple[list[str], list[str]]:
-    """(macs, ips) of interfaces that are up; IPv4 first."""
+    """(macs, ips) of interfaces that are up; IPv4 first. ``skip(name)`` drops interfaces (macOS default: AirDrop,
+    VPN tunnels and the other virtual ones, whose MACs would only confuse VM matching)."""
+    if skip is None and IS_MACOS:
+        from .macos_pure import skip_interface as skip
     if_addrs = psutil.net_if_addrs() if if_addrs is None else if_addrs
     if if_stats is None:
         try:
@@ -66,6 +71,8 @@ def collect_network(
     v4: list[str] = []
     v6: list[str] = []
     for name, addrs in if_addrs.items():
+        if skip is not None and skip(name):
+            continue
         stats = if_stats.get(name)
         if stats is not None and not getattr(stats, "isup", True):
             continue
@@ -124,6 +131,11 @@ def _windows_os_name() -> str:
 def os_name_version() -> tuple[str, str]:
     if IS_WINDOWS:
         return _windows_os_name(), platform.version()
+    if IS_MACOS:
+        from . import macos_pure
+
+        version = platform.mac_ver()[0]
+        return macos_pure.macos_name(version), version or platform.release()
     try:
         with open("/etc/os-release", encoding="utf-8") as fh:
             rel = parse_os_release(fh.read())
@@ -144,6 +156,10 @@ def cpu_model() -> str:
                 return str(winreg.QueryValueEx(key, "ProcessorNameString")[0]).strip()
         except OSError:
             return platform.processor()
+    if IS_MACOS:
+        from . import macos_pure
+
+        return macos_pure.sysctl("machdep.cpu.brand_string") or platform.processor() or platform.machine()
     try:
         with open("/proc/cpuinfo", encoding="utf-8") as fh:
             for line in fh:
@@ -202,6 +218,11 @@ def current_user() -> str | None:
             log.debug("console user lookup failed: %s", exc)
         users = logged_in_users()
         return users[0]["name"] if users else None
+    if IS_MACOS:
+        from . import macos_pure
+
+        user = macos_pure.console_user()
+        return user[0] if user else None
     return pick_linux_console_user(logged_in_users())
 
 

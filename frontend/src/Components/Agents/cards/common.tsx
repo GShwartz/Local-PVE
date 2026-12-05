@@ -2,10 +2,12 @@ import type { ReactNode } from 'react';
 import { useQuery } from '@tanstack/react-query';
 import { RefreshCw, WifiOff } from 'lucide-react';
 import styles from '../../../CSS/ExpandedArea.module.css';
+import HelpTip from '../../common/HelpTip';
 import { Spinner } from '../../TableComponents/ExpandedRow/Firewall/FirewallControls';
 import { agentActionKey, agentErrorText, runActionResult, type Agent } from '../agentsApi';
 
 export { Spinner };
+export { HelpP, HelpList } from '../../common/HelpTip';
 
 export interface AgentCardProps {
   agent: Agent;
@@ -13,13 +15,17 @@ export interface AgentCardProps {
   addAlert: (msg: string, type: string) => void;
 }
 
-/** A card's header: title (an h5, like the VM cards), optional badge and controls on the right. */
+/**
+ * A card's header: title (an h5, like the VM cards), an optional "i" help button (HelpTip: what the
+ * card does, where and as whom it runs, side effects), optional badge and controls on the right.
+ */
 export const CardHead = ({
-  id, title, badge, children,
-}: { id: string; title: string; badge?: ReactNode; children?: ReactNode }) => (
+  id, title, badge, help, children,
+}: { id: string; title: string; badge?: ReactNode; help?: ReactNode; children?: ReactNode }) => (
   <div className={styles.cardHeader}>
     <div className="flex items-center gap-2 flex-wrap min-w-0">
       <h5 id={id} className={styles.cardTitle}>{title}</h5>
+      {help && <HelpTip label={title}>{help}</HelpTip>}
       {badge}
     </div>
     {children && <div className="flex items-center gap-2 flex-wrap justify-end">{children}</div>}

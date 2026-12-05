@@ -3,14 +3,21 @@ import { Eraser, Play, Square } from 'lucide-react';
 import { uploadAgentFile, type Interpreter, type ShellResult } from '../agentsApi';
 import { useAgentJob, jobStateError } from '../useAgentJob';
 import { useAgentDefaults, useDefaulted, withValue } from '../agentSettingsApi';
-import { CardButton, CardHead, ErrorNote, OfflineNote, Spinner, type AgentCardProps } from './common';
+import {
+  CardButton, CardHead, ErrorNote, HelpList, HelpP, OfflineNote, Spinner, type AgentCardProps,
+} from './common';
 
-const INTERPRETERS: Record<'windows' | 'linux', { id: Interpreter; label: string }[]> = {
+/** The agent's interpreters; zsh is macOS only (agent 2.7.0). */
+type Interp = Interpreter | 'zsh';
+
+const INTERPRETERS: Record<'windows' | 'linux' | 'macos', { id: Interp; label: string }[]> = {
   windows: [{ id: 'powershell', label: 'PowerShell' }, { id: 'cmd', label: 'Batch (cmd)' }, { id: 'python', label: 'Python' }],
   linux: [{ id: 'bash', label: 'bash' }, { id: 'sh', label: 'sh' }, { id: 'python', label: 'Python' }],
+  macos: [{ id: 'zsh', label: 'zsh' }, { id: 'bash', label: 'bash' }, { id: 'sh', label: 'sh' }, { id: 'python', label: 'Python' }],
 };
 
-const PLACEHOLDER: Record<Interpreter, string> = {
+const PLACEHOLDER: Record<Interp, string> = {
+  zsh: '#!/bin/zsh\necho "Hello, $1"',
   powershell: 'param($Name = "world")\nWrite-Output "Hello, $Name"',
   cmd: '@echo off\necho Hello %1',
   bash: '#!/usr/bin/env bash\necho "Hello, $1"',
@@ -25,11 +32,13 @@ const PLACEHOLDER: Record<Interpreter, string> = {
  */
 const ScriptCard = ({ agent, isAdmin }: AgentCardProps) => {
   const uid = useId();
-  const interps = INTERPRETERS[agent.os === 'windows' ? 'windows' : 'linux'];
-  // Pre-filled from Settings → Agents (per-agent override, else global).
+  const mac = agent.os === 'macos';
+  const interps = INTERPRETERS[agent.os === 'windows' ? 'windows' : mac ? 'macos' : 'linux'];
+  // Pre-filled from Settings → Agents (per-agent override, else global). A Mac starts in zsh (Settings has no macOS
+  // field; it would give the Linux default, bash).
   const { defaults } = useAgentDefaults(agent.id, isAdmin);
-  const [interp, setInterp] = useDefaulted<Interpreter>(
-    defaults?.script[agent.os === 'windows' ? 'windows_interpreter' : 'linux_interpreter'], interps[0].id);
+  const [interp, setInterp] = useDefaulted<Interp>(
+    mac ? undefined : defaults?.script[agent.os === 'windows' ? 'windows_interpreter' : 'linux_interpreter'], interps[0].id);
   const [body, setBody] = useState('');
   const [args, setArgs] = useState('');
   const [timeout, setTimeoutS] = useDefaulted<number>(defaults?.script.timeout_s, 300);
@@ -41,6 +50,8 @@ const ScriptCard = ({ agent, isAdmin }: AgentCardProps) => {
   const titleId = `ag-script-${agent.id}`;
   const can = isAdmin && agent.online;
   const busy = running || uploading;
+  const win = agent.os === 'windows';
+  const runsAs = win ? 'SYSTEM' : 'root';
 
   useLayoutEffect(() => {
     const el = outRef.current;
@@ -78,20 +89,35 @@ const ScriptCard = ({ agent, isAdmin }: AgentCardProps) => {
   return (
     <section aria-labelledby={titleId} className="w-full text-left">
       <CardHead id={titleId} title="Run a script"
-        badge={<span className="text-xs text-gray-500">Runs as {agent.os === 'windows' ? 'SYSTEM' : 'root'}</span>} />
+        help={<>
+          <HelpP>Sends the script to this machine and runs it with the agent's <code>script.run</code> action, streaming its output here.</HelpP>
+          <HelpList items={[
+            'The text is uploaded to the Local-PVE server; the agent downloads it (checked by its SHA-256), runs it from a temporary folder and deletes it afterwards.',
+            win
+              ? <>Runs as <strong>SYSTEM</strong> in the background session: no window on the user's screen, no keyboard input, and the user isn't told.</>
+              : <>Runs as <strong>root</strong> (the account the agent service runs as), with no keyboard input.</>,
+            mac
+              ? "Arguments are split on spaces; quote one that contains spaces. Python scripts run with the agent's own Python."
+              : 'Arguments are split on spaces; quote one that contains spaces. Python scripts need Python installed on the machine (found on its PATH).',
+            'Time limit stops the script if it is still running; Cancel stops it now.',
+          ]} />
+          <HelpP>Default interpreter and time limit: Settings → Agents.</HelpP>
+        </>} />
       {!agent.online && <div className="mb-3"><OfflineNote what="Scripts" /></div>}
 
       <form onSubmit={(e) => { e.preventDefault(); void submit(); }} className="space-y-2">
         <fieldset disabled={!can || busy} className="space-y-2">
           <div className="flex flex-wrap items-end gap-3">
-            <label className="flex items-center gap-2 text-xs text-gray-600">
+            <label className="flex items-center gap-2 text-xs text-gray-600"
+              title="The program that runs the script (it is saved with the matching extension: .ps1, .bat, .sh, .zsh or .py)">
               Interpreter
-              <select value={interp} onChange={(e) => setInterp(e.target.value as Interpreter)}
+              <select value={interp} onChange={(e) => setInterp(e.target.value as Interp)}
                 className="px-2 py-1 text-xs border border-gray-300 rounded-md">
                 {interps.map((i) => <option key={i.id} value={i.id}>{i.label}</option>)}
               </select>
             </label>
-            <label className="flex items-center gap-2 text-xs text-gray-600">
+            <label className="flex items-center gap-2 text-xs text-gray-600"
+              title="The script is stopped if it is still running after this long">
               Time limit
               <select value={timeout} onChange={(e) => setTimeoutS(Number(e.target.value))}
                 className="px-2 py-1 text-xs border border-gray-300 rounded-md">
@@ -103,7 +129,8 @@ const ScriptCard = ({ agent, isAdmin }: AgentCardProps) => {
           <textarea id={`${uid}-body`} value={body} onChange={(e) => setBody(e.target.value)} rows={6}
             spellCheck={false} autoCapitalize="off" autoComplete="off" placeholder={PLACEHOLDER[interp]}
             className="w-full px-3 py-2 font-mono text-sm border border-gray-300 rounded-lg resize-y focus:outline-none focus:ring-2 focus:ring-blue-500/30 focus:border-blue-500" />
-          <label className="block text-xs text-gray-600">
+          <label className="block text-xs text-gray-600"
+            title="Passed to the script after its path; split on spaces, quote an argument that contains spaces">
             Arguments (flags)
             <input value={args} onChange={(e) => setArgs(e.target.value)} placeholder='e.g. --verbose "C:\\path with space"'
               className="mt-1 w-full px-3 py-1.5 font-mono text-sm border border-gray-300 rounded-lg focus:outline-none focus:ring-2 focus:ring-blue-500/30 focus:border-blue-500" />
@@ -112,17 +139,21 @@ const ScriptCard = ({ agent, isAdmin }: AgentCardProps) => {
 
         <div className="flex flex-wrap items-center gap-2">
           {running ? (
-            <CardButton tone="red" onClick={() => void job.cancel()} disabled={state.cancelling || !state.jobId} busy={state.cancelling}>
+            <CardButton tone="red" onClick={() => void job.cancel()} disabled={state.cancelling || !state.jobId} busy={state.cancelling}
+              title="Ask the agent to stop the running script now">
               <Square size={13} aria-hidden="true" /> Cancel
             </CardButton>
           ) : (
-            <CardButton type="submit" disabled={!can || busy || !body.trim()} busy={uploading}>
+            <CardButton type="submit" disabled={!can || busy || !body.trim()} busy={uploading}
+              title={`Upload the script and run it on ${agent.name || agent.hostname} as ${runsAs}`}>
               <Play size={13} aria-hidden="true" /> Run script
             </CardButton>
           )}
-          <CardButton tone="gray" onClick={() => { job.reset(); setUploadErr(null); }} disabled={busy || state.phase === 'idle'}>
+          <CardButton tone="gray" onClick={() => { job.reset(); setUploadErr(null); }} disabled={busy || state.phase === 'idle'}
+            title="Clear the output shown here (nothing changes on the machine)">
             <Eraser size={13} aria-hidden="true" /> Clear
           </CardButton>
+          <span className="text-xs text-gray-500">Runs as {runsAs}.</span>
         </div>
       </form>
 

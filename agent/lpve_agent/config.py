@@ -17,6 +17,7 @@ from urllib.parse import urlsplit, urlunsplit
 log = logging.getLogger(__name__)
 
 IS_WINDOWS = sys.platform == "win32"
+IS_MACOS = sys.platform == "darwin"
 
 SYSTEM_SID = "S-1-5-18"
 ADMINISTRATORS_SID = "S-1-5-32-544"
@@ -30,6 +31,8 @@ def data_dir() -> Path:
     """Machine-wide data directory (config, log, downloads)."""
     if IS_WINDOWS:
         return Path(os.environ.get("ProgramData", r"C:\ProgramData")) / "LocalPVE-Agent"
+    if IS_MACOS:
+        return Path("/Library/Application Support/LocalPVE-Agent")
     return Path("/etc/lpve-agent")
 
 
@@ -53,6 +56,8 @@ def default_config_path() -> Path:
 def default_log_path() -> Path:
     if IS_WINDOWS:
         return data_dir() / "agent.log"
+    if IS_MACOS:  # shows up in Console.app under Log Reports
+        return Path("/Library/Logs/LocalPVE-Agent/agent.log")
     return Path("/var/log/lpve-agent.log")
 
 
@@ -61,6 +66,8 @@ def user_log_path() -> Path:
     if IS_WINDOWS:
         base = Path(os.environ.get("LOCALAPPDATA", Path.home() / "AppData" / "Local"))
         return base / "LocalPVE-Agent" / "agent.log"
+    if IS_MACOS:
+        return Path.home() / "Library" / "Logs" / "LocalPVE-Agent" / "agent.log"
     base = Path(os.environ.get("XDG_STATE_HOME", Path.home() / ".local" / "state"))
     return base / "lpve-agent" / "agent.log"
 

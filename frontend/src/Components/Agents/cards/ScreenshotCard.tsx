@@ -2,7 +2,9 @@ import { useEffect, useMemo, useRef, useState } from 'react';
 import { Camera, Download, Maximize2, X } from 'lucide-react';
 import type { ScreenshotResult } from '../agentsApi';
 import { jobStateError, useAgentJob } from '../useAgentJob';
-import { CardButton, CardHead, ErrorNote, OfflineNote, Spinner, type AgentCardProps } from './common';
+import {
+  CardButton, CardHead, ErrorNote, HelpList, HelpP, OfflineNote, Spinner, type AgentCardProps,
+} from './common';
 
 const b64ToBlob = (b64: string, mime: string) => {
   const bin = atob(b64);
@@ -16,9 +18,10 @@ const b64ToBlob = (b64: string, mime: string) => {
  * full size in a modal dialog; "Download" saves the PNG. The busy state follows the job.
  */
 const ScreenshotCard = ({ agent, isAdmin }: AgentCardProps) => {
-  const job = useAgentJob<ScreenshotResult>(agent.id);
+  // macOS (agent 2.7.0) adds `warning` when Screen Recording permission looks missing (the image may be wallpaper only).
+  const job = useAgentJob<ScreenshotResult & { warning?: string }>(agent.id);
   const { state, running } = job;
-  const [shot, setShot] = useState<{ url: string; width: number; height: number; at: Date; mime: string } | null>(null);
+  const [shot, setShot] = useState<{ url: string; width: number; height: number; at: Date; mime: string; warning?: string } | null>(null);
   const [viewing, setViewing] = useState(false);
   const dialogRef = useRef<HTMLDialogElement>(null);
   const titleId = `ag-shot-${agent.id}`;
@@ -33,7 +36,7 @@ const ScreenshotCard = ({ agent, isAdmin }: AgentCardProps) => {
     const url = URL.createObjectURL(b64ToBlob(r.data_b64, r.mime || 'image/png'));
     if (urlRef.current) URL.revokeObjectURL(urlRef.current);
     urlRef.current = url;
-    setShot({ url, width: r.width, height: r.height, at: new Date(), mime: r.mime || 'image/png' });
+    setShot({ url, width: r.width, height: r.height, at: new Date(), mime: r.mime || 'image/png', warning: r.warning });
   }, [state.phase, state.result]);
   useEffect(() => () => { if (urlRef.current) URL.revokeObjectURL(urlRef.current); }, []);
 
@@ -54,10 +57,26 @@ const ScreenshotCard = ({ agent, isAdmin }: AgentCardProps) => {
 
   return (
     <section aria-labelledby={titleId} className="w-full text-left">
-      <CardHead id={titleId} title="Screenshot">
+      <CardHead id={titleId} title="Screenshot"
+        help={<>
+          <HelpP>Takes a picture of what is on the machine's screen right now (the agent's <code>screenshot</code> action). The user isn't told.</HelpP>
+          <HelpList items={agent.os === 'windows' ? [
+            'Captures the active user session, including a Remote Desktop session, through a helper started in that session.',
+            'With nobody signed in, or at the lock, sign-in or UAC screen, it captures that screen as SYSTEM instead.',
+            'The picture comes through the server to your browser only. Download saves the PNG on your computer.',
+          ] : agent.os === 'macos' ? [
+            'Captures the screen of the user signed in at the Mac (screencapture in their session). At the login window, with nobody signed in, it answers that nobody is signed in.',
+            <>macOS needs the <strong>Screen Recording</strong> permission for the agent's Python (System Settings → Privacy &amp; Security → Screen Recording; the installer prints the path). Without it the picture may show only the wallpaper, and a warning appears here.</>,
+            'The picture comes through the server to your browser only. Download saves the PNG on your computer.',
+          ] : [
+            'Works only when the machine has a graphical display; a headless server answers "not supported".',
+            'The picture comes through the server to your browser only. Download saves the PNG on your computer.',
+          ]} />
+          <HelpP>Which monitor (primary or all): Settings → Agents.</HelpP>
+        </>}>
         {isAdmin && (
           <CardButton onClick={() => void job.start('screenshot', { format: 'png' } /* monitor: Settings → Agents */, { waitS: 25, streamOutput: false })}
-            disabled={!can || running} busy={running}>
+            disabled={!can || running} busy={running} title="Capture the machine's screen now">
             {!running && <Camera size={13} aria-hidden="true" />} {running ? 'Capturing…' : shot ? 'Take another' : 'Take screenshot'}
           </CardButton>
         )}
@@ -65,6 +84,9 @@ const ScreenshotCard = ({ agent, isAdmin }: AgentCardProps) => {
 
       {!agent.online && <OfflineNote what="Screenshots" />}
       {err && <ErrorNote>{err}</ErrorNote>}
+      {shot?.warning && (
+        <p className="mb-2 text-sm text-amber-800 bg-amber-50 border border-amber-200 rounded-lg px-3 py-2" role="note">{shot.warning}</p>
+      )}
       <p role="status" className="sr-only">{running ? 'Capturing the screen…' : shot && state.phase === 'ok' ? 'Screenshot taken.' : ''}</p>
 
       {shot ? (
@@ -76,8 +98,8 @@ const ScreenshotCard = ({ agent, isAdmin }: AgentCardProps) => {
           <figcaption className="flex flex-wrap items-center justify-between gap-2 mt-2 text-xs text-gray-500">
             <span>{shot.width} × {shot.height} · {shot.at.toLocaleTimeString()}</span>
             <span className="flex gap-2">
-              <CardButton tone="gray" onClick={() => setViewing(true)}><Maximize2 size={13} aria-hidden="true" /> View</CardButton>
-              <a href={shot.url} download={fileName}
+              <CardButton tone="gray" onClick={() => setViewing(true)} title="Open the screenshot full size (Esc closes)"><Maximize2 size={13} aria-hidden="true" /> View</CardButton>
+              <a href={shot.url} download={fileName} title={`Save ${fileName} on this computer`}
                 className="inline-flex items-center gap-1.5 h-8 px-3 rounded-lg text-xs font-semibold border border-gray-300 text-gray-700 hover:bg-gray-100">
                 <Download size={13} aria-hidden="true" /> Download
               </a>

@@ -128,8 +128,9 @@ def test_shell_invocations():
     assert line == 'cmd.exe /d /s /c "echo "x" & ver"'
     assert procs.shell_invocation("bash", "echo $HOME")[0] == ["bash", "-c", "echo $HOME"]
     assert procs.shell_invocation("sh", "id")[0] == ["/bin/sh", "-c", "id"]
+    assert procs.shell_invocation("zsh", "print -r x")[0] == ["/bin/zsh", "-c", "print -r x"]  # macOS (2.7.0)
     with pytest.raises(ActionError):
-        procs.shell_invocation("zsh", "x")
+        procs.shell_invocation("fish", "x")
 
 
 def py_argv(code: str) -> list[str]:

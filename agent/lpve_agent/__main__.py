@@ -22,7 +22,19 @@ from .logsetup import register_secret, setup_logging
 from .runtime import EXE_NAME, FROZEN, exe_install_dir, running_exe
 
 IS_WINDOWS = sys.platform == "win32"
+IS_MACOS = sys.platform == "darwin"
 log = logging.getLogger("lpve_agent")
+
+
+def _service_module():
+    """The service wrapper for this OS: Windows service, launchd LaunchDaemon (macOS) or systemd unit."""
+    if IS_WINDOWS:
+        from . import service_windows as svc
+    elif IS_MACOS:
+        from . import service_macos as svc
+    else:
+        from . import service_linux as svc
+    return svc
 
 
 def _config_path(args: argparse.Namespace) -> Path:
@@ -92,22 +104,14 @@ def _require_admin() -> bool:
 def cmd_install_service(args: argparse.Namespace) -> int:
     if not _require_admin():
         return 2
-    if IS_WINDOWS:
-        from .service_windows import install_service
-    else:
-        from .service_linux import install_service
-    install_service(start=not args.no_start)
+    _service_module().install_service(start=not args.no_start)
     return 0
 
 
 def cmd_uninstall_service(args: argparse.Namespace) -> int:
     if not _require_admin():
         return 2
-    if IS_WINDOWS:
-        from .service_windows import uninstall_service
-    else:
-        from .service_linux import uninstall_service
-    uninstall_service()
+    _service_module().uninstall_service()
     return 0
 
 
@@ -306,11 +310,7 @@ def cmd_status(args: argparse.Namespace) -> int:
     except ConfigError as exc:
         print(f"config:    {exc}")
     try:
-        if IS_WINDOWS:
-            from .service_windows import service_state
-        else:
-            from .service_linux import service_state
-        print(f"service:   {service_state()}")
+        print(f"service:   {_service_module().service_state()}")
     except Exception as exc:  # pywin32 missing etc.
         print(f"service:   unknown ({exc})")
     from .config import default_log_path

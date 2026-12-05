@@ -1,6 +1,8 @@
 import { Radar } from 'lucide-react';
 import { useAgentJob, jobStateError } from '../useAgentJob';
-import { CardButton, CardHead, ErrorNote, OfflineNote, Spinner, type AgentCardProps } from './common';
+import {
+  CardButton, CardHead, ErrorNote, HelpList, HelpP, OfflineNote, Spinner, type AgentCardProps,
+} from './common';
 
 interface Device { ip: string; mac: string | null; reachable: boolean; hostname: string | null; is_self: boolean }
 interface ScanResult { subnet: string | null; self_ip: string | null; scanned: number; count: number; devices: Device[] }
@@ -21,8 +23,18 @@ const NetworkScanCard = ({ agent, isAdmin }: AgentCardProps) => {
   return (
     <section aria-labelledby={titleId} className="w-full text-left">
       <CardHead id={titleId} title="Network scan"
+        help={<>
+          <HelpP>Lists the devices on this machine's local network with their IP and MAC addresses (<code>net.scan</code>).</HelpP>
+          <HelpList items={[
+            "The agent pings every address of its own /24 subnet and reads the machine's ARP table. It takes a few seconds.",
+            'Green dot: answered the ping. Grey: known only from the ARP table (it may block ping).',
+            'Host names come from reverse DNS when that is on in Settings → Agents.',
+            'The pings come from this machine; network monitoring may notice the sweep. Nothing is changed.',
+          ]} />
+        </>}
         badge={r && <span className="text-xs text-gray-500">{r.count ?? devices.length} on {r.subnet ?? '?'}</span>}>
-        <CardButton onClick={() => void job.start('net.scan', {}) /* resolve_names: Settings → Agents (backend default) */} disabled={!can || running} busy={running}>
+        <CardButton onClick={() => void job.start('net.scan', {}) /* resolve_names: Settings → Agents (backend default) */} disabled={!can || running} busy={running}
+          title="Ping the machine's local subnet and list the devices found">
           <Radar size={13} aria-hidden="true" /> {running ? 'Scanning…' : 'Scan'}
         </CardButton>
       </CardHead>

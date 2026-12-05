@@ -7,7 +7,7 @@ export const hasCap = (agent: Pick<Agent, 'capabilities'>, action: string) =>
   Array.isArray(agent.capabilities) && agent.capabilities.includes(action);
 
 export const osLabel = (agent: Pick<Agent, 'os' | 'os_name'>) =>
-  agent.os_name || (agent.os === 'windows' ? 'Windows' : agent.os === 'linux' ? 'Linux' : '—');
+  agent.os_name || ({ windows: 'Windows', linux: 'Linux', macos: 'macOS' } as Record<string, string>)[agent.os ?? ''] || '—';
 
 const UNITS = ['B', 'KB', 'MB', 'GB', 'TB'];
 export const formatBytes = (n: number | null | undefined, digits = 1) => {

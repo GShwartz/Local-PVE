@@ -19,6 +19,7 @@ from typing import Any
 log = logging.getLogger(__name__)
 
 IS_WINDOWS = sys.platform == "win32"
+IS_MACOS = sys.platform == "darwin"
 CREATE_NO_WINDOW = 0x08000000 if IS_WINDOWS else 0
 MAX_HOSTS = 254
 PING_WORKERS = 64
@@ -45,9 +46,17 @@ def subnet_for(ip: str) -> ipaddress.IPv4Network:
     return ipaddress.ip_network(f"{ip}/24", strict=False)
 
 
+def ping_argv(ip: str, timeout_ms: int = 500, *, windows: bool = IS_WINDOWS, macos: bool = IS_MACOS) -> list[str]:
+    if windows:
+        return ["ping", "-n", "1", "-w", str(timeout_ms), ip]
+    if macos:  # BSD ping: -W is in milliseconds there (seconds on Linux)
+        return ["/sbin/ping", "-n", "-c", "1", "-W", str(timeout_ms), ip]
+    return ["ping", "-c", "1", "-W", str(max(1, round(timeout_ms / 1000))), ip]
+
+
 def ping(ip: str, timeout_ms: int = 500) -> bool:
-    if IS_WINDOWS:
-        cmd = ["ping", "-n", "1", "-w", str(timeout_ms), ip]
+    if IS_WINDOWS or IS_MACOS:
+        cmd = ping_argv(ip, timeout_ms)
     else:
         secs = max(1, round(timeout_ms / 1000))
         cmd = ["ping", "-c", "1", "-W", str(secs), ip]
@@ -68,6 +77,14 @@ def normalize_mac(mac: str) -> str:
 def neighbor_table() -> dict[str, str]:
     """{ip: mac} from the OS ARP/neighbor table."""
     out: dict[str, str] = {}
+    if IS_MACOS:  # no `ip`; BSD arp prints MACs without leading zeros ("0:11:22:3:44:55")
+        from .macos_pure import ARP, parse_arp_bsd
+
+        try:
+            proc = subprocess.run([ARP, "-an"], capture_output=True, text=True, timeout=15)
+        except (OSError, subprocess.SubprocessError):
+            return out
+        return parse_arp_bsd(proc.stdout)
     cmd = ["arp", "-a"] if IS_WINDOWS else ["ip", "neigh", "show"]
     try:
         proc = subprocess.run(cmd, capture_output=True, text=True, timeout=15, creationflags=CREATE_NO_WINDOW)

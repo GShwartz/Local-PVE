@@ -21,6 +21,7 @@ REBOOT_DELAY_MAX = 3600
 
 WINDOWS_SHELLS = ("powershell", "cmd")
 LINUX_SHELLS = ("bash", "sh")
+MACOS_SHELLS = ("zsh", "bash", "sh")  # zsh is the macOS default; /bin/bash is 3.2
 
 _SHA256 = re.compile(r"^[0-9a-fA-F]{64}$")
 _VERSION = re.compile(r"^\d+(\.\d+){0,3}$")
@@ -89,8 +90,8 @@ def power_reboot(params: dict[str, Any]) -> dict[str, Any]:
     return {"delay_s": _int(params, "delay_s", REBOOT_DELAY_DEFAULT, 0, REBOOT_DELAY_MAX)}
 
 
-def make_shell_run(windows: bool) -> Validator:
-    shells = WINDOWS_SHELLS if windows else LINUX_SHELLS
+def make_shell_run(windows: bool, macos: bool = False) -> Validator:
+    shells = WINDOWS_SHELLS if windows else MACOS_SHELLS if macos else LINUX_SHELLS
 
     def shell_run(params: dict[str, Any]) -> dict[str, Any]:
         shell = params.get("shell") or shells[0]
@@ -189,7 +190,7 @@ def anydesk_launch(params: dict[str, Any]) -> dict[str, Any]:
 
 # ── Phase 1: file transfer, script run, popup message (cross-platform except message.show) ──
 
-INTERPRETERS = ("powershell", "cmd", "bash", "sh", "python")
+INTERPRETERS = ("powershell", "cmd", "bash", "sh", "python", "zsh")
 PATH_MAX = 4096
 MESSAGE_TITLE_MAX = 200
 MESSAGE_BODY_MAX = 4000
@@ -352,3 +353,48 @@ def apps_execute(params: dict[str, Any]) -> dict[str, Any]:
 
 def net_scan(params: dict[str, Any]) -> dict[str, Any]:
     return {"resolve_names": _bool(params, "resolve_names", False)}
+
+
+# ── macOS (agent 2.7.0) ──
+
+MACOS_FW_PROFILES = ("Application", "All")  # one application firewall; "All" for callers that send the Windows name
+SOFTWAREUPDATE_LABELS_MAX = 100
+_SU_LABEL = re.compile(r"^[^\x00-\x1f\x7f-][^\x00-\x1f\x7f]{0,199}$")
+
+
+def firewall_set_macos(params: dict[str, Any]) -> dict[str, Any]:
+    """The application firewall: ``enabled``, ``inbound`` (Block = block all incoming connections) and ``stealth``.
+    It never filters outbound traffic, so ``outbound`` can only be Allow."""
+    profile = params.get("profile") or "Application"
+    if profile not in MACOS_FW_PROFILES:
+        raise _bad("macOS has one application firewall: 'profile' must be Application (or All)")
+    out: dict[str, Any] = {"profile": "Application"}
+    if params.get("enabled") is not None:
+        out["enabled"] = _bool(params, "enabled", True)
+    inbound = params.get("inbound")
+    if inbound is not None:
+        if inbound not in FW_ACTIONS:
+            raise _bad("'inbound' must be Allow or Block")
+        out["inbound"] = inbound
+    outbound = params.get("outbound")
+    if outbound is not None and outbound != "Allow":
+        raise _bad("the macOS application firewall doesn't filter outbound traffic")
+    if params.get("stealth") is not None:
+        out["stealth"] = _bool(params, "stealth", False)
+    if len(out) == 1:
+        raise _bad("give at least one of enabled, inbound, stealth")
+    return out
+
+
+def softwareupdate_install(params: dict[str, Any]) -> dict[str, Any]:
+    """``labels`` from softwareupdate.list (none = every recommended update, or every update with ``all``)."""
+    labels = params.get("labels") or []
+    if not isinstance(labels, list) or len(labels) > SOFTWAREUPDATE_LABELS_MAX:
+        raise _bad(f"'labels' must be a list (max {SOFTWAREUPDATE_LABELS_MAX})")
+    cleaned: list[str] = []
+    for label in labels:
+        if not isinstance(label, str) or not _SU_LABEL.match(label):
+            raise _bad("each label must be 1-200 printable characters and not start with '-'")
+        if label not in cleaned:
+            cleaned.append(label)
+    return {"labels": cleaned, "all": _bool(params, "all", False), "restart": _bool(params, "restart", False)}

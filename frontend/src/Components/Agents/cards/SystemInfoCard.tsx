@@ -2,7 +2,7 @@ import { useQuery } from '@tanstack/react-query';
 import { agentKey, fetchAgent, type SysinfoResult } from '../agentsApi';
 import { formatBytes, formatDateTime, formatDuration, osLabel, secondsSince } from '../agentUtils';
 import {
-  CardHead, ErrorNote, InfoLine, Loading, ReloadButton, readError, useAgentRead, type AgentCardProps,
+  CardHead, ErrorNote, HelpList, HelpP, InfoLine, Loading, ReloadButton, readError, useAgentRead, type AgentCardProps,
 } from './common';
 
 const Meter = ({ percent, label }: { percent: number; label: string }) => {
@@ -36,6 +36,14 @@ const SystemInfoCard = ({ agent, isAdmin }: AgentCardProps) => {
   return (
     <section aria-labelledby={titleId} className="w-full text-left">
       <CardHead id={titleId} title="System info"
+        help={<>
+          <HelpP>Hostname, OS, CPU and memory load, disks, boot time, signed-in users, IP and MAC addresses of this machine.</HelpP>
+          <HelpList items={[
+            <>Admins get a live reading (the agent's <code>sysinfo</code> action) while the agent is online; ↻ reads it again.</>,
+            'Other roles, or an offline agent, see what the agent reported when it last connected ("Last reported").',
+            'Read-only: nothing changes on the machine.',
+          ]} />
+        </>}
         badge={!s && <span className="text-xs text-gray-500">{live ? '' : 'Last reported'}</span>}>
         {live && (
           <ReloadButton label="Reload system info" onClick={() => sys.refetch()} spinning={sys.isFetching} disabled={sys.isFetching} />

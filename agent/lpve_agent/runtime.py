@@ -16,6 +16,7 @@ EXE_NAME = "lpve-agent.exe"
 SERVICE_NAME = "LPVEAgent"
 SERVICE_DISPLAY_NAME = "Local-PVE Agent"
 SYSTEMD_UNIT = "lpve-agent.service"
+LAUNCHD_LABEL = "com.localpve.agent"  # /Library/LaunchDaemons/com.localpve.agent.plist (macOS)
 
 
 @dataclass

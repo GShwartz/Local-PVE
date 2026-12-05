@@ -22,6 +22,7 @@ from .protocol import ActionError
 log = logging.getLogger(__name__)
 
 IS_WINDOWS = sys.platform == "win32"
+IS_MACOS = sys.platform == "darwin"
 CMDLINE_MAX = 300
 
 # pid 0 (idle), 1 (init / systemd), 4 (Windows "System") are never killed (contract §3.3).
@@ -31,10 +32,16 @@ CRITICAL_WINDOWS = frozenset(
     {"system", "smss.exe", "csrss.exe", "wininit.exe", "winlogon.exe", "services.exe", "lsass.exe", "lsaiso.exe"}
 )
 CRITICAL_LINUX = frozenset({"systemd", "init", "kthreadd"})
+# Lower-case (compared lower-cased): killing these logs everyone out or hangs the Mac.
+CRITICAL_MACOS = frozenset(
+    {"launchd", "kernel_task", "windowserver", "loginwindow", "opendirectoryd", "configd", "securityd", "logd"}
+)
 
 
 def _critical_names() -> frozenset[str]:
-    return CRITICAL_WINDOWS if IS_WINDOWS else CRITICAL_LINUX
+    if IS_WINDOWS:
+        return CRITICAL_WINDOWS
+    return CRITICAL_MACOS if IS_MACOS else CRITICAL_LINUX
 
 
 def protected_pids(own_pid: int | None = None, parent_pid: int | None = None) -> frozenset[int]:
@@ -186,10 +193,12 @@ def shell_invocation(shell: str, command: str) -> tuple[list[str] | str, str]:
         return ["bash", "-c", command], "utf-8"
     if shell == "sh":
         return ["/bin/sh", "-c", command], "utf-8"
+    if shell == "zsh":
+        return ["/bin/zsh", "-c", command], "utf-8"
     raise ActionError("bad_params", f"unknown shell {shell}")
 
 
-_SCRIPT_EXT = {"powershell": ".ps1", "cmd": ".bat", "bash": ".sh", "sh": ".sh", "python": ".py"}
+_SCRIPT_EXT = {"powershell": ".ps1", "cmd": ".bat", "bash": ".sh", "sh": ".sh", "python": ".py", "zsh": ".zsh"}
 
 
 def script_extension(interpreter: str) -> str:
@@ -216,8 +225,16 @@ def script_invocation(interpreter: str, script_path: str, args: list[str]) -> tu
         return [exe, script_path, *args], "utf-8"
     if interpreter == "sh":
         return [shutil.which("sh") or "/bin/sh", script_path, *args], "utf-8"
+    if interpreter == "zsh":
+        exe = shutil.which("zsh")
+        if not exe:
+            raise ActionError("not_supported", "zsh is not installed on this machine")
+        return [exe, script_path, *args], "utf-8"
     if interpreter == "python":
-        exe = shutil.which("python3") or shutil.which("python")
+        # macOS: /usr/bin/python3 is a stub that wants the Command Line Tools (a GUI prompt nobody sees from a
+        # daemon), so use the agent's own Python 3.11+.
+        exe = sys.executable if IS_MACOS and not getattr(sys, "frozen", False) else None
+        exe = exe or shutil.which("python3") or shutil.which("python")
         if not exe:
             raise ActionError("not_supported", "python is not installed on this machine")
         return [exe, script_path, *args], "utf-8"

@@ -6,6 +6,23 @@ A web app for managing virtual machines on a Proxmox VE server. A FastAPI backen
 >
 > The backend has no authentication of its own yet. Users are real Proxmox users, so Proxmox enforces their roles; older app accounts act through the shared app user, and for them roles are enforced only in the browser. Run it on a trusted network only and don't expose port 8000. Details and the fix plan are in [docs/SECURITY_AUDIT.md](docs/SECURITY_AUDIT.md).
 
+## Install
+Get the code, then run the installer for your system. It installs what's missing (Python, Node.js, PostgreSQL), asks for your Proxmox address and password, builds the app and starts it as a service. You can run it again at any time; it keeps your settings.
+
+```bash
+git clone https://github.com/GShwartz/Local-PVE.git
+cd Local-PVE
+```
+
+| System | Command |
+|---|---|
+| Linux (Debian, Ubuntu) | `sudo bash install/install-linux.sh` |
+| Windows (PowerShell as administrator) | `powershell -ExecutionPolicy Bypass -File .\install\install-windows.ps1` |
+| macOS (with [Homebrew](https://brew.sh)) | `bash install/install-macos.sh` |
+| Docker (any system) | add `--docker` (Windows: `-Docker`) to the command above |
+
+When it finishes it prints the address to open. Sign in with a Proxmox admin (for example `root@pam`). Options, uninstalling and troubleshooting: [docs/wiki/Installation.md](docs/wiki/Installation.md).
+
 ## Features
 - **VM table:** start, stop, shut down, reboot, suspend and resume, clone, remove. Stop, Shutdown and Suspend ask for confirmation; Remove asks you to type the VM name (with a copy button). Inline CPU and RAM edits, search by name, OS or IP.
 - **Console:** opens in a new tab inside the app (noVNC through a backend relay). It also works for a stopped VM: admins get a Start button and a Power menu (Start, Shutdown, Reboot, Pause/Resume, Reset, Stop).

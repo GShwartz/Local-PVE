@@ -1,4 +1,5 @@
-"""Actions on every OS: ping, sysinfo, processes.*, power.reboot, shell.run, agent.update (contract §3.3)."""
+"""Actions on every OS (Windows, Linux, macOS): ping, sysinfo, processes.*, power.reboot, shell.run, agent.update,
+fs.*, script.run, net.scan (contract §3.3)."""
 
 from __future__ import annotations
 
@@ -25,6 +26,7 @@ from ..runtime import Runtime, running_exe
 log = logging.getLogger(__name__)
 
 IS_WINDOWS = sys.platform == "win32"
+IS_MACOS = sys.platform == "darwin"
 SKIP_FSTYPES = frozenset({"squashfs", "overlay", "tmpfs", "devtmpfs", "iso9660", "udf"})
 
 
@@ -41,6 +43,11 @@ def disks() -> list[dict[str, Any]]:
     for part in parts:
         if "cdrom" in part.opts or not part.fstype or part.fstype.lower() in SKIP_FSTYPES:
             continue
+        if IS_MACOS:
+            from .. import macos_pure
+
+            if macos_pure.skip_mount(part.mountpoint, part.fstype):
+                continue
         try:
             usage = psutil.disk_usage(part.mountpoint)
         except (OSError, PermissionError):
@@ -105,6 +112,8 @@ async def processes_kill(ctx: JobContext, params: dict[str, Any]) -> dict[str, A
 def reboot_argv(delay_s: int) -> list[str]:
     if IS_WINDOWS:
         return ["shutdown.exe", "/r", "/t", str(delay_s), "/c", "Restart requested by the Local-PVE agent"]
+    if IS_MACOS:
+        return ["/sbin/shutdown", "-r", "now"]
     return ["systemctl", "reboot"]
 
 

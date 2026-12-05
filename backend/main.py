@@ -222,6 +222,8 @@ app.include_router(db_settings_router)  # Settings → Database (sizing, pool, r
 def get_auth_service() -> AuthService:
     return AuthService(log_file=log_file)
 
+from Modules.routes.autoinstall import router as autoinstall_router
+app.include_router(autoinstall_router)  # Create VM unattended install: preseed over HTTP, installer info
 
 def get_vm_service() -> VMService:
     return VMService(log_file=log_file)

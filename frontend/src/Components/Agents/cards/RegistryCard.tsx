@@ -2,7 +2,9 @@ import { useState } from 'react';
 import { ChevronRight, Plus, RefreshCw, Trash2 } from 'lucide-react';
 import { runActionResult } from '../agentsApi';
 import { useAgentRunner } from '../useAgentJob';
-import { CardButton, CardHead, ErrorNote, OfflineNote, Spinner, type AgentCardProps } from './common';
+import {
+  CardButton, CardHead, ErrorNote, HelpList, HelpP, OfflineNote, Spinner, type AgentCardProps,
+} from './common';
 
 const HIVES = ['HKLM', 'HKCU', 'HKCR', 'HKU', 'HKCC'];
 const TYPES = ['string', 'expand', 'dword', 'qword', 'multi', 'binary'];
@@ -53,15 +55,26 @@ const RegistryCard = ({ agent, isAdmin, addAlert }: AgentCardProps) => {
 
   return (
     <section aria-labelledby={titleId} className="w-full text-left">
-      <CardHead id={titleId} title="Registry" badge={<span className="text-xs text-amber-700">Changes affect the machine</span>} />
+      <CardHead id={titleId} title="Registry"
+        help={<>
+          <HelpP>Read a registry key's values and subkeys, set a value, or delete one (<code>registry.get</code>, <code>registry.set</code>, <code>registry.delete</code>).</HelpP>
+          <HelpList items={[
+            'Writes run as SYSTEM and apply at once, with no undo and no confirmation. A wrong value can break Windows or a program.',
+            <><strong>HKCU</strong> here is the SYSTEM account's own hive, not the signed-in user's. For a user, open <code>HKU</code> and their SID.</>,
+            'Click a subkey to open it. Types: string, expand (with %variables%), dword and qword (numbers), multi (one string per line) and binary.',
+          ]} />
+        </>}
+        badge={<span className="text-xs text-amber-700">Changes affect the machine</span>} />
       {!agent.online && <div className="mb-3"><OfflineNote what="The registry" /></div>}
 
       <form onSubmit={(e) => { e.preventDefault(); void read(hive, path.trim()); }} className="flex items-center gap-2 mb-2">
-        <select value={hive} onChange={(e) => setHive(e.target.value)} disabled={!can}
+        <select value={hive} onChange={(e) => setHive(e.target.value)} disabled={!can} aria-label="Registry hive"
+          title="Hive: HKLM machine, HKCU the SYSTEM account, HKCR file types, HKU every user, HKCC hardware profile" 
           className="px-2 py-1.5 text-sm border border-gray-300 rounded-md">{HIVES.map((h) => <option key={h}>{h}</option>)}</select>
         <input value={path} onChange={(e) => setPath(e.target.value)} disabled={!can} spellCheck={false} aria-label="Registry key path"
+          title="Key path under the hive, with backslashes; Enter reads it"
           className="flex-1 min-w-0 px-3 py-1.5 font-mono text-sm border border-gray-300 rounded-lg focus:outline-none focus:ring-2 focus:ring-blue-500/30 focus:border-blue-500" />
-        <button type="submit" disabled={!can || loading} title="Read key" aria-label="Read key"
+        <button type="submit" disabled={!can || loading} title="Read this key (values and subkeys)" aria-label="Read key"
           className="p-2 rounded-lg text-gray-500 hover:bg-gray-200 disabled:opacity-40">
           <RefreshCw size={15} className={loading ? 'animate-spin' : ''} aria-hidden="true" />
         </button>
@@ -92,7 +105,7 @@ const RegistryCard = ({ agent, isAdmin, addAlert }: AgentCardProps) => {
                     <td className="text-left px-2 py-1 font-mono text-xs truncate max-w-[16rem]" title={show(v.value)}>{show(v.value)}</td>
                     <td className="px-2 py-1 text-right">
                       <button type="button" onClick={() => delValue(v.name)} disabled={!can || busy.has(`reg-del-${v.name}`)}
-                        title={`Delete ${v.name || '(default)'}`} aria-label={`Delete ${v.name || 'default value'}`}
+                        title={`Delete ${v.name || '(default)'} now (no confirmation, no undo)`} aria-label={`Delete ${v.name || 'default value'}`}
                         className="p-1 rounded text-red-600 hover:bg-red-50 disabled:opacity-40">
                         {busy.has(`reg-del-${v.name}`) ? <Spinner /> : <Trash2 size={13} aria-hidden="true" />}
                       </button>
@@ -111,11 +124,12 @@ const RegistryCard = ({ agent, isAdmin, addAlert }: AgentCardProps) => {
                 className="px-2 py-1 text-sm border border-gray-300 rounded-md">{TYPES.map((t) => <option key={t}>{t}</option>)}</select>
               <input value={nv.value} onChange={(e) => setNv({ ...nv, value: e.target.value })} placeholder="Value"
                 className="px-2 py-1 text-sm border border-gray-300 rounded-md flex-1 min-w-24 font-mono" aria-label="Value data" />
-              <CardButton onClick={addValue} busy={busy.has('reg-add')} disabled={busy.has('reg-add')}>Set</CardButton>
+              <CardButton onClick={addValue} busy={busy.has('reg-add')} disabled={busy.has('reg-add')}
+                title="Create the value, or overwrite it if it exists">Set</CardButton>
               <CardButton tone="gray" onClick={() => setAdding(false)}>Cancel</CardButton>
             </div>
           ) : (
-            <CardButton tone="gray" onClick={() => setAdding(true)} disabled={!can}><Plus size={13} aria-hidden="true" /> Set a value</CardButton>
+            <CardButton tone="gray" onClick={() => setAdding(true)} disabled={!can} title="Create or change a value in this key"><Plus size={13} aria-hidden="true" /> Set a value</CardButton>
           )}
         </div>
       )}
