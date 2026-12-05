@@ -39,6 +39,8 @@ def build_actions(runtime: Runtime, *, windows: bool = IS_WINDOWS) -> dict[str, 
         ActionSpec("fs.read", common.make_fs_read(runtime), P.fs_read, 300),
         ActionSpec("fs.write", common.make_fs_write(runtime), P.fs_write, 300),
         ActionSpec("script.run", common.make_script_run(runtime), P.script_run, _script_timeout),
+        # Phase 3: network device scan (every OS)
+        ActionSpec("net.scan", common.net_scan, P.net_scan, 120),
     ]
     if runtime.can_self_update:
         specs.append(ActionSpec("agent.update", common.make_agent_update(runtime), P.agent_update, 900))
@@ -74,6 +76,8 @@ def build_actions(runtime: Runtime, *, windows: bool = IS_WINDOWS) -> dict[str, 
             ActionSpec("apps.install", WS.make_apps_install(), P.apps_install, 1800),
             ActionSpec("apps.uninstall", WS.make_apps_uninstall(), P.apps_uninstall, 1800),
             ActionSpec("apps.execute", WS.apps_execute, P.apps_execute, 60),
+            # Phase 3: security audit (read-only report)
+            ActionSpec("security.audit", WS.security_audit, P.no_params, 150),
         ]
     else:
         from . import linux as L

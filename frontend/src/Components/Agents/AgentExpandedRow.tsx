@@ -17,6 +17,8 @@ import FirewallCard from './cards/FirewallCard';
 import PrivacyCard from './cards/PrivacyCard';
 import RegistryCard from './cards/RegistryCard';
 import AppsCard from './cards/AppsCard';
+import NetworkScanCard from './cards/NetworkScanCard';
+import SecurityAuditCard from './cards/SecurityAuditCard';
 import PowerCard from './cards/PowerCard';
 import AgentInfoCard from './cards/AgentInfoCard';
 
@@ -60,6 +62,9 @@ const AgentExpandedRow = ({
     { id: 'privacy', title: 'Privacy', visible: isAdmin && cap('privacy.get'), content: <PrivacyCard {...p} /> },
     { id: 'apps', title: 'Applications', fullWidth: true, visible: isAdmin && cap('apps.list'), content: <AppsCard {...p} /> },
     { id: 'registry', title: 'Registry', fullWidth: true, visible: isAdmin && cap('registry.get'), content: <RegistryCard {...p} /> },
+    // Phase 3: report/read
+    { id: 'netscan', title: 'Network scan', fullWidth: true, visible: isAdmin && cap('net.scan'), content: <NetworkScanCard {...p} /> },
+    { id: 'audit', title: 'Security audit', fullWidth: true, visible: isAdmin && cap('security.audit'), content: <SecurityAuditCard {...p} /> },
   ];
 
   return (

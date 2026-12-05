@@ -285,3 +285,60 @@ async def apps_execute(ctx: JobContext, params: dict[str, Any]) -> dict[str, Any
     import asyncio
     log.warning("apps.execute %s", params["path"])
     return await asyncio.to_thread(apps_execute_sync, params)
+
+
+# ── Security audit (Phase 3, read-only report) ───────────────────────────────
+
+_AUDIT_PS = r"""
+function Try-Get($b){ try { & $b } catch { $null } }
+$r = [ordered]@{}
+$os = Try-Get { Get-CimInstance Win32_OperatingSystem }
+$r.os = if($os){ [ordered]@{ name=$os.Caption; version=$os.Version; build=$os.BuildNumber;
+    installed=($os.InstallDate); last_boot=($os.LastBootUpTime);
+    uptime_hours=[math]::Round(((Get-Date)-$os.LastBootUpTime).TotalHours,1) } } else { $null }
+$hf = Try-Get { Get-HotFix | Sort-Object InstalledOn -Descending | Select-Object -First 1 }
+$r.patch = if($hf){ [ordered]@{ last_hotfix=$hf.HotFixID; installed_on="$($hf.InstalledOn)" } } else { $null }
+$r.firewall = Try-Get { Get-NetFirewallProfile -PolicyStore ActiveStore |
+    ForEach-Object { [ordered]@{ name=$_.Name; enabled=[bool]$_.Enabled } } }
+$ts = Try-Get { Get-ItemProperty 'HKLM:\System\CurrentControlSet\Control\Terminal Server' -ErrorAction Stop }
+$nla = Try-Get { (Get-ItemProperty 'HKLM:\System\CurrentControlSet\Control\Terminal Server\WinStations\RDP-Tcp' -ErrorAction Stop).UserAuthentication }
+$r.rdp = [ordered]@{ enabled = if($ts){ $ts.fDenyTSConnections -eq 0 } else { $null }; nla = if($nla -ne $null){ [bool]$nla } else { $null } }
+$mp = Try-Get { Get-MpComputerStatus }
+$r.defender = if($mp){ [ordered]@{ antivirus_enabled=[bool]$mp.AntivirusEnabled; realtime=[bool]$mp.RealTimeProtectionEnabled;
+    signature_age_days=$mp.AntivirusSignatureAge; tamper_protection=[bool]$mp.IsTamperProtected } } else { $null }
+$bl = Try-Get { Get-BitLockerVolume | ForEach-Object { [ordered]@{ mount=$_.MountPoint; protection="$($_.ProtectionStatus)"; encryption="$($_.EncryptionPercentage)" } } }
+$r.bitlocker = $bl
+$admins = Try-Get { Get-LocalGroupMember -Group 'Administrators' | ForEach-Object { "$($_.Name)" } }
+$r.local_admins = $admins
+$r.secure_boot = Try-Get { Confirm-SecureBootUEFI }
+$ports = Try-Get { Get-NetTCPConnection -State Listen -ErrorAction Stop |
+    Where-Object { $_.LocalAddress -notin '127.0.0.1','::1' } |
+    Sort-Object LocalPort -Unique |
+    ForEach-Object { $p = (Get-Process -Id $_.OwningProcess -ErrorAction SilentlyContinue).ProcessName
+        [ordered]@{ port=$_.LocalPort; address=$_.LocalAddress; process=$p } } | Select-Object -First 100 }
+$r.listening_ports = $ports
+$cbs = Test-Path 'HKLM:\SOFTWARE\Microsoft\Windows\CurrentVersion\Component Based Servicing\RebootPending'
+$wu = Test-Path 'HKLM:\SOFTWARE\Microsoft\Windows\CurrentVersion\WindowsUpdate\Auto Update\RebootRequired'
+$pfro = $false
+try { $pfro = [bool](Get-ItemProperty 'HKLM:\SYSTEM\CurrentControlSet\Control\Session Manager' -Name PendingFileRenameOperations -ErrorAction Stop).PendingFileRenameOperations } catch {}
+$reasons = @(); if($cbs){$reasons+='ComponentBasedServicing'}; if($wu){$reasons+='WindowsUpdate'}; if($pfro){$reasons+='PendingFileRename'}
+$r.pending_reboot = [ordered]@{ pending=($reasons.Count -gt 0); reasons=$reasons }
+$r | ConvertTo-Json -Depth 5 -Compress
+"""
+
+
+def security_audit_sync() -> dict[str, Any]:
+    data = _ps_json(_AUDIT_PS, timeout=120)
+    if not isinstance(data, dict):
+        raise ActionError("failed", "the audit did not produce a report")
+    # Normalise single-item lists that ConvertTo-Json collapses to an object.
+    for key in ("firewall", "bitlocker", "local_admins", "listening_ports"):
+        v = data.get(key)
+        if v is not None and not isinstance(v, list):
+            data[key] = [v]
+    return data
+
+
+async def security_audit(ctx: JobContext, params: dict[str, Any]) -> dict[str, Any]:
+    import asyncio
+    return await asyncio.to_thread(security_audit_sync)

@@ -331,3 +331,7 @@ def apps_execute(params: dict[str, Any]) -> dict[str, Any]:
     if cwd:
         out["cwd"] = cwd
     return out
+
+
+def net_scan(params: dict[str, Any]) -> dict[str, Any]:
+    return {"resolve_names": _bool(params, "resolve_names", False)}

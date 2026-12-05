@@ -16,7 +16,7 @@ from typing import Any, Callable
 
 import psutil
 
-from .. import hostinfo, procs, transfer, update
+from .. import hostinfo, netscan, procs, transfer, update
 from ..dispatcher import JobContext
 from ..logsetup import clip
 from ..protocol import ActionError
@@ -232,3 +232,10 @@ def make_script_run(runtime: Runtime):
             shutil.rmtree(workdir, ignore_errors=True)
 
     return script_run
+
+
+# ── Phase 3: network device scan (every OS) ──────────────────────────────────
+
+async def net_scan(ctx: JobContext, params: dict[str, Any]) -> dict[str, Any]:
+    log.info("job %s: net.scan (resolve_names=%s)", ctx.job_id, params.get("resolve_names"))
+    return await asyncio.to_thread(netscan.scan, bool(params.get("resolve_names", False)))

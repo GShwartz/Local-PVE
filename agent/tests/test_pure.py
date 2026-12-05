@@ -131,7 +131,7 @@ def test_linux_action_table(monkeypatch):
     monkeypatch.setattr(linux, "has_display", lambda env=None: False)
     names = set(build_actions(Runtime(cfg, foreground=False), windows=False))
     assert names == {"ping", "sysinfo", "processes.list", "processes.kill", "power.reboot", "shell.run",
-                     "fs.list", "fs.read", "fs.write", "script.run"}
+                     "fs.list", "fs.read", "fs.write", "script.run", "net.scan"}
     monkeypatch.setattr(linux, "has_display", lambda env=None: True)
     assert "screenshot" in build_actions(Runtime(cfg, foreground=True), windows=False)
     win = set(build_actions(Runtime(cfg, foreground=True), windows=True))

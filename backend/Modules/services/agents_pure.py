@@ -203,11 +203,13 @@ WINDOWS_ONLY = {
     # Phase 2: system control (Windows)
     "firewall.get", "firewall.set", "registry.get", "registry.set", "registry.delete",
     "privacy.get", "privacy.set", "apps.list", "apps.install", "apps.uninstall", "apps.execute",
+    "security.audit",  # Phase 3
 }
 ACTIONS = {
     "ping", "sysinfo", "processes.list", "processes.kill", "power.reboot", "shell.run",
     "screenshot", "agent.update",
     "fs.list", "fs.read", "fs.write", "script.run",  # Phase 1: files and scripts (every OS)
+    "net.scan",  # Phase 3: network device scan (every OS)
 } | WINDOWS_ONLY
 INTERPRETERS = ("powershell", "cmd", "bash", "sh", "python")
 SHELLS = {"windows": ("powershell", "cmd"), "linux": ("bash", "sh")}
@@ -331,8 +333,11 @@ def validate_action(action: Any, params: Any, agent_os: Optional[str],
     p = params
 
     if action in ("ping", "sysinfo", "processes.list", "winupdate.status", "rdp.status",
-                  "rdp.disable", "startup.list", "firewall.get", "privacy.get", "apps.list"):
+                  "rdp.disable", "startup.list", "firewall.get", "privacy.get", "apps.list",
+                  "security.audit"):
         return {}
+    if action == "net.scan":
+        return {"resolve_names": bool(_bool(p, "resolve_names", False))}
     if action == "processes.kill":
         has_pid, has_name = p.get("pid") is not None, p.get("name") is not None
         if has_pid == has_name:

@@ -81,15 +81,15 @@ const RegistryCard = ({ agent, isAdmin, addAlert }: AgentCardProps) => {
             </div>
           )}
           <div className="border border-gray-200 rounded-lg">
-            <table className="w-full text-sm">
+            <table className="w-full text-sm text-left">
               <thead className="text-xs text-gray-500 bg-gray-50"><tr><th className="text-left px-3 py-1.5">Name</th><th className="text-left px-2 py-1.5">Type</th><th className="text-left px-2 py-1.5">Value</th><th></th></tr></thead>
               <tbody className="divide-y divide-gray-100">
                 {data.values.length === 0 && <tr><td colSpan={4} className="px-3 py-2 text-gray-500">No values.</td></tr>}
                 {data.values.map((v) => (
                   <tr key={v.name || '(default)'} className="hover:bg-gray-50">
-                    <td className="px-3 py-1 font-mono text-xs truncate max-w-[12rem]" title={v.name}>{v.name || '(Default)'}</td>
-                    <td className="px-2 py-1 text-xs text-gray-500">{v.type}</td>
-                    <td className="px-2 py-1 font-mono text-xs truncate max-w-[16rem]" title={show(v.value)}>{show(v.value)}</td>
+                    <td className="text-left px-3 py-1 font-mono text-xs truncate max-w-[12rem]" title={v.name}>{v.name || '(Default)'}</td>
+                    <td className="text-left px-2 py-1 text-xs text-gray-500">{v.type}</td>
+                    <td className="text-left px-2 py-1 font-mono text-xs truncate max-w-[16rem]" title={show(v.value)}>{show(v.value)}</td>
                     <td className="px-2 py-1 text-right">
                       <button type="button" onClick={() => delValue(v.name)} disabled={!can || busy.has(`reg-del-${v.name}`)}
                         title={`Delete ${v.name || '(default)'}`} aria-label={`Delete ${v.name || 'default value'}`}
