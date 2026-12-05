@@ -56,7 +56,7 @@ const ScreenshotCard = ({ agent, isAdmin }: AgentCardProps) => {
     <section aria-labelledby={titleId} className="w-full text-left">
       <CardHead id={titleId} title="Screenshot">
         {isAdmin && (
-          <CardButton onClick={() => void job.start('screenshot', { format: 'png' }, { waitS: 25, streamOutput: false })}
+          <CardButton onClick={() => void job.start('screenshot', { format: 'png' } /* monitor: Settings → Agents */, { waitS: 25, streamOutput: false })}
             disabled={!can || running} busy={running}>
             {!running && <Camera size={13} aria-hidden="true" />} {running ? 'Capturing…' : shot ? 'Take another' : 'Take screenshot'}
           </CardButton>

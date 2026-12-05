@@ -2,6 +2,7 @@ import { useEffect, useId, useLayoutEffect, useRef, useState } from 'react';
 import { Eraser, Play, Square } from 'lucide-react';
 import type { ShellResult } from '../agentsApi';
 import { useAgentJob, jobStateError } from '../useAgentJob';
+import { useAgentDefaults, useDefaulted, withValue } from '../agentSettingsApi';
 import { CardButton, CardHead, ErrorNote, OfflineNote, Spinner, type AgentCardProps } from './common';
 
 const SHELLS = {
@@ -19,9 +20,11 @@ const TIMEOUTS = [30, 60, 300, 900, 1800, 3600];
 const ShellCard = ({ agent, isAdmin }: AgentCardProps) => {
   const uid = useId();
   const shells = SHELLS[agent.os === 'windows' ? 'windows' : 'linux'];
-  const [shell, setShell] = useState<string>(shells[0].id);
+  // Pre-filled from Settings → Agents (per-agent override, else global).
+  const { defaults } = useAgentDefaults(agent.id, isAdmin);
+  const [shell, setShell] = useDefaulted<string>(defaults?.shell[agent.os === 'windows' ? 'windows_shell' : 'linux_shell'], shells[0].id);
   const [command, setCommand] = useState('');
-  const [timeout, setTimeoutS] = useState(300);
+  const [timeout, setTimeoutS] = useDefaulted<number>(defaults?.shell.timeout_s, 300);
   const [ran, setRan] = useState<{ shell: string; command: string } | null>(null);
   const job = useAgentJob<ShellResult>(agent.id);
   const { state, running } = job;
@@ -88,7 +91,7 @@ const ShellCard = ({ agent, isAdmin }: AgentCardProps) => {
               Time limit
               <select value={timeout} onChange={(e) => setTimeoutS(Number(e.target.value))}
                 className="px-2 py-1 text-xs border border-gray-300 rounded-md">
-                {TIMEOUTS.map((t) => <option key={t} value={t}>{t < 60 ? `${t} s` : `${t / 60} min`}</option>)}
+                {withValue(TIMEOUTS, timeout).map((t) => <option key={t} value={t}>{t < 60 ? `${t} s` : `${t / 60} min`}</option>)}
               </select>
             </label>
           </div>

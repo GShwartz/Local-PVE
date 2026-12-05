@@ -361,7 +361,10 @@ def validate_action(action: Any, params: Any, agent_os: Optional[str],
         fmt = p.get("format", "png")
         if fmt != "png":
             raise ParamError("format must be png")
-        return {"format": "png"}
+        out = {"format": "png"}
+        if p.get("monitor") is not None:  # 1 = primary (the agent's default), 0 = all monitors
+            out["monitor"] = _int(p, "monitor", 1, 0, 16)
+        return out
     if action == "agent.update":
         url = _text(p, "url", 2048)
         if not (re.match(r"^https?://", url) or url.startswith("/")):
@@ -463,16 +466,34 @@ def validate_action(action: Any, params: Any, agent_os: Optional[str],
 
 
 DEFAULT_DEADLINE_S = 30.0
+# The agent's own job deadlines (agent/lpve_agent/actions/__init__.py) + 30 s, so the agent's net fires first
+# and reports a real error. Without these, longer actions (script.run, message.show waiting for the user,
+# winget, fs transfers) were cut at the 30 s default.
+_AGENT_DEADLINES_S = {
+    "processes.list": 60, "fs.list": 60, "fs.read": 300, "fs.write": 300, "net.scan": 120, "agent.update": 900,
+    "sysinfo": 150, "screenshot": 60, "rdp.status": 60, "rdp.enable": 60, "rdp.disable": 60,
+    "startup.list": 60, "startup.set": 60, "anydesk.launch": 600,
+    "firewall.get": 60, "firewall.set": 60, "registry.get": 60, "registry.set": 60, "registry.delete": 60,
+    "privacy.get": 60, "privacy.set": 60, "apps.list": 120, "apps.install": 1800, "apps.uninstall": 1800,
+    "apps.execute": 60, "security.audit": 150,
+}
 
 
 def action_deadline_s(action: str, params: Dict[str, Any]) -> float:
-    """§3.4: default 30 s, shell.run its timeout_s + 30, winupdate.run 2 h, winupdate.status 5 min."""
+    """§3.4: default 30 s, shell.run its timeout_s + 30, winupdate.run 2 h, winupdate.status 5 min;
+    script.run its timeout_s + 90, message.show its timeout_s (0 = a day) + 90; others the agent's own + 30."""
     if action == "shell.run":
         return float(params.get("timeout_s") or 300) + 30.0
+    if action == "script.run":
+        return float(params.get("timeout_s") or 300) + 90.0
+    if action == "message.show":
+        return float(params.get("timeout_s") or 86400) + 90.0
     if action == "winupdate.run":
         return 7200.0
     if action == "winupdate.status":
         return 300.0
+    if action in _AGENT_DEADLINES_S:
+        return float(_AGENT_DEADLINES_S[action]) + 30.0
     return DEFAULT_DEADLINE_S
 
 

@@ -2,6 +2,7 @@ import { useId, useLayoutEffect, useRef, useState } from 'react';
 import { Eraser, Play, Square } from 'lucide-react';
 import { uploadAgentFile, type Interpreter, type ShellResult } from '../agentsApi';
 import { useAgentJob, jobStateError } from '../useAgentJob';
+import { useAgentDefaults, useDefaulted, withValue } from '../agentSettingsApi';
 import { CardButton, CardHead, ErrorNote, OfflineNote, Spinner, type AgentCardProps } from './common';
 
 const INTERPRETERS: Record<'windows' | 'linux', { id: Interpreter; label: string }[]> = {
@@ -25,10 +26,13 @@ const PLACEHOLDER: Record<Interpreter, string> = {
 const ScriptCard = ({ agent, isAdmin }: AgentCardProps) => {
   const uid = useId();
   const interps = INTERPRETERS[agent.os === 'windows' ? 'windows' : 'linux'];
-  const [interp, setInterp] = useState<Interpreter>(interps[0].id);
+  // Pre-filled from Settings → Agents (per-agent override, else global).
+  const { defaults } = useAgentDefaults(agent.id, isAdmin);
+  const [interp, setInterp] = useDefaulted<Interpreter>(
+    defaults?.script[agent.os === 'windows' ? 'windows_interpreter' : 'linux_interpreter'], interps[0].id);
   const [body, setBody] = useState('');
   const [args, setArgs] = useState('');
-  const [timeout, setTimeoutS] = useState(300);
+  const [timeout, setTimeoutS] = useDefaulted<number>(defaults?.script.timeout_s, 300);
   const [uploading, setUploading] = useState(false);
   const [uploadErr, setUploadErr] = useState<string | null>(null);
   const job = useAgentJob<ShellResult>(agent.id);
@@ -91,7 +95,7 @@ const ScriptCard = ({ agent, isAdmin }: AgentCardProps) => {
               Time limit
               <select value={timeout} onChange={(e) => setTimeoutS(Number(e.target.value))}
                 className="px-2 py-1 text-xs border border-gray-300 rounded-md">
-                {[30, 60, 300, 900, 1800, 3600].map((t) => <option key={t} value={t}>{t < 60 ? `${t} s` : `${t / 60} min`}</option>)}
+                {withValue([30, 60, 300, 900, 1800, 3600], timeout).map((t) => <option key={t} value={t}>{t < 60 ? `${t} s` : `${t / 60} min`}</option>)}
               </select>
             </label>
           </div>

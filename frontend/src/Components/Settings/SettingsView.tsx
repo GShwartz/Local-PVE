@@ -3,6 +3,8 @@ import { Server, Database, ShieldAlert, Save, RefreshCw, Check, Network, Plus, T
 import { setSchemePreference, useColorScheme, type SchemePreference } from '../../theme';
 import AddNodeModal from './AddNodeModal';
 import AddDatastoreModal from './AddDatastoreModal';
+import { showsAgents, showsPve, useLoginMode } from '../../mode';
+import AgentsSettings from './AgentsSettings';
 
 interface SettingsViewProps {
   addAlert: (message: string, type: string) => void;
@@ -96,6 +98,9 @@ const saveDatastores = (ds: Datastore[]) => {
 };
 
 const SettingsView = ({ addAlert }: SettingsViewProps) => {
+  const mode = useLoginMode();
+  const pve = showsPve(mode); // Agent mode hides the Proxmox-only sections
+  const agents = showsAgents(mode); // PVE mode hides the Agents section
   const [proxmoxHost, setProxmoxHost] = useState(
     typeof window !== 'undefined' ? localStorage.getItem('proxmox_host') || 'pve.home.lab' : 'pve.home.lab'
   );
@@ -207,7 +212,7 @@ const SettingsView = ({ addAlert }: SettingsViewProps) => {
           </Section>
 
           {/* Proxmox connection */}
-          <Section title="Proxmox Connection" icon={Server}>
+          {pve && <Section title="Proxmox Connection" icon={Server}>
             <Field label="Proxmox Host" description="Hostname or IP address of the Proxmox server">
               <input
                 type="text"
@@ -236,7 +241,7 @@ const SettingsView = ({ addAlert }: SettingsViewProps) => {
                                   ${verifySSL ? 'translate-x-6' : 'translate-x-1'}`} />
               </button>
             </Field>
-          </Section>
+          </Section>}
 
           {/* Database */}
           <Section title="Database" icon={Database}>
@@ -259,7 +264,7 @@ const SettingsView = ({ addAlert }: SettingsViewProps) => {
         {/* Right column */}
         <div>
           {/* Dashboard */}
-          <Section title="Dashboard" icon={RefreshCw}>
+          {pve && <Section title="Dashboard" icon={RefreshCw}>
             <Field label="VM Refresh Interval" description="How often to poll Proxmox for VM status (milliseconds)">
               <select
                 value={refetchInterval}
@@ -273,10 +278,10 @@ const SettingsView = ({ addAlert }: SettingsViewProps) => {
                 <option value="10000">10 seconds</option>
               </select>
             </Field>
-          </Section>
+          </Section>}
 
           {/* Infrastructure */}
-          <Section title="Infrastructure" icon={Network}>
+          {pve && <Section title="Infrastructure" icon={Network}>
             {/* PVE Nodes */}
             <Field label="PVE Nodes" description="Proxmox VE nodes managed by this application">
               <button
@@ -348,7 +353,7 @@ const SettingsView = ({ addAlert }: SettingsViewProps) => {
                 ))
               )}
             </div>
-          </Section>
+          </Section>}
 
           {/* About */}
           <Section title="About" icon={ShieldAlert}>
@@ -360,6 +365,9 @@ const SettingsView = ({ addAlert }: SettingsViewProps) => {
           </Section>
         </div>
       </div>
+
+      {/* Agents: action defaults, global and per agent (AgentsSettings.tsx) */}
+      {agents && <AgentsSettings addAlert={addAlert} />}
 
       {nodeModalOpen && (
         <AddNodeModal

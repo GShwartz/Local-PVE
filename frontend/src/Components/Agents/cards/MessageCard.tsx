@@ -1,6 +1,7 @@
 import { useId, useState } from 'react';
 import { MessageSquare, Send } from 'lucide-react';
 import { useAgentJob, jobStateError } from '../useAgentJob';
+import { useAgentDefaults, useDefaulted, withValue } from '../agentSettingsApi';
 import { CardButton, CardHead, ErrorNote, OfflineNote, Spinner, type AgentCardProps } from './common';
 
 interface MessageResult {
@@ -25,10 +26,12 @@ const RESPONSE_LABEL: Record<string, string> = {
  */
 const MessageCard = ({ agent, isAdmin }: AgentCardProps) => {
   const uid = useId();
-  const [title, setTitle] = useState('Message from IT');
+  // Pre-filled from Settings → Agents (per-agent override, else global).
+  const { defaults } = useAgentDefaults(agent.id, isAdmin);
+  const [title, setTitle] = useDefaulted<string>(defaults?.message.title, 'Message from IT');
   const [bodyText, setBodyText] = useState('');
-  const [buttons, setButtons] = useState<'ok' | 'yesno'>('ok');
-  const [timeoutS, setTimeoutS] = useState(0);
+  const [buttons, setButtons] = useDefaulted<'ok' | 'yesno'>(defaults?.message.buttons, 'ok');
+  const [timeoutS, setTimeoutS] = useDefaulted<number>(defaults?.message.timeout_s, 0);
   const job = useAgentJob<MessageResult>(agent.id);
   const { state, running } = job;
   const titleId = `ag-msg-${agent.id}`;
@@ -76,7 +79,7 @@ const MessageCard = ({ agent, isAdmin }: AgentCardProps) => {
               <select value={timeoutS} onChange={(e) => setTimeoutS(Number(e.target.value))}
                 className="px-2 py-1 text-xs border border-gray-300 rounded-md">
                 <option value={0}>never</option>
-                {[30, 60, 120, 300].map((t) => <option key={t} value={t}>{t < 60 ? `${t} s` : `${t / 60} min`}</option>)}
+                {withValue([30, 60, 120, 300], timeoutS).filter((t) => t > 0).map((t) => <option key={t} value={t}>{t < 60 ? `${t} s` : `${t / 60} min`}</option>)}
               </select>
             </label>
           </div>

@@ -254,6 +254,20 @@ class AgentEnrollmentToken(Base):
     revoked: Mapped[bool] = mapped_column(Boolean, nullable=False, default=False)
 
 
+# ── 9. agent_settings ────────────────────────────────────────────────────────
+class AgentSetting(Base):
+    """Agents settings (Phase 4): action defaults. scope 'global' = every agent; scope '<agent id>' = a sparse
+    per-agent override. Validated by services/agent_settings_pure.py. A new table, so create_all adds it."""
+    __tablename__ = "agent_settings"
+
+    scope: Mapped[str] = mapped_column(String(64), primary_key=True)
+    value: Mapped[Optional[dict]] = mapped_column(JSONB, nullable=True)
+    updated_at: Mapped[datetime] = mapped_column(
+        DateTime(timezone=True), nullable=False, server_default=func.now(), onupdate=func.now()
+    )
+    updated_by: Mapped[Optional[str]] = mapped_column(String(128), nullable=True)
+
+
 # ── Future owned-entity template ──────────────────────────────────────────────
 # To add a new user-owned feature (e.g. apps, containers, networks):
 #

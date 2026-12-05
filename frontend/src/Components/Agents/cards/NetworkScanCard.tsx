@@ -22,7 +22,7 @@ const NetworkScanCard = ({ agent, isAdmin }: AgentCardProps) => {
     <section aria-labelledby={titleId} className="w-full text-left">
       <CardHead id={titleId} title="Network scan"
         badge={r && <span className="text-xs text-gray-500">{r.count ?? devices.length} on {r.subnet ?? '?'}</span>}>
-        <CardButton onClick={() => void job.start('net.scan', { resolve_names: true })} disabled={!can || running} busy={running}>
+        <CardButton onClick={() => void job.start('net.scan', {}) /* resolve_names: Settings → Agents (backend default) */} disabled={!can || running} busy={running}>
           <Radar size={13} aria-hidden="true" /> {running ? 'Scanning…' : 'Scan'}
         </CardButton>
       </CardHead>

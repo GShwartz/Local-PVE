@@ -6,6 +6,7 @@ import {
   type FsEntry, type ScreenshotWatcherConfig, type TransferMeta,
 } from '../agentsApi';
 import { useAgentRunner } from '../useAgentJob';
+import { agentSettingsAgentKey, useAgentDefaults } from '../agentSettingsApi';
 import { CardButton, CardHead, ErrorNote, Loading, OfflineNote, Spinner, type AgentCardProps } from './common';
 
 const PRESETS = [30, 60, 120, 300];
@@ -23,6 +24,9 @@ const ScreenshotWatcherCard = ({ agent, isAdmin, addAlert }: AgentCardProps) => 
     enabled: isAdmin, staleTime: 30_000,
   });
   const { busy, run } = useAgentRunner(addAlert);
+  // No watcher of its own: the agent runs the global one from Settings → Agents (if set); show that.
+  const { watcher: eff } = useAgentDefaults(agent.id, isAdmin);
+  const inherited = !cfgQuery.data?.screenshot_watcher && eff?.source === 'global' ? eff.config : null;
   const titleId = `ag-watch-${agent.id}`;
   const canEdit = isAdmin && agent.online;
 
@@ -35,14 +39,14 @@ const ScreenshotWatcherCard = ({ agent, isAdmin, addAlert }: AgentCardProps) => 
 
   // Load the stored config into the form once.
   useEffect(() => {
-    const w = cfgQuery.data?.screenshot_watcher;
+    const w = cfgQuery.data?.screenshot_watcher ?? inherited;
     if (w) {
       setEnabled(w.enabled);
       setThresholds(w.thresholds_s?.length ? w.thresholds_s : [30, 60, 120]);
       setActiveDelay(w.active_delay_s ?? 1);
       setDir(w.dir || DEFAULT_DIR);
     }
-  }, [cfgQuery.data]);
+  }, [cfgQuery.data, inherited]);
 
   const toggleThreshold = (t: number) =>
     setThresholds((prev) => prev.includes(t) ? prev.filter((x) => x !== t) : [...prev, t].sort((a, b) => a - b));
@@ -54,7 +58,7 @@ const ScreenshotWatcherCard = ({ agent, isAdmin, addAlert }: AgentCardProps) => 
       min_interval_s: 5, dir: dir.trim() || DEFAULT_DIR,
     };
     void run('save', () => putAgentConfig(agent.id, { screenshot_watcher: watcher }),
-      { refetch: [agentConfigKey(agent.id)], success: enabled ? 'Screenshot watcher enabled' : 'Screenshot watcher saved' });
+      { refetch: [agentConfigKey(agent.id), agentSettingsAgentKey(agent.id)], success: enabled ? 'Screenshot watcher enabled' : 'Screenshot watcher saved' });
   };
 
   const loadShots = () =>
@@ -79,12 +83,15 @@ const ScreenshotWatcherCard = ({ agent, isAdmin, addAlert }: AgentCardProps) => 
   return (
     <section aria-labelledby={titleId} className="w-full text-left">
       <CardHead id={titleId} title="Screenshot watcher"
-        badge={cfgQuery.data?.screenshot_watcher?.enabled
+        badge={(cfgQuery.data?.screenshot_watcher ?? inherited)?.enabled
           ? <span className="px-2 py-0.5 rounded-full text-xs font-semibold bg-emerald-100 text-emerald-800">On</span>
           : <span className="px-2 py-0.5 rounded-full text-xs font-semibold bg-gray-100 text-gray-600">Off</span>} />
 
       {!agent.online && <div className="mb-3"><OfflineNote what="The watcher config" /></div>}
       {cfgQuery.isLoading && <Loading>Loading config…</Loading>}
+      {inherited && (
+        <p className="mb-2 text-xs text-gray-500">Using the global default from Settings → Agents. Saving here gives this agent its own.</p>
+      )}
 
       <fieldset disabled={!canEdit || busy.has('save')} className="space-y-3">
         <label className="flex items-center gap-2 text-sm font-medium text-gray-800">

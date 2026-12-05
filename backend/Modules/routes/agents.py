@@ -35,6 +35,7 @@ from fastapi.responses import FileResponse, HTMLResponse, Response
 from pydantic import BaseModel, Field
 
 from Modules.services import pve_lookup
+from Modules.services import agent_settings_store
 from Modules.services.agent_hub import AgentOffline, hub
 from Modules.services.agent_store import get_agent_store
 from Modules.services.agent_transfers import MAX_TRANSFER_BYTES, get_transfer_store
@@ -399,8 +400,9 @@ async def agent_socket(ws: WebSocket, store=Depends(get_agent_store)):
     try:
         await conn.send({"type": "welcome", "agent_id": agent_id,
                          "name": agent.get("name") or hello.get("hostname") or agent_id})
-        # Push the stored per-agent config so watchers resume after a restart (Phase 1).
-        await conn.send({"type": "config", "config": agent.get("config") or {}})
+        # Push the stored per-agent config so watchers resume after a restart (Phase 1); the global screenshot
+        # watcher (Agents settings, Phase 4) fills in when the agent has none of its own.
+        await conn.send({"type": "config", "config": await agent_settings_store.config_for_push(agent.get("config"))})
         while not conn.closed:
             msg = await ws.receive()
             if msg.get("type") == "websocket.disconnect":
@@ -836,7 +838,7 @@ async def put_agent_config(agent_id: str, body: ConfigBody, caller=Depends(requi
     except ParamError as e:
         raise HTTPException(status_code=400, detail=str(e))
     updated = await store.update_agent(agent_id, config=clean)
-    pushed = await hub.push_config(agent_id, clean)
+    pushed = await hub.push_config(agent_id, await agent_settings_store.config_for_push(clean))
     await _audit(store, "agent_config", caller.get("username"), {"agent_id": agent_id, "config": clean})
     return {"config": (updated or {}).get("config") or {}, "pushed": pushed}
 
@@ -870,6 +872,11 @@ async def patch_agent(agent_id: str, body: AgentPatch, ticket: str, caller=Depen
 async def delete_agent(agent_id: str, caller=Depends(require_admin), store=Depends(get_agent_store)):
     agent = await _get_agent_or_404(store, agent_id)
     await store.delete_agent(agent_id)  # first, so a reconnect can't authenticate in between
+    try:  # its Agents-settings override (Phase 4), best effort
+        await agent_settings_store.get_settings_store().delete(agent_id)
+        agent_settings_store.invalidate(agent_id)
+    except Exception:
+        pass
     await hub.disconnect(agent_id, 4401, "agent removed")
     await _audit(store, "agent_delete", caller.get("username"),
                  {"agent_id": agent_id, "name": agent.get("name"), "hostname": agent.get("hostname")})
@@ -897,6 +904,8 @@ async def run_action(agent_id: str, body: ActionRequest, caller=Depends(require_
             params.setdefault("url", "/agents/package")
             params.setdefault("sha256", pkg["sha256"])
             params.setdefault("version", pkg["version"])
+    # Parameters left out take the Agents settings defaults (Phase 4): per-agent override, else global.
+    params = await agent_settings_store.apply_defaults(agent, body.action, params)
     try:
         clean = validate_action(body.action, params, agent.get("os"), agent.get("capabilities") or [])
     except ParamError as e:
@@ -939,3 +948,9 @@ async def cancel_job(agent_id: str, job_id: str, caller=Depends(require_admin), 
         await _audit(store, "agent_action_cancel", caller.get("username"),
                      {"agent_id": agent_id, "job_id": job_id, "action": job.action})
     return {"job_id": job.id, "status": job.status}
+
+
+# Agents settings (Phase 4): /agent-settings routes (their own paths, so the order here doesn't matter).
+from Modules.routes.agent_settings import router as _agent_settings_router  # noqa: E402
+
+router.include_router(_agent_settings_router)

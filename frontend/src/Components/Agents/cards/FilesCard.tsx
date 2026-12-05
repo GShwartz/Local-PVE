@@ -4,6 +4,7 @@ import {
   downloadAgentFile, runActionResult, uploadAgentFile, type FsEntry, type TransferMeta,
 } from '../agentsApi';
 import { useAgentRunner } from '../useAgentJob';
+import { useAgentDefaults } from '../agentSettingsApi';
 import { CardButton, CardHead, ErrorNote, OfflineNote, Spinner, type AgentCardProps } from './common';
 
 interface FsListResult { path: string; entries: FsEntry[]; truncated?: boolean }
@@ -36,7 +37,10 @@ const fmtSize = (n: number) => {
  * into the current directory (uploadAgentFile -> fs.write). Transfers go through the backend. Admin only.
  */
 const FilesCard = ({ agent, isAdmin, addAlert }: AgentCardProps) => {
-  const home = agent.os === 'windows' ? 'C:\\Users' : '/home';
+  // Start folder: Settings → Agents (per-agent override, else global); the first listing waits for it.
+  const { defaults, ready } = useAgentDefaults(agent.id, isAdmin);
+  const home = defaults?.files[agent.os === 'windows' ? 'windows_start_path' : 'linux_start_path']
+    ?? (agent.os === 'windows' ? 'C:\\Users' : '/home');
   const [path, setPath] = useState(home);
   const [input, setInput] = useState(home);
   const [entries, setEntries] = useState<FsEntry[] | null>(null);
@@ -62,7 +66,8 @@ const FilesCard = ({ agent, isAdmin, addAlert }: AgentCardProps) => {
     }
   };
 
-  useEffect(() => { if (can && entries === null) void list(home); /* initial */ }, [can]); // eslint-disable-line react-hooks/exhaustive-deps
+  useEffect(() => { if (entries === null) { setPath(home); setInput(home); } }, [home]); // eslint-disable-line react-hooks/exhaustive-deps
+  useEffect(() => { if (can && ready && entries === null) void list(home); /* initial */ }, [can, ready]); // eslint-disable-line react-hooks/exhaustive-deps
 
   const download = (entry: FsEntry) =>
     run(`dl:${entry.name}`, async () => {
@@ -74,7 +79,8 @@ const FilesCard = ({ agent, isAdmin, addAlert }: AgentCardProps) => {
     run('upload', async () => {
       const up = await uploadAgentFile(agent.id, file);
       await runActionResult(agent.id, 'fs.write',
-        { path: join(path, file.name, agent.os), url: up.url, sha256: up.sha256, overwrite: true }, { waitS: 25 });
+        // overwrite: left out, so Settings → Agents decides (files.upload_overwrite, on by default)
+        { path: join(path, file.name, agent.os), url: up.url, sha256: up.sha256 }, { waitS: 25 });
       await list(path);
     }, { success: `Uploaded ${file.name}` });
 

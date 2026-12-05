@@ -5,6 +5,7 @@ import ConfirmActionDialog from '../../TableComponents/ActionButtons/ConfirmActi
 import { Switch } from '../../TableComponents/ExpandedRow/Firewall/FirewallControls';
 import { agentActionKey, runActionResult, type RdpStatus } from '../agentsApi';
 import { useAgentRunner } from '../useAgentJob';
+import { useAgentDefaults, useDefaulted } from '../agentSettingsApi';
 import {
   CardHead, ErrorNote, InfoLine, Loading, OfflineNote, ReloadButton, readError, useAgentRead, type AgentCardProps,
 } from './common';
@@ -24,7 +25,8 @@ const RdpCard = ({ agent, isAdmin, addAlert }: AgentCardProps) => {
   const key = agentActionKey(agent.id, 'rdp.status');
   const status = useAgentRead<RdpStatus>(agent, 'rdp.status', can);
   const { busy, run } = useAgentRunner(addAlert);
-  const [includeUser, setIncludeUser] = useState(true);
+  const { defaults } = useAgentDefaults(agent.id, isAdmin); // Settings → Agents
+  const [includeUser, setIncludeUser] = useDefaulted<boolean>(defaults?.rdp.include_current_user, true);
   const [confirmOff, setConfirmOff] = useState(false);
   const titleId = `ag-rdp-${agent.id}`;
   const s = status.data;

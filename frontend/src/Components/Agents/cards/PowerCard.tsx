@@ -1,14 +1,16 @@
-import { useId, useState } from 'react';
+import { useId } from 'react';
 import { RotateCw } from 'lucide-react';
 import { CardButton, CardHead, OfflineNote, type AgentCardProps } from './common';
 import type { useAgentAdmin } from '../useAgentAdmin';
+import { useAgentDefaults, useDefaulted, withValue } from '../agentSettingsApi';
 
 const DELAYS = [5, 30, 60, 300];
 
 /** Power: reboot the machine (`power.reboot`), after a confirmation. */
 const PowerCard = ({ agent, isAdmin, admin }: AgentCardProps & { admin: ReturnType<typeof useAgentAdmin> }) => {
   const uid = useId();
-  const [delay, setDelay] = useState(5);
+  const { defaults } = useAgentDefaults(agent.id, isAdmin); // Settings → Agents
+  const [delay, setDelay] = useDefaulted<number>(defaults?.power.reboot_delay_s, 5);
   const titleId = `ag-power-${agent.id}`;
   const busy = admin.busy.has(`reboot-${agent.id}`);
   const can = isAdmin && agent.online;
@@ -23,7 +25,7 @@ const PowerCard = ({ agent, isAdmin, admin }: AgentCardProps & { admin: ReturnTy
             Delay
             <select id={`${uid}-d`} value={delay} onChange={(e) => setDelay(Number(e.target.value))} disabled={!can || busy}
               className="h-8 px-2 text-sm font-normal border border-gray-300 rounded-lg">
-              {DELAYS.map((d) => <option key={d} value={d}>{d < 60 ? `${d} seconds` : `${d / 60} minute${d > 60 ? 's' : ''}`}</option>)}
+              {withValue(DELAYS, delay).map((d) => <option key={d} value={d}>{d < 60 ? `${d} seconds` : `${d / 60} minute${d > 60 ? 's' : ''}`}</option>)}
             </select>
           </label>
           <CardButton tone="red" onClick={() => admin.askReboot(agent, delay)} disabled={!can || busy} busy={busy}>
