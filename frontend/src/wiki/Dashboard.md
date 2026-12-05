@@ -1,6 +1,6 @@
 # Dashboard
 
-The dashboard is the first page after you sign in. A switch at the top picks **Virtual machines**, **Agents** or **All** (both lists, one under the other). A session without Proxmox (a local agent account, or during a Proxmox outage) shows only the agents. What you can do in the tables depends on your [role and permissions](Getting-Started.md#what-you-can-see-and-do): viewers see the same tables with the action buttons greyed out. This page is about the VM table. The agents table is described in [Agents](Agents.md#the-agents-table).
+The dashboard is the first page after you sign in. A switch at the top picks **Virtual machines**, **Containers**, **Agents** or **All** (the three lists, one under the other). A session without Proxmox (a local agent account, or during a Proxmox outage) shows only the agents. What you can do in the tables depends on your [role and permissions](Getting-Started.md#what-you-can-see-and-do): viewers see the same tables with the action buttons greyed out. This page is about the VM table. The containers table is described in [Containers](Containers.md), the agents table in [Agents](Agents.md#the-agents-table).
 
 ![The VM table](images/dashboard-vms.png)
 
@@ -122,5 +122,5 @@ The sidebar's **VM Management** section (admins, and operators with the **Create
 
 - **Create VM:** see [Create a VM](Create-VM.md).
 - **Deploy App:** creates a VM with an application installed (Nginx, PostgreSQL, Docker, Grafana and more). You fill in a few values, such as a password or a port; see [Ready-made app scripts](Create-VM.md#ready-made-app-scripts).
-- **Create LXC Container:** coming soon.
+- **Create LXC Container:** see [Create an LXC container](Create-LXC.md).
 - **Create K8s Cluster:** a planning form for a Kubernetes cluster; it doesn't create anything yet.

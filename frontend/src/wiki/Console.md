@@ -1,6 +1,6 @@
 # Console
 
-The console shows a VM's screen in a browser tab and lets you use its keyboard and mouse, as if you sat in front of it. It works for any VM, with or without an operating system or network, because it connects to the VM's virtual display through Proxmox (noVNC).
+The console shows a VM's screen in a browser tab and lets you use its keyboard and mouse, as if you sat in front of it. It works for any VM, with or without an operating system or network, because it connects to the VM's virtual display through Proxmox (noVNC). LXC containers have the same console, opened from the [containers table](Containers.md#console).
 
 ![The console of a stopped VM](images/console-stopped.png)
 

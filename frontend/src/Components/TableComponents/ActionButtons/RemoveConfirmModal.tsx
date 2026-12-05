@@ -6,9 +6,12 @@ interface RemoveConfirmModalProps {
   vmName: string;
   onConfirm: () => void;
   onCancel: () => void;
+  /** Defaults: "Remove Virtual Machine" / "Remove VM" (containers pass their own). */
+  heading?: string;
+  confirmLabel?: string;
 }
 
-const RemoveConfirmModal = ({ vmName, onConfirm, onCancel }: RemoveConfirmModalProps) => {
+const RemoveConfirmModal = ({ vmName, onConfirm, onCancel, heading = 'Remove Virtual Machine', confirmLabel = 'Remove VM' }: RemoveConfirmModalProps) => {
   const [inputValue, setInputValue] = useState('');
   const inputRef = useRef<HTMLInputElement>(null);
   const matches = inputValue === vmName;
@@ -58,7 +61,7 @@ const RemoveConfirmModal = ({ vmName, onConfirm, onCancel }: RemoveConfirmModalP
             </svg>
           </div>
           <div>
-            <h3 className="text-sm font-semibold text-gray-900">Remove Virtual Machine</h3>
+            <h3 className="text-sm font-semibold text-gray-900">{heading}</h3>
             <p className="text-xs text-gray-500 mt-0.5">This action is permanent and cannot be undone.</p>
           </div>
         </div>
@@ -125,7 +128,7 @@ const RemoveConfirmModal = ({ vmName, onConfirm, onCancel }: RemoveConfirmModalP
             disabled={!matches}
             className="flex-1 px-4 py-2 bg-red-600 hover:bg-red-700 disabled:opacity-40 disabled:cursor-not-allowed text-white rounded-lg text-sm font-semibold transition-colors"
           >
-            Remove VM
+            {confirmLabel}
           </button>
         </div>
       </div>

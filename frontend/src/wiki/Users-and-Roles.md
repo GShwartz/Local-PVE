@@ -45,13 +45,13 @@ An admin decides, per operator, what they may do. The permissions apply to every
 2. In an operator's row, click **Permissions** (the list icon). Under the role, the row says **Default permissions** or how many are ticked.
 3. Tick what they may do, or use **All** / **None** for a group, then click **Save**.
 
-**Reset to defaults** deletes the saved list. An operator with no saved list gets the **default** permissions: the VM features Proxmox gives the `LocalPVEOperator` role (power, console, Create VM, clone, remove, snapshots, disks, network, settings and notes, Remote SSH) and no agent actions.
+**Reset to defaults** deletes the saved list. An operator with no saved list gets the **default** permissions: the VM features Proxmox gives the `LocalPVEOperator` role (power, console, Create VM, clone, remove, snapshots, disks, network, settings and notes, Remote SSH), every container permission, and no agent actions. An operator whose list was saved before containers existed (2026-12-05) has no container permission until an admin ticks them.
 
 | Group | Permission | Lets them |
 |---|---|---|
 | Virtual machines | Power | Start, shut down, stop, reboot, reset, suspend and resume VMs (row buttons and the console's Power menu) |
 | | Console | Open a VM's console |
-| | Create VMs | Create VMs and upload ISO images; the sidebar's VM Management section |
+| | Create VMs | Create VMs and upload ISO images; the sidebar's Create VM, Deploy App and Create K8s Cluster |
 | | Clone | Clone VMs and disks |
 | | Remove VMs | Delete VMs and their disks |
 | | Snapshots | Take, revert and delete snapshots |
@@ -61,6 +61,11 @@ An admin decides, per operator, what they may do. The permissions apply to every
 | | VM firewall | Change a VM's firewall options, rules and NIC firewall flags |
 | | Remote SSH | Open SSH sessions to Linux VMs (the VM's own login is still needed) |
 | | Remote desktop (VMs) | Open remote desktop to Windows VMs directly, without an agent |
+| Containers | Power | Start, shut down, stop and reboot LXC containers (row buttons and the console's Power menu) |
+| | Console | Open a container's console |
+| | Create containers | Create LXC containers and download container templates; the sidebar's Create LXC Container |
+| | Remove containers | Delete stopped containers and their disks |
+| | Snapshots | Take, revert and delete container snapshots |
 | Agents | Command shell and scripts | Run commands and scripts on agents (as SYSTEM or root) |
 | | Files | Browse, upload and download files |
 | | Screenshots | Take screenshots and set up the screenshot watcher |

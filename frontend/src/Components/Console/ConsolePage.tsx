@@ -21,6 +21,10 @@ import { useAccess } from '../../access';
  * VM shows a Start button, and the Power menu (Start, Shutdown, Reboot, Pause/Resume, Reset,
  * Stop) runs the usual /vm/{node}/qemu/{vmid}/{action} and waits for its task. The screen
  * connects whenever the VM is running and reconnects after a reboot.
+ *
+ * kind="lxc" (`&kind=lxc`, the Containers table): the same page for an LXC container. Endpoints
+ * /lxc/{node}/{vmid}/{status|vncproxy|<action>} and the relay /ws/lxc-console/{node}/{vmid}; permissions
+ * ct.power / ct.console; the Power menu has Start, Shutdown, Reboot and Stop; no Ctrl+Alt+Del.
  */
 
 type VmState = { status: string; qmpstatus?: string };
@@ -37,9 +41,18 @@ const ACTION_LABEL: Record<Action, string> = {
   resume: 'Resuming…', reset: 'Resetting…', stop: 'Stopping…',
 };
 // Actions that ask first, in the same dialog as the VM table's Stop, Shutdown and Suspend.
-const CONFIRM: Partial<Record<Action, {
-  title: string; message: string; label: string; icon: IconType; tone: 'danger' | 'warning';
-}>> = {
+type Confirm = { title: string; message: string; label: string; icon: IconType; tone: 'danger' | 'warning' };
+const CONFIRM_CT: Partial<Record<Action, Confirm>> = {
+  stop: {
+    title: 'Force stop this container?', label: 'Stop container', icon: FiSquare, tone: 'danger',
+    message: 'Its processes are killed at once. Unsaved data in the container is lost. To let it close cleanly, use Shutdown.',
+  },
+  shutdown: {
+    title: 'Shut down this container?', label: 'Shut down', icon: FiPower, tone: 'warning',
+    message: 'Asks its init system to shut down. Its services stay unavailable until it is started again.',
+  },
+};
+const CONFIRM: Partial<Record<Action, Confirm>> = {
   stop: {
     title: 'Force stop this VM?', label: 'Stop VM', icon: FiSquare, tone: 'danger',
     message: 'It stops at once, like pulling the power plug. Unsaved data in the guest is lost. To let the guest close cleanly, use Shutdown.',
@@ -63,11 +76,16 @@ interface ConsolePageProps {
   node: string;
   vmid: number;
   name?: string;
+  /** 'lxc': an LXC container (the Containers table). */
+  kind?: 'qemu' | 'lxc';
 }
 
 const sleep = (ms: number) => new Promise((r) => setTimeout(r, ms));
 
-const ConsolePage = ({ node, vmid, name }: ConsolePageProps) => {
+const ConsolePage = ({ node, vmid, name, kind = 'qemu' }: ConsolePageProps) => {
+  const isCt = kind === 'lxc';
+  const noun = isCt ? 'Container' : 'VM';
+  const confirms = isCt ? CONFIRM_CT : CONFIRM;
   const screenRef = useRef<HTMLDivElement>(null);
   const rfbRef = useRef<RFB | null>(null);
   const retriesRef = useRef(0);
@@ -81,11 +99,11 @@ const ConsolePage = ({ node, vmid, name }: ConsolePageProps) => {
 
   // Power controls need the Power permission (admins; operators an admin allowed). Without it the user only
   // watches and types. The backend refuses the power actions too (main.PermissionGate).
-  const canPower = useAccess().can('vm.power');
-  const label = name ? `${name} (${vmid})` : `VM ${vmid}`;
+  const canPower = useAccess().can(isCt ? 'ct.power' : 'vm.power');
+  const label = name ? `${name} (${vmid})` : `${isCt ? 'CT' : 'VM'} ${vmid}`;
   const running = vm?.status === 'running';
-  const paused = running && (vm?.qmpstatus === 'paused' || vm?.qmpstatus === 'suspended');
-  const base = `/vm/${encodeURIComponent(node)}/qemu/${vmid}`;
+  const paused = !isCt && running && (vm?.qmpstatus === 'paused' || vm?.qmpstatus === 'suspended');
+  const base = isCt ? `/lxc/${encodeURIComponent(node)}/${vmid}` : `/vm/${encodeURIComponent(node)}/qemu/${vmid}`;
 
   useEffect(() => {
     document.title = `Console · ${label}`;
@@ -98,7 +116,7 @@ const ConsolePage = ({ node, vmid, name }: ConsolePageProps) => {
       setVm(data);
       setVmError(null);
     } catch (err: any) {
-      setVmError(err?.response?.data?.detail || err?.message || 'Could not read the VM state.');
+      setVmError(err?.response?.data?.detail || err?.message || `Could not read the ${isCt ? 'container' : 'VM'} state.`);
     }
   }, [base]);
 
@@ -126,13 +144,13 @@ const ConsolePage = ({ node, vmid, name }: ConsolePageProps) => {
       setConn((c) => (c.kind === 'retrying' ? c : { kind: 'connecting' }));
       try {
         const { data } = await api.post<{ port: string; ticket: string }>(
-          `/console/${encodeURIComponent(node)}/${vmid}/vncproxy`,
+          isCt ? `${base}/vncproxy` : `/console/${encodeURIComponent(node)}/${vmid}/vncproxy`,
         );
         if (cancelled || !screenRef.current) return;
         // Read the ticket now: the API interceptor may have refreshed it during the POST.
         const ticket = localStorage.getItem('ticket') ?? '';
         const url =
-          `${wsBase()}/ws/console/${encodeURIComponent(node)}/${vmid}` +
+          `${wsBase()}/ws/${isCt ? 'lxc-console' : 'console'}/${encodeURIComponent(node)}/${vmid}` +
           `?port=${encodeURIComponent(data.port)}&vncticket=${encodeURIComponent(data.ticket)}` +
           `&ticket=${encodeURIComponent(ticket)}`;
         // VNC password auth only uses `password`; the typings want all three fields.
@@ -187,7 +205,7 @@ const ConsolePage = ({ node, vmid, name }: ConsolePageProps) => {
         // already closed
       }
     };
-  }, [running, connectKey, node, vmid, refreshVm]);
+  }, [running, connectKey, node, vmid, refreshVm, isCt, base]);
 
   // ── Power actions ──
   const runAction = async (action: Action) => {
@@ -195,7 +213,9 @@ const ConsolePage = ({ node, vmid, name }: ConsolePageProps) => {
     setBusy(action);
     setNotice(null);
     try {
-      const { data: upid } = await api.post<string>(`${base}/${action}`);
+      // The VM route answers the UPID itself, the container route {upid}.
+      const { data } = await api.post<string | { upid: string }>(`${base}/${action}`);
+      const upid = typeof data === 'string' ? data : data.upid;
       let result: TaskStatus | null = null;
       for (let i = 0; i < 600; i++) { // up to 10 min (a guest shutdown can be slow)
         const { data } = await api.get<TaskStatus>(`/task/${encodeURIComponent(node)}/${upid}`);
@@ -215,7 +235,7 @@ const ConsolePage = ({ node, vmid, name }: ConsolePageProps) => {
 
   const request = (action: Action) => {
     if (!canPower) return;
-    if (CONFIRM[action]) setConfirming(action);
+    if (confirms[action]) setConfirming(action);
     else runAction(action);
   };
 
@@ -229,7 +249,7 @@ const ConsolePage = ({ node, vmid, name }: ConsolePageProps) => {
     return running && !paused; // shutdown, reboot, reset
   };
 
-  const menuItems: PopupMenuItem[] = [
+  const allItems: PopupMenuItem[] = [
     { key: 'start', label: 'Start', icon: Play, iconClassName: 'text-green-600', onSelect: () => request('start'), disabled: !can('start') },
     { key: 'shutdown', label: 'Shutdown', icon: Power, onSelect: () => request('shutdown'), disabled: !can('shutdown') },
     { key: 'reboot', label: 'Reboot', icon: RotateCw, onSelect: () => request('reboot'), disabled: !can('reboot') },
@@ -239,6 +259,8 @@ const ConsolePage = ({ node, vmid, name }: ConsolePageProps) => {
     { key: 'reset', label: 'Reset', icon: RotateCcw, tone: 'danger', onSelect: () => request('reset'), disabled: !can('reset') },
     { key: 'stop', label: 'Stop', icon: Square, tone: 'danger', onSelect: () => request('stop'), disabled: !can('stop') },
   ];
+  // Containers: no pause/resume or reset (Proxmox's LXC suspend is experimental).
+  const menuItems = isCt ? allItems.filter((i) => ['start', 'shutdown', 'reboot', 'stop'].includes(i.key)) : allItems;
 
   // ── Header status ──
   const pill: { text: string; cls: string; spin?: boolean } = busy
@@ -282,15 +304,17 @@ const ConsolePage = ({ node, vmid, name }: ConsolePageProps) => {
               <PowerOff size={14} aria-hidden="true" /> Power <ChevronDown size={12} aria-hidden="true" />
             </PopupMenu>
           )}
-          <button
-            type="button"
-            className={btn}
-            disabled={conn.kind !== 'connected'}
-            onClick={() => rfbRef.current?.sendCtrlAltDel()}
-            title="Send Ctrl+Alt+Del to the VM"
-          >
-            Ctrl+Alt+Del
-          </button>
+          {!isCt && (
+            <button
+              type="button"
+              className={btn}
+              disabled={conn.kind !== 'connected'}
+              onClick={() => rfbRef.current?.sendCtrlAltDel()}
+              title="Send Ctrl+Alt+Del to the VM"
+            >
+              Ctrl+Alt+Del
+            </button>
+          )}
           <button
             type="button"
             className={`${btn} px-2`}
@@ -303,8 +327,8 @@ const ConsolePage = ({ node, vmid, name }: ConsolePageProps) => {
         </div>
       </header>
 
-      {confirming && CONFIRM[confirming] && (() => {
-        const c = CONFIRM[confirming]!;
+      {confirming && confirms[confirming] && (() => {
+        const c = confirms[confirming]!;
         return (
           <ConfirmActionDialog
             title={c.title}
@@ -339,7 +363,7 @@ const ConsolePage = ({ node, vmid, name }: ConsolePageProps) => {
                 <p className="text-sm text-red-700">{vmError}</p>
               ) : !running ? (
                 <>
-                  <p className="text-base font-semibold text-gray-800">VM is stopped</p>
+                  <p className="text-base font-semibold text-gray-800">{noun} is stopped</p>
                   <p className="mt-1 text-sm text-gray-500">
                     {canPower
                       ? 'Start it to see its screen here.'
@@ -352,7 +376,7 @@ const ConsolePage = ({ node, vmid, name }: ConsolePageProps) => {
                     className="mt-4 inline-flex items-center gap-2 px-4 h-9 rounded-lg text-sm font-semibold bg-green-600 text-white hover:bg-green-700 disabled:opacity-60 disabled:cursor-not-allowed"
                   >
                     {busy === 'start' ? <FiRefreshCw className="w-4 h-4 animate-spin" aria-hidden="true" /> : <Play size={16} aria-hidden="true" />}
-                    {busy === 'start' ? 'Starting…' : 'Start VM'}
+                    {busy === 'start' ? 'Starting…' : `Start ${isCt ? 'container' : 'VM'}`}
                   </button>}
                 </>
               ) : conn.kind === 'error' ? (

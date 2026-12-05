@@ -7,8 +7,8 @@ export interface NodeOption { id: string; label: string }
 
 const DEFAULT_NICS = [{ model: 'virtio', bridge: 'vmbr0' }];
 
-/** Local node first, then any extra nodes saved from Settings → Add Node (localStorage). */
-const buildNodeOptions = (node: string): NodeOption[] => {
+/** Local node first, then any extra nodes saved from Settings → Add Node (localStorage). Also used by Create LXC. */
+export const buildNodeOptions = (node: string): NodeOption[] => {
   try {
     const raw = localStorage.getItem('local-pve-nodes');
     const extraNodes = raw ? JSON.parse(raw) : [];

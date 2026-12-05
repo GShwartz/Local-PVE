@@ -6,13 +6,17 @@ import './CSS/index.css';
 
 const queryClient = new QueryClient();
 
-// `/?console=<vmid>&node=<node>&name=<name>` opens only the VM console (see openProxmoxConsole).
+// `/?console=<vmid>&node=<node>&name=<name>[&kind=lxc]` opens only the VM (or container) console
+// (see openProxmoxConsole, openContainerConsole).
 // Lazy, so noVNC isn't in the main bundle.
 const ConsolePage = lazy(() => import('./Components/Console/ConsolePage'));
 const pageParams = new URLSearchParams(window.location.search);
 const consoleVmid = Number(pageParams.get('console'));
 const consoleTarget = Number.isInteger(consoleVmid) && consoleVmid > 0
-  ? { vmid: consoleVmid, node: pageParams.get('node') || 'pve', name: pageParams.get('name') || undefined }
+  ? {
+    vmid: consoleVmid, node: pageParams.get('node') || 'pve', name: pageParams.get('name') || undefined,
+    kind: pageParams.get('kind') === 'lxc' ? 'lxc' as const : 'qemu' as const,
+  }
   : null;
 
 // `/?desktop=agent&agent=<id>&name=` or `/?desktop=vm&node=&vmid=&name=` opens only the Remote Desktop

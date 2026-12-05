@@ -1,6 +1,7 @@
 """
 DB access for sign-in without Proxmox: tables `remembered_logins`, `local_accounts`, `app_sessions`
-(audit entries go to `audit_log`). Every method opens its own short session and commits. Rows come
+(audit entries go to `audit_log`), plus the Proxmox sign-in record in `user_sessions` (follows renewals,
+ended by logout). Every method opens its own short session and commits. Rows come
 back as plain dicts. Pure rules (hashing, expiry, tokens) are in app_auth_pure.py.
 
 `get_app_auth_store()` is both the FastAPI dependency and what pve_lookup uses to resolve app session
@@ -14,7 +15,9 @@ from typing import Any, Dict, List, Optional, Tuple
 
 from sqlalchemy import delete, func, select, update
 
-from Modules.database.db_models import AppSession, AppUser, AuditLog, LegacySession, LocalAccount, RememberedLogin
+from Modules.database.db_models import (
+    AppSession, AppUser, AuditLog, LegacySession, LocalAccount, RememberedLogin, UserSession,
+)
 from Modules.services.app_auth_pure import (
     is_app_token, needs_touch, session_expiry, session_usable, token_hash, utcnow, _aware,
 )
@@ -140,6 +143,29 @@ class SqlAppAuthStore:
         async with self._sf() as s:
             await s.execute(update(AppSession).where(AppSession.token_hash == hashed).values(revoked=True))
             await s.commit()
+
+    # ── Proxmox sign-ins (`user_sessions`, written by /login) ──
+    # Proxmox tickets can't be revoked; the row is the app's record of the sign-in. It follows the ticket
+    # through /auth/renew so /auth/logout (which only has the current ticket) can still find and end it.
+
+    async def renew_proxmox_session(self, old_ticket: str, new_ticket: str, new_csrf: str,
+                                    expires_at: datetime) -> int:
+        async with self._sf() as s:
+            res = await s.execute(
+                update(UserSession)
+                .where(UserSession.proxmox_ticket == old_ticket, UserSession.is_active.is_(True))
+                .values(proxmox_ticket=new_ticket, proxmox_csrf_token=new_csrf, expires_at=expires_at))
+            await s.commit()
+            return res.rowcount or 0
+
+    async def end_proxmox_session(self, ticket: str, now: datetime) -> int:
+        async with self._sf() as s:
+            res = await s.execute(
+                update(UserSession)
+                .where(UserSession.proxmox_ticket == ticket, UserSession.is_active.is_(True))
+                .values(is_active=False, expires_at=now))
+            await s.commit()
+            return res.rowcount or 0
 
     # ── legacy app_users sign-ins (tickets of the shared PROXMOX_USER account) ──
 

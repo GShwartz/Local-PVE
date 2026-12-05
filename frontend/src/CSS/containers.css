@@ -1,0 +1,356 @@
+/* ── Containers table (dashboard, src/Components/Containers/) ──
+   Own file. Colours come from the palette (--lp-* variables, light-dark() pairs in index.css), so both themes work
+   without dark: variants. Like .lp-agtable: a size container, cells carry data-col. As it narrows (breakpoints
+   measured with real-looking rows in Playwright, re-measure if you add a column or a button):
+     1. OS folds away (it is in the line under the name)
+     2. Disk folds too; IPs show the first one plus "+N"
+     3. Uptime and CPU fold
+     4. rows become stacked cards with labelled lines
+*/
+.lp-cttable {
+  container: cttable / inline-size;
+  overflow: clip; /* the header's background stays inside the rounded corners */
+}
+.lp-cttable > table > thead > tr > th,
+.lp-cttable > table > tbody > tr.lp-ctrow > :is(td, th) {
+  padding: 0.625rem 0.75rem;
+  text-align: start;
+  vertical-align: middle;
+}
+.lp-cttable > table > thead > tr > th {
+  font-size: 0.6875rem;
+  font-weight: 600;
+  letter-spacing: 0.05em;
+  text-transform: uppercase;
+  white-space: nowrap;
+  color: var(--lp-gray-500);
+}
+.lp-cttable > table > thead > tr > th:has(> button) {
+  padding: 0.25rem 0.375rem;
+}
+.lp-cttable thead th > button {
+  display: inline-flex;
+  align-items: center;
+  gap: 0.25rem;
+  min-block-size: 1.75rem;
+  padding: 0.25rem 0.375rem;
+  border-radius: 0.375rem;
+  font: inherit;
+  letter-spacing: inherit;
+  text-transform: inherit;
+  color: inherit;
+}
+@media (hover: hover) {
+  .lp-cttable thead th > button:hover {
+    background: var(--lp-gray-100);
+    color: var(--lp-gray-900);
+  }
+}
+.lp-cttable thead th > button:focus-visible {
+  outline: 2px solid #3b82f6;
+  outline-offset: 1px;
+}
+.lp-cttable > table > :is(thead, tbody) > tr > :is([data-col='toggle'], [data-col='actions'], [data-col='status']) {
+  inline-size: 1%;
+  white-space: nowrap;
+}
+.lp-cttable > table > :is(thead, tbody) > tr > [data-col='actions'] {
+  text-align: end !important;
+}
+.lp-cttable > table > tbody > tr.lp-ctrow > th[data-col='name'] {
+  font-weight: inherit;
+}
+
+.lp-ct-name {
+  display: block;
+  max-inline-size: 14rem;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+  font-weight: 600;
+  color: var(--lp-gray-900);
+}
+.lp-ct-sub,
+.lp-ct-meta {
+  display: block;
+  max-inline-size: 14rem;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+  font-size: 0.75rem;
+  color: var(--lp-gray-500);
+}
+.lp-ct-meta {
+  display: none;
+}
+
+/* Status: dot + text (or a spinner while a task runs). */
+.lp-ct-status {
+  display: inline-flex;
+  align-items: center;
+  gap: 0.375rem;
+  font-size: 0.8125rem;
+  font-weight: 500;
+  white-space: nowrap;
+  color: var(--lp-gray-700);
+}
+.lp-ct-dot {
+  inline-size: 0.5rem;
+  block-size: 0.5rem;
+  border-radius: 50%;
+  border: 1px solid transparent; /* visible in forced colours */
+  background: var(--lp-gray-400);
+}
+.lp-ct-status[data-state='running'] { @apply text-green-700; }
+.lp-ct-status[data-state='running'] .lp-ct-dot { @apply bg-green-500; }
+.lp-ct-status[data-state='template'] .lp-ct-dot { @apply bg-violet-500; }
+.lp-ct-status[data-state='busy'] { @apply text-blue-700; }
+@media (forced-colors: active) {
+  .lp-ct-dot { border-color: CanvasText; }
+  .lp-ct-status[data-state='running'] .lp-ct-dot { background: CanvasText; }
+}
+
+/* Usage: text + a thin bar. */
+.lp-ct-usage {
+  display: inline-flex;
+  flex-direction: column;
+  gap: 0.25rem;
+  min-inline-size: 6.5rem;
+}
+.lp-ct-usage-text {
+  font-size: 0.8125rem;
+  white-space: nowrap;
+}
+.lp-ct-bar {
+  display: block;
+  block-size: 0.25rem;
+  border-radius: 999px;
+  background: var(--lp-gray-200);
+  overflow: hidden;
+}
+.lp-ct-bar > span {
+  display: block;
+  block-size: 100%;
+  border-radius: inherit;
+  @apply bg-blue-500;
+}
+.lp-ct-bar[data-level='mid'] > span { @apply bg-amber-500; }
+.lp-ct-bar[data-level='high'] > span { @apply bg-red-500; }
+@media (prefers-reduced-motion: no-preference) {
+  .lp-ct-bar > span { transition: inline-size 0.4s ease; }
+}
+
+/* Row actions: one toolbar (one tab stop, arrow keys). */
+.lp-ct-tools {
+  display: inline-flex;
+  align-items: center;
+  gap: 0.125rem;
+}
+.lp-ct-tool {
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  min-inline-size: 2rem;
+  min-block-size: 2rem;
+  border-radius: 0.375rem;
+  color: var(--lp-gray-600);
+}
+@media (pointer: coarse) {
+  .lp-ct-tool { min-inline-size: 2.5rem; min-block-size: 2.5rem; }
+}
+@media (hover: hover) {
+  .lp-ct-tool:not([aria-disabled='true']):hover {
+    background: var(--lp-gray-200);
+    color: var(--lp-gray-900);
+  }
+  .lp-ct-tool[data-tone='go']:not([aria-disabled='true']):hover { @apply text-green-700; }
+  .lp-ct-tool[data-tone='danger']:not([aria-disabled='true']):hover { @apply text-red-700; }
+}
+.lp-ct-tool:focus-visible {
+  outline: 2px solid #3b82f6;
+  outline-offset: 1px;
+}
+.lp-ct-tool[aria-disabled='true'] {
+  opacity: 0.35;
+  cursor: not-allowed;
+}
+
+/* Expanded cards */
+.lp-ct-nets {
+  display: grid;
+  gap: 0.75rem;
+  margin: 0;
+  padding: 0;
+  list-style: none;
+}
+.lp-ct-net-name {
+  margin-block-end: 0.25rem;
+  font-size: 0.8125rem;
+  font-weight: 600;
+  color: var(--lp-gray-900);
+}
+.lp-ct-snapform {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: flex-end;
+  gap: 0.5rem 0.75rem;
+  margin-block-end: 0.875rem;
+  padding-block-end: 0.875rem;
+  border-block-end: 1px solid var(--lp-gray-200);
+}
+.lp-ct-input {
+  block-size: 2rem;
+  padding-inline: 0.625rem;
+  border: 1px solid var(--lp-gray-300);
+  border-radius: 0.5rem;
+  background: var(--lp-surface);
+  font-size: 0.875rem;
+  color: var(--lp-gray-900);
+}
+.lp-ct-input:focus-visible {
+  outline: 2px solid #3b82f6;
+  outline-offset: 0;
+}
+.lp-ct-input:user-invalid {
+  @apply border-red-500;
+}
+.lp-ct-snaps {
+  display: grid;
+  gap: 0.25rem;
+  margin: 0;
+  padding: 0;
+  list-style: none;
+}
+.lp-ct-snaps > li {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 0.75rem;
+  padding: 0.5rem 0.625rem;
+  border-radius: 0.5rem;
+  background: var(--lp-gray-50);
+  font-size: 0.875rem;
+}
+
+/* ── Folding (container queries) ── */
+@container cttable (width < 1240px) {
+  .lp-cttable > table > :is(thead, tbody) > tr > [data-col='os'] {
+    display: none;
+  }
+  .lp-cttable .lp-ct-meta { display: block; }
+}
+
+@container cttable (width < 1100px) {
+  .lp-cttable > table > :is(thead, tbody) > tr > [data-col='disk'] {
+    display: none;
+  }
+  .lp-cttable .lp-ag-ip-extra { display: none; }
+  .lp-cttable .lp-ag-ip-more {
+    display: inline;
+    font-family: theme('fontFamily.sans');
+  }
+  .lp-cttable .lp-ag-ips {
+    flex-direction: row;
+    gap: 0.375rem;
+  }
+}
+
+@container cttable (width < 960px) {
+  .lp-cttable > table > :is(thead, tbody) > tr > :is([data-col='uptime'], [data-col='cpu']) {
+    display: none;
+  }
+}
+
+/* Stacked cards. Child combinators: these must not reach tables inside an expanded row. */
+@container cttable (width < 760px) {
+  .lp-cttable > table,
+  .lp-cttable > table > :is(thead, tbody) {
+    display: block;
+  }
+  .lp-cttable > table > thead > tr {
+    display: flex;
+    flex-wrap: wrap;
+    gap: 0.125rem;
+    padding: 0.375rem 0.5rem;
+  }
+  .lp-cttable > table > thead > tr > th[data-col] {
+    display: block;
+    inline-size: auto;
+    padding: 0;
+  }
+  /* Only the sort buttons the card still shows. */
+  .lp-cttable > table > thead > tr > th:is([data-col='toggle'], [data-col='os'], [data-col='ip'], [data-col='disk'],
+      [data-col='actions']) {
+    display: none;
+  }
+  .lp-cttable > table > tbody > tr.lp-ctrow > :is(td, th):is([data-col='os'], [data-col='disk']) {
+    display: none;
+  }
+
+  /* Row: [toggle][name ........][status]
+          IP · CPU · Memory · Uptime (labelled, wrapping)
+          [actions] */
+  .lp-cttable > table > tbody > tr.lp-ctrow {
+    display: flex;
+    flex-wrap: wrap;
+    align-items: center;
+    column-gap: 0.75rem;
+    row-gap: 0.375rem;
+    padding: 0.625rem 0.75rem;
+  }
+  .lp-cttable > table > tbody > tr.lp-ctrow::before {
+    content: '';
+    order: 4;
+    flex-basis: 100%;
+  }
+  .lp-cttable > table > tbody > tr.lp-ctrow > :is(td, th) {
+    display: block;
+    padding: 0;
+    inline-size: auto;
+  }
+  .lp-cttable > table > tbody > tr.lp-ctrow > [data-col='toggle'] { order: 1; }
+  .lp-cttable > table > tbody > tr.lp-ctrow > [data-col='name'] {
+    order: 2;
+    flex: 1 1 0;
+    min-inline-size: 0;
+  }
+  .lp-cttable > table > tbody > tr.lp-ctrow > [data-col='status'] { order: 3; }
+  .lp-cttable > table > tbody > tr.lp-ctrow > :is([data-col='ip'], [data-col='cpu'], [data-col='mem'], [data-col='uptime']) {
+    order: 5;
+    display: flex;
+    align-items: baseline;
+    gap: 0.375rem;
+    min-inline-size: 0;
+    font-size: 0.8125rem;
+  }
+  .lp-cttable > table > tbody > tr.lp-ctrow > [data-col='ip'] {
+    padding-inline-start: 2.25rem; /* under the name, past the toggle */
+  }
+  .lp-cttable > table > tbody > tr.lp-ctrow > [data-col='actions'] {
+    order: 6;
+    flex-basis: 100%;
+    text-align: start !important;
+    padding-inline-start: 2rem;
+  }
+  .lp-cttable > table > tbody > tr.lp-ctrow > td[data-label]::before {
+    content: attr(data-label);
+    flex: none;
+    font-size: 0.6875rem;
+    font-weight: 600;
+    letter-spacing: 0.05em;
+    text-transform: uppercase;
+    color: var(--lp-gray-500);
+  }
+  .lp-cttable .lp-ct-usage { flex-direction: row; align-items: baseline; min-inline-size: 0; }
+  .lp-cttable .lp-ct-bar { display: none; }
+  .lp-cttable .lp-ct-name,
+  .lp-cttable .lp-ct-sub,
+  .lp-cttable .lp-ct-meta {
+    max-inline-size: 100%;
+  }
+  /* Expanded rows span the card. */
+  .lp-cttable > table > tbody > tr:not(.lp-ctrow),
+  .lp-cttable > table > tbody > tr:not(.lp-ctrow) > td {
+    display: block;
+  }
+}

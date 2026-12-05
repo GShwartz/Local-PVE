@@ -67,7 +67,7 @@ When an admin changes your permissions, they apply on the server at once; reload
 - **Navbar (top):** the sidebar button, the Local-PVE logo (click it to return to the dashboard), your user name and role, the light/dark switch, the notification bell and **Logout**. Messages from the app ("Snapshot created", "Permissions saved for sam") appear as one line in the middle of the navbar; click it to open the history.
 - **Sidebar (left):**
   - **Dashboard**.
-  - **VM Management** (with Proxmox, for admins and operators allowed to create VMs): **Create VM**, **Deploy App**, **Create LXC Container** (coming soon) and **Create K8s Cluster**.
+  - **VM Management** (with Proxmox, for admins and operators allowed to create VMs): **Create VM**, **Deploy App**, **Create LXC Container** and **Create K8s Cluster**.
   - **Navigate:** **User Management** and **Audit Log** (admins), **Firewall**, **Agents**, **Integrations**, **Settings** and **Documentation** (everyone; Firewall and Integrations need a Proxmox session).
 - **Main area:** the page you picked.
 

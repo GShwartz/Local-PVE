@@ -71,6 +71,58 @@ class VMCreateRequest(BaseModel):
 
     __str__ = __repr__
 
+class LxcNic(BaseModel):
+    """One container network interface (eth0, eth1, … in order). Validated in services/lxc_create_payload.py."""
+    bridge: str = "vmbr0"
+    ipv4: str = "dhcp"                 # dhcp | static | none
+    ipv4_cidr: Optional[str] = None    # static: 10.0.0.50/24
+    gateway: Optional[str] = None      # static: optional IPv4 gateway inside that subnet
+    ipv6: str = "auto"                 # auto (SLAAC) | dhcp | static | none
+    ipv6_cidr: Optional[str] = None
+    gateway6: Optional[str] = None
+    vlan: Optional[int] = None         # 1-4094
+    firewall: bool = True              # Proxmox firewall on this interface (filters only when the firewall is on)
+
+
+class LxcCreateRequest(BaseModel):
+    """Create LXC Container: one container (the form sends one request per container)."""
+    hostname: str
+    template: str                      # <storage>:vztmpl/<file>.tar.(zst|xz|gz)
+    cores: int = 1
+    memory: int = 512                  # MiB
+    swap: int = 512                    # MiB
+    storage: str = "local-lvm"         # root disk storage (content rootdir)
+    disk_size: int = 8                 # GB
+    nics: List[LxcNic] = []            # empty: one eth0 on vmbr0 with DHCP + SLAAC
+    unprivileged: bool = True
+    nesting: bool = True               # needed by systemd in recent distributions and by Docker
+    keyctl: bool = False               # unprivileged only (Docker inside the container)
+    password: Optional[str] = None     # root password
+    ssh_keys: Optional[str] = None     # OpenSSH public keys for root, one per line
+    nameserver: Optional[str] = None   # space-separated; empty = the node's
+    searchdomain: Optional[str] = None
+    start: bool = True
+    onboot: bool = False
+
+    def __repr__(self) -> str:  # never log the password or the keys
+        fields = self.model_dump(exclude={"password", "ssh_keys"})
+        return (f"LxcCreateRequest({fields!r}, password={'***' if self.password else None}, "
+                f"ssh_keys={'<set>' if self.ssh_keys else None})")
+
+    __str__ = __repr__
+
+
+class LxcSnapshotCreate(BaseModel):
+    name: str
+    description: str = ""
+
+
+class LxcTemplateDownload(BaseModel):
+    """Download a template from the Proxmox appliance catalog (pveam) into a storage."""
+    storage: str
+    template: str                      # the catalog's file name, e.g. debian-12-standard_12.7-1_amd64.tar.zst
+
+
 class VMUpdateRequest(BaseModel):
     name: Optional[str] = None
     cpus: Optional[int] = None

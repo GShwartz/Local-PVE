@@ -9,6 +9,7 @@ import LoginError from './src/Components/LoginError';
 import Login from './src/Components/Login';
 import CreateVMModal from './src/Components/Layout/CreateVMModal';
 import CreateK8sModal from './src/Components/Layout/CreateK8sModal';
+import CreateLXCModal from './src/Components/Layout/CreateLXCModal';
 import DeployAppModal from './src/Components/Layout/DeployAppModal';
 import { Alert } from './src/Components/Alerts';
 import UserManagementView from './src/Components/UserManagement/UserManagementView';
@@ -20,6 +21,7 @@ import AgentsPage from './src/Components/Agents/AgentsPage';
 // Lazy: markdown-it and the pages load only when the Documentation page opens.
 const DocsPage = lazy(() => import('./src/Components/Docs/DocsPage'));
 import AgentsTable from './src/Components/Agents/AgentsTable';
+import ContainersTable from './src/Components/Containers/ContainersTable';
 import DashboardViewSwitch, { useDashboardView } from './src/Components/Agents/DashboardViewSwitch';
 import './src/CSS/agents.css';
 import { Auth, VM } from './src/types';
@@ -68,11 +70,13 @@ function App() {
   
   const [isCreateModalOpen, setIsCreateModalOpen] = useState(false);
   const [isCreateK8sModalOpen, setIsCreateK8sModalOpen] = useState(false);
+  const [isCreateLXCOpen, setIsCreateLXCOpen] = useState(false);
   const [isDeployAppModalOpen, setIsDeployAppModalOpen] = useState(false);
 
   const closeAllModals = () => {
     setIsCreateModalOpen(false);
     setIsCreateK8sModalOpen(false);
+    setIsCreateLXCOpen(false);
     setIsDeployAppModalOpen(false);
   };
 
@@ -181,9 +185,10 @@ function App() {
     if (restricted.includes(activePage)) setActivePage('dashboard');
   }, [isAdmin, activePage, pve]);
 
-  // The dashboard switch picks VMs, agents or both; agents-only sessions show the agents.
+  // The dashboard switch picks VMs, containers, agents or all three; agents-only sessions show the agents.
   const effectiveDashboardView = !pve ? 'agents' : dashboardView;
   const showVms = effectiveDashboardView === 'vms' || effectiveDashboardView === 'all';
+  const showContainers = effectiveDashboardView === 'containers' || effectiveDashboardView === 'all';
   const showAgentsTable = effectiveDashboardView === 'agents' || effectiveDashboardView === 'all';
   const allView = effectiveDashboardView === 'all';
 
@@ -232,6 +237,7 @@ function App() {
   }
 
   // UI state for modals
+  // Not Create LXC: its native <dialog> has its own ::backdrop and makes the page inert.
   const anyModalOpen = isCreateModalOpen || isCreateK8sModalOpen || isDeployAppModalOpen;
 
   return (
@@ -276,7 +282,7 @@ function App() {
           activePage={activePage}
           onNavigate={page => { closeAllModals(); closeOverlay(); setActivePage(page); }}
           onCreateClick={() => { closeAllModals(); closeOverlay(); setIsCreateModalOpen(true); }}
-          onCreateLXCClick={() => { closeAllModals(); closeOverlay(); addAlert('Create LXC Container — coming soon.', 'info'); }}
+          onCreateLXCClick={() => { closeAllModals(); closeOverlay(); setIsCreateLXCOpen(true); }}
           onCreateK8sClick={() => { closeAllModals(); closeOverlay(); setIsCreateK8sModalOpen(true); }}
           onDeployAppClick={() => { closeAllModals(); closeOverlay(); setIsDeployAppModalOpen(true); }}
           agentsOnly={agentsOnly}
@@ -331,6 +337,13 @@ function App() {
                     />
                   </div>
                 )}
+              </section>
+            )}
+
+            {activePage === 'dashboard' && showContainers && (
+              <section className="lp-dash-section animate-fade-in-up" aria-labelledby={allView ? 'dash-cts-title' : undefined}>
+                {allView && <h2 id="dash-cts-title" className="lp-dash-heading">Containers</h2>}
+                <ContainersTable node={NODE} addAlert={addAlert} />
               </section>
             )}
 
@@ -390,6 +403,9 @@ function App() {
           setActivePage('integrations'); 
         }}
       />
+      {isCreateLXCOpen && (
+        <CreateLXCModal node={NODE} onClose={() => setIsCreateLXCOpen(false)} addAlert={addAlert} />
+      )}
       <CreateK8sModal
         isOpen={isCreateK8sModalOpen}
         closeModal={() => setIsCreateK8sModalOpen(false)}

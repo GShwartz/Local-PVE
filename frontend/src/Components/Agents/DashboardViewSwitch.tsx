@@ -1,21 +1,21 @@
 import { useCallback, useId, useState } from 'react';
-import { Bot, LayoutGrid, Monitor } from 'lucide-react';
+import { Bot, Box, LayoutGrid, Monitor } from 'lucide-react';
 
-/** 'all' shows the VM table and the agents table together (sessions with Proxmox only). */
-export type DashboardView = 'vms' | 'agents' | 'all';
+/** 'all' shows the VM, container and agent tables together (sessions with Proxmox only). */
+export type DashboardView = 'vms' | 'containers' | 'agents' | 'all';
 
 const STORAGE_KEY = 'lpve-dashboard-view';
 
 const read = (): DashboardView => {
   try {
     const v = localStorage.getItem(STORAGE_KEY);
-    return v === 'agents' || v === 'all' ? v : 'vms';
+    return v === 'agents' || v === 'all' || v === 'containers' ? v : 'vms';
   } catch {
     return 'vms';
   }
 };
 
-/** The dashboard's view ("Virtual machines" | "Agents" | "All"), persisted in localStorage. */
+/** The dashboard's view ("Virtual machines" | "Containers" | "Agents" | "All"), persisted in localStorage. */
 export const useDashboardView = () => {
   const [view, setViewState] = useState<DashboardView>(read);
   const setView = useCallback((v: DashboardView) => {
@@ -34,6 +34,7 @@ const DashboardViewSwitch = ({ value, onChange }: { value: DashboardView; onChan
   const name = useId();
   const options: { id: DashboardView; label: string; icon: typeof Monitor }[] = [
     { id: 'vms', label: 'Virtual machines', icon: Monitor },
+    { id: 'containers', label: 'Containers', icon: Box },
     { id: 'agents', label: 'Agents', icon: Bot },
     { id: 'all', label: 'All', icon: LayoutGrid },
   ];

@@ -9,6 +9,8 @@
 
 - [Dashboard](Dashboard.md)
 - [Create a VM](Create-VM.md)
+- [Create an LXC container](Create-LXC.md)
+- [Containers](Containers.md)
 - [Console](Console.md)
 - [Snapshots, disks and networking](Snapshots-Disks-and-Networking.md)
 - [Firewall](Firewall.md)

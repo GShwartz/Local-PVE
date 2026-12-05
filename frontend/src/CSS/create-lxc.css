@@ -1,0 +1,210 @@
+/* ── Create LXC Container (src/Components/Layout/CreateLXCModal) ──
+   The Create VM look (rounded cards, red-800 small-caps titles, rounded-xl fields) on a native modal <dialog>.
+   Colours come from the palette (--lp-* or @apply of palette classes), so light and dark both work without dark:
+   variants. Errors show only after interaction or a create attempt (:user-invalid). */
+
+.lp-lxc-dialog {
+  @apply text-gray-800 bg-gray-50 border border-gray-300 shadow-2xl;
+  width: min(80rem, calc(100% - 2rem));
+  max-height: calc(100dvh - 1.5rem);
+  padding: 0;
+  border-radius: 1.5rem;
+  text-align: left;
+}
+.lp-lxc-dialog:modal { overscroll-behavior: contain; }
+.lp-lxc-dialog::backdrop { background: rgb(0 0 0 / 0.45); overflow: hidden; overscroll-behavior: contain; }
+
+.lp-lxc-head {
+  position: sticky; top: 0; z-index: 2;
+  display: flex; align-items: center; justify-content: space-between; gap: 0.75rem;
+  padding: 0.75rem 1.5rem;
+  border-bottom: 1px solid var(--lp-gray-200);
+  background: var(--lp-surface);
+}
+.lp-lxc-badge {
+  @apply w-10 h-10 rounded-xl flex items-center justify-center flex-none text-white shadow-lg;
+  background: linear-gradient(135deg, #0d9488, #0f766e);
+}
+.lp-lxc-x { @apply inline-flex items-center justify-center w-9 h-9 rounded-xl text-gray-400; }
+.lp-lxc-x:hover:not(:disabled) { @apply bg-gray-100 text-gray-900; }
+
+/* Two columns on a wide screen: the main cards (2/3) and the settings (1/3); one column below. The body is a size
+   container so cards can adapt to the dialog's width. */
+.lp-lxc-body { container: lxcbody / inline-size; padding: 1.25rem 1.5rem; display: grid; gap: 1rem; grid-template-columns: 1fr; }
+@media (min-width: 66rem) {
+  .lp-lxc-body { grid-template-columns: minmax(0, 2fr) minmax(0, 1fr); align-items: start; }
+}
+.lp-lxc-col { display: grid; gap: 0.875rem; min-width: 0; align-content: start; }
+
+.lp-lxc-card {
+  @apply bg-white rounded-2xl border border-gray-200 shadow-sm;
+  padding: 1.125rem 1.25rem;
+  display: grid;
+  gap: 0.75rem;
+  min-width: 0;
+}
+.lp-lxc-title {
+  @apply text-[12px] font-bold text-red-800 uppercase tracking-widest flex items-center gap-2;
+  margin: 0;
+}
+.lp-lxc-subtitle { margin-top: 0.5rem; padding-top: 0.75rem; border-top: 1px solid var(--lp-gray-100); }
+
+.lp-lxc-grid { display: grid; grid-template-columns: repeat(auto-fill, minmax(min(100%, 12rem), 1fr)); gap: 0.75rem 1rem; }
+.lp-lxc-grid-identity { grid-template-columns: minmax(0, 2fr) minmax(5rem, 0.6fr) minmax(0, 1.2fr); }
+@container lxcbody (max-width: 36rem) {
+  .lp-lxc-grid-identity { grid-template-columns: 1fr; }
+}
+.lp-lxc-wide { grid-column: 1 / -1; }
+
+.lp-lxc-field { display: flex; flex-direction: column; gap: 0.25rem; min-width: 0; }
+.lp-lxc-label { @apply text-xs font-bold text-gray-500 uppercase; margin-left: 0.125rem; }
+.lp-lxc-opt { @apply font-normal normal-case text-gray-400; }
+.lp-lxc-hint { @apply text-[11px] leading-snug text-gray-500; margin: 0; }
+.lp-lxc-hint code, .lp-lxc-tpl-file { @apply font-mono; }
+
+.lp-lxc-input {
+  @apply w-full text-sm text-gray-800 bg-white border border-gray-200 rounded-xl shadow-sm;
+  padding: 0.5rem 0.75rem;
+  min-width: 0;
+}
+.lp-lxc-input:focus-visible { @apply outline-none ring-4 ring-blue-500/10 border-blue-500; }
+.lp-lxc-input::placeholder { @apply text-gray-400; }
+.lp-lxc-input:user-invalid { @apply border-red-600 ring-1 ring-inset ring-red-600; }
+.lp-lxc-textarea { @apply font-mono text-[11px]; resize: vertical; min-height: 4.5rem; }
+.lp-lxc-narrow { width: auto; }
+.lp-lxc-num { width: 6.5rem; padding-block: 0.3rem; text-align: right; font-weight: 700; @apply text-blue-700; }
+.lp-lxc-unit { display: inline-flex; align-items: center; gap: 0.375rem; @apply text-xs text-gray-500; }
+
+.lp-lxc-err { display: none; @apply text-xs text-red-700; }
+.lp-lxc-field:has(:user-invalid) > .lp-lxc-err,
+.lp-lxc-field:has(:user-invalid) > .lp-lxc-tpls ~ .lp-lxc-err { display: block; }
+.lp-lxc-alert { @apply text-xs text-red-800 bg-red-50 border border-red-200 rounded-lg; padding: 0.5rem 0.75rem; margin: 0; }
+.lp-lxc-warn { @apply text-xs text-amber-900 bg-amber-50 border border-amber-200 rounded-lg; padding: 0.5rem 0.75rem; margin: 0; }
+
+/* presets: same look as Create VM's resource buttons */
+.lp-lxc-presets { display: grid; grid-template-columns: repeat(4, minmax(0, 1fr)); gap: 0.375rem; }
+.lp-lxc-presets > button {
+  @apply py-1.5 text-[11px] font-bold rounded-xl border bg-white border-gray-200 text-gray-600;
+}
+.lp-lxc-presets > button:hover { @apply bg-gray-50; }
+.lp-lxc-presets > button[aria-pressed='true'] { @apply bg-blue-600 text-white border-blue-600; }
+
+/* switches: a native checkbox drawn as a switch */
+.lp-lxc-switch-row { display: grid; grid-template-columns: minmax(0, 1fr) auto; align-items: center; column-gap: 0.75rem; }
+.lp-lxc-switch-row > .lp-lxc-err { grid-column: 1 / -1; }
+.lp-lxc-switch-label { @apply text-sm font-bold text-gray-800; display: block; }
+.lp-lxc-switch-row .lp-lxc-hint { display: block; }
+.lp-lxc-switch {
+  appearance: none;
+  position: relative;
+  width: 2.75rem; height: 1.5rem; flex: none;
+  border-radius: 999px;
+  @apply bg-gray-200 border border-gray-300;
+  cursor: pointer;
+  transition: background-color 0.15s;
+}
+.lp-lxc-switch::after {
+  content: '';
+  position: absolute; top: 0.1875rem; left: 0.1875rem;
+  width: 1rem; height: 1rem; border-radius: 999px;
+  background: #fff;
+  box-shadow: 0 1px 2px rgb(0 0 0 / 0.25);
+  transition: translate 0.15s;
+}
+.lp-lxc-switch:checked { @apply bg-blue-600 border-blue-600; }
+.lp-lxc-switch:checked::after { translate: 1.25rem 0; }
+.lp-lxc-switch:disabled { opacity: 0.45; cursor: not-allowed; }
+.lp-lxc-switch:focus-visible { outline: 2px solid #3b82f6; outline-offset: 2px; }
+@media (forced-colors: active) {
+  .lp-lxc-switch { border: 1px solid CanvasText; }
+  .lp-lxc-switch::after { background: CanvasText; }
+  .lp-lxc-switch:checked { background: Highlight; }
+}
+@media (prefers-reduced-motion: reduce) {
+  .lp-lxc-switch, .lp-lxc-switch::after { transition: none; }
+}
+
+.lp-lxc-check { display: inline-flex; align-items: center; gap: 0.5rem; @apply text-xs text-gray-700; }
+
+.lp-lxc-secret { position: relative; display: flex; }
+.lp-lxc-secret .lp-lxc-input { padding-right: 2.5rem; }
+.lp-lxc-show { position: absolute; inset-block: 0; right: 0; width: 2.5rem; display: grid; place-items: center; @apply text-gray-400 rounded-r-xl; }
+.lp-lxc-show:hover { @apply text-gray-700; }
+.lp-lxc-show:focus-visible { @apply outline-none ring-2 ring-blue-500/40; }
+
+.lp-lxc-btn {
+  @apply inline-flex items-center gap-1.5 text-xs font-semibold rounded-lg border border-gray-300 bg-white text-gray-700;
+  padding: 0.3rem 0.625rem;
+  white-space: nowrap;
+}
+.lp-lxc-btn:hover:not(:disabled) { @apply bg-gray-50 text-gray-900; }
+.lp-lxc-btn:disabled { opacity: 0.5; cursor: not-allowed; }
+.lp-lxc-icon { @apply inline-flex items-center justify-center w-8 h-8 rounded-lg text-gray-400; }
+.lp-lxc-icon:hover { @apply text-red-600 bg-red-50; }
+.lp-lxc-link { @apply inline-flex items-center gap-1.5 text-xs font-semibold text-blue-700; width: fit-content; }
+.lp-lxc-link:hover { text-decoration: underline; }
+
+/* templates */
+.lp-lxc-search { position: relative; display: flex; align-items: center; }
+.lp-lxc-search > svg { position: absolute; left: 0.75rem; @apply text-gray-400; pointer-events: none; }
+.lp-lxc-search > .lp-lxc-input { padding-left: 2.125rem; }
+.lp-lxc-tpls {
+  display: grid; gap: 0.375rem;
+  max-height: 16.5rem; overflow-y: auto; overscroll-behavior: contain;
+  margin: 0; padding: 0.125rem; border: 0; min-width: 0;
+}
+.lp-lxc-tpl {
+  display: grid; grid-template-columns: auto minmax(0, 1fr) auto; align-items: center; gap: 0.75rem;
+  padding: 0.5rem 0.75rem;
+  @apply rounded-xl border border-gray-200 bg-white;
+  cursor: pointer;
+}
+.lp-lxc-tpl:hover { @apply bg-gray-50; }
+.lp-lxc-tpl:has(:checked) { @apply border-blue-500 bg-blue-50; }
+.lp-lxc-tpl:has(:focus-visible) { outline: 2px solid #3b82f6; outline-offset: 1px; }
+.lp-lxc-tpl input { accent-color: #2563eb; }
+.lp-lxc-tpl-main { display: grid; min-width: 0; }
+.lp-lxc-tpl-label { @apply text-sm font-semibold text-gray-900; }
+.lp-lxc-tpl-file { @apply text-[11px] text-gray-500; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.lp-lxc-tpl-meta { @apply text-[11px] text-gray-500; white-space: nowrap; }
+
+.lp-lxc-cat { display: grid; gap: 0.5rem; padding-top: 0.75rem; border-top: 1px solid var(--lp-gray-100); }
+.lp-lxc-cat-head { display: flex; flex-wrap: wrap; align-items: center; gap: 0.5rem 0.75rem; }
+.lp-lxc-cat-head > input { flex: 1 1 12rem; }
+.lp-lxc-cat-list { max-height: 18rem; overflow-y: auto; overscroll-behavior: contain; display: grid; gap: 0.5rem; }
+.lp-lxc-cat-list ul { display: grid; gap: 0.25rem; margin: 0; padding: 0; list-style: none; }
+.lp-lxc-cat-group { @apply text-[11px] font-semibold uppercase tracking-wider text-gray-500; margin: 0.25rem 0; }
+.lp-lxc-cat-item {
+  display: grid; grid-template-columns: minmax(0, 1fr) auto; align-items: center; gap: 0.75rem;
+  padding: 0.375rem 0.5rem; @apply rounded-lg;
+}
+.lp-lxc-cat-item:hover { @apply bg-gray-50; }
+
+/* network interfaces */
+.lp-lxc-nic {
+  position: relative;
+  margin: 0; min-width: 0;
+  padding: 0.75rem 0.875rem 0.875rem;
+  @apply rounded-xl border border-gray-200;
+  display: grid; gap: 0.625rem;
+}
+.lp-lxc-nic > .lp-lxc-grid { grid-template-columns: repeat(auto-fill, minmax(min(100%, 10rem), 1fr)); }
+.lp-lxc-nic-name { @apply text-xs font-bold font-mono text-gray-700; padding: 0 0.25rem; }
+.lp-lxc-nic > .lp-lxc-icon { position: absolute; top: 0.25rem; right: 0.25rem; }
+
+/* footer */
+.lp-lxc-foot {
+  position: sticky; bottom: 0; z-index: 2;
+  display: flex; flex-wrap: wrap; align-items: center; justify-content: flex-end; gap: 0.75rem;
+  padding: 0.875rem 1.5rem;
+  border-top: 1px solid var(--lp-gray-200);
+  background: var(--lp-surface);
+}
+.lp-lxc-foot-msg { flex: 1 1 18rem; }
+.lp-lxc-cancel { @apply px-5 py-2.5 rounded-xl text-sm font-bold text-gray-500; }
+.lp-lxc-cancel:hover:not(:disabled) { @apply bg-gray-100; }
+.lp-lxc-submit {
+  @apply inline-flex items-center gap-2 px-7 py-2.5 bg-blue-600 text-white rounded-xl text-sm font-bold shadow-lg;
+}
+.lp-lxc-submit:hover:not(:disabled) { @apply bg-blue-700; }
+.lp-lxc-submit:disabled { opacity: 0.6; cursor: progress; }

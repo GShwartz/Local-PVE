@@ -4,7 +4,7 @@ load_dotenv()
 from fastapi import FastAPI, Depends, HTTPException, WebSocket, WebSocketDisconnect, Query, Body, UploadFile, File
 from contextlib import asynccontextmanager
 from typing import Optional
-from datetime import timedelta
+from datetime import datetime, timedelta, timezone
 from urllib.parse import quote_plus
 from fastapi.middleware.cors import CORSMiddleware
 from starlette.concurrency import run_in_threadpool
@@ -273,6 +273,8 @@ from Modules.routes.autoinstall import router as autoinstall_router
 app.include_router(autoinstall_router)  # Create VM unattended install: preseed over HTTP, installer info
 from Modules.routes.integrations import router as integrations_router
 app.include_router(integrations_router)  # Integrations → Portainer tools host (bootstrap.sh over SSH or an agent)
+from Modules.routes.lxc import router as lxc_router
+app.include_router(lxc_router)  # Create LXC Container: templates, catalog download, create
 # app.include_router(console_ws_router)
 
 # Dependency providers
@@ -570,6 +572,12 @@ async def renew_auth(
             await _record_legacy_ticket(app_store, fresh["ticket"], legacy["username"])
         except Exception as e:
             logger.warning(f"Couldn't carry the legacy sign-in over: {type(e).__name__}")
+    # The sign-in record follows the ticket, so /auth/logout can still end it (a new ticket lives 2 h).
+    try:
+        await app_store.renew_proxmox_session(ticket, fresh["ticket"], fresh.get("csrf_token") or "",
+                                              datetime.now(timezone.utc) + timedelta(hours=2))
+    except Exception as e:
+        logger.warning(f"Couldn't carry the sign-in record over: {type(e).__name__}")
     return fresh
 
 
@@ -997,6 +1005,25 @@ async def websocket_console(
     a cookie for the Proxmox host, so the relay adds it from the caller's ticket. noVNC asks
     for the "binary" subprotocol, and pveproxy wants it too.
     """
+    await _relay_console(websocket, node, vmid, port, vncticket, ticket, "qemu")
+
+
+@app.websocket("/ws/lxc-console/{node}/{vmid}")
+async def websocket_lxc_console(
+    websocket: WebSocket,
+    node: str,
+    vmid: int,
+    port: str = Query(...),
+    vncticket: str = Query(...),
+    ticket: str = Query(...),
+):
+    """The same relay for an LXC container (port/vncticket from POST /lxc/{node}/{vmid}/vncproxy)."""
+    await _relay_console(websocket, node, vmid, port, vncticket, ticket, "lxc")
+
+
+async def _relay_console(websocket: WebSocket, node: str, vmid: int, port: str, vncticket: str, ticket: str,
+                         kind: str) -> None:
+    """Browser noVNC ↔ Proxmox's /nodes/{node}/{qemu|lxc}/{vmid}/vncwebsocket (adds the PVEAuthCookie)."""
     requested = [p.strip() for p in websocket.headers.get("sec-websocket-protocol", "").split(",") if p.strip()]
     await websocket.accept(subprotocol="binary" if "binary" in requested else None)
 
@@ -1006,7 +1033,7 @@ async def websocket_console(
 
     host = os.getenv("PROXMOX_HOST", "pve.home.lab")
     remote_uri = (
-        f"wss://{host}:8006/api2/json/nodes/{quote_plus(node)}/qemu/{vmid}/vncwebsocket"
+        f"wss://{host}:8006/api2/json/nodes/{quote_plus(node)}/{kind}/{vmid}/vncwebsocket"
         f"?port={port}&vncticket={quote_plus(vncticket)}"
     )
     ssl_ctx = ssl.create_default_context()
@@ -1022,7 +1049,7 @@ async def websocket_console(
             ssl=ssl_ctx,
             max_size=None,
         ) as remote_ws:
-            logger.info(f"Console relay open: node={node} vmid={vmid}")
+            logger.info(f"Console relay open: node={node} {kind} {vmid}")
 
             async def browser_to_pve():
                 while True:
@@ -1045,7 +1072,7 @@ async def websocket_console(
             for t in done:
                 if t.exception() and not isinstance(t.exception(), (WebSocketDisconnect, websockets.exceptions.ConnectionClosed)):
                     logger.warning(f"Console relay error (vmid={vmid}): {t.exception()!r}")
-            logger.info(f"Console relay closed: node={node} vmid={vmid}")
+            logger.info(f"Console relay closed: node={node} {kind} {vmid}")
     except Exception as e:
         # e.g. InvalidStatusCode 401 (ticket expired) or a vncticket that has already been used
         logger.warning(f"Console relay could not connect to Proxmox (vmid={vmid}): {e!r}")

@@ -37,8 +37,10 @@ const Sidebar = ({ activePage, onNavigate, onCreateClick, onCreateLXCClick, onCr
   const { isAdmin, can } = useAccess();
 
   const visibleNavItems = allNavItems.filter(item => (isAdmin || !item.adminOnly) && (!agentsOnly || !item.pve));
-  // Everything in VM Management creates VMs or apps on Proxmox.
-  const showVmManagement = can('vm.create') && !agentsOnly;
+  // Everything in VM Management creates VMs, apps or containers on Proxmox: each item follows its permission.
+  const mayVm = can('vm.create');
+  const mayCt = can('ct.create');
+  const showVmManagement = (mayVm || mayCt) && !agentsOnly;
 
   return (
     <aside
@@ -95,50 +97,58 @@ const Sidebar = ({ activePage, onNavigate, onCreateClick, onCreateLXCClick, onCr
             <div className={`overflow-hidden transition-all duration-300 ease-[cubic-bezier(0.4,0,0.2,1)]
                              ${vmMenuOpen ? 'max-h-64 opacity-100' : 'max-h-0 opacity-0'}`}>
               <ul className="mt-1 space-y-0.5">
-                <li>
-                  <button
-                    onClick={onCreateClick}
-                    className="w-full flex items-center gap-3 pl-6 pr-3 py-2 rounded-lg text-sm font-medium
-                               text-gray-600 hover:bg-gray-100 hover:text-gray-900
-                               transition-all duration-150 group focus:outline-none"
-                  >
-                    <Plus size={16} strokeWidth={2} className="text-gray-400 group-hover:text-gray-600 flex-shrink-0" />
-                    Create VM
-                  </button>
-                </li>
-                <li>
-                  <button
-                    onClick={onDeployAppClick}
-                    className="w-full flex items-center gap-3 pl-6 pr-3 py-2 rounded-lg text-sm font-medium
-                               text-gray-600 hover:bg-gray-100 hover:text-gray-900
-                               transition-all duration-150 group focus:outline-none"
-                  >
-                    <Rocket size={16} strokeWidth={2} className="text-gray-400 group-hover:text-gray-600 flex-shrink-0" />
-                    Deploy App
-                  </button>
-                </li>
-                <li>
-                  <button
-                    onClick={onCreateLXCClick}
-                    className="w-full flex items-center gap-3 pl-6 pr-3 py-2 rounded-lg text-sm font-medium
-                               text-gray-600 hover:bg-gray-100 hover:text-gray-900
-                               transition-all duration-150 group focus:outline-none"
-                  >
-                    <Box size={16} strokeWidth={2} className="text-gray-400 group-hover:text-gray-600 flex-shrink-0" />
-                    Create LXC Container
-                  </button>
-                </li>
-                <li>
-                  <button
-                    onClick={onCreateK8sClick}
-                    className="w-full flex items-center gap-3 pl-6 pr-3 py-2 rounded-lg text-sm font-medium
-                               text-gray-600 hover:bg-gray-100 hover:text-gray-900
-                               transition-all duration-150 group focus:outline-none"
-                  >
-                    <Layers size={16} strokeWidth={2} className="text-gray-400 group-hover:text-gray-600 flex-shrink-0" />
-                    Create K8s Cluster
-                  </button>
-                </li>
+                {mayVm && (
+                  <li>
+                    <button
+                      onClick={onCreateClick}
+                      className="w-full flex items-center gap-3 pl-6 pr-3 py-2 rounded-lg text-sm font-medium
+                                 text-gray-600 hover:bg-gray-100 hover:text-gray-900
+                                 transition-all duration-150 group focus:outline-none"
+                    >
+                      <Plus size={16} strokeWidth={2} className="text-gray-400 group-hover:text-gray-600 flex-shrink-0" />
+                      Create VM
+                    </button>
+                  </li>
+                )}
+                {mayVm && (
+                  <li>
+                    <button
+                      onClick={onDeployAppClick}
+                      className="w-full flex items-center gap-3 pl-6 pr-3 py-2 rounded-lg text-sm font-medium
+                                 text-gray-600 hover:bg-gray-100 hover:text-gray-900
+                                 transition-all duration-150 group focus:outline-none"
+                    >
+                      <Rocket size={16} strokeWidth={2} className="text-gray-400 group-hover:text-gray-600 flex-shrink-0" />
+                      Deploy App
+                    </button>
+                  </li>
+                )}
+                {mayCt && (
+                  <li>
+                    <button
+                      onClick={onCreateLXCClick}
+                      className="w-full flex items-center gap-3 pl-6 pr-3 py-2 rounded-lg text-sm font-medium
+                                 text-gray-600 hover:bg-gray-100 hover:text-gray-900
+                                 transition-all duration-150 group focus:outline-none"
+                    >
+                      <Box size={16} strokeWidth={2} className="text-gray-400 group-hover:text-gray-600 flex-shrink-0" />
+                      Create LXC Container
+                    </button>
+                  </li>
+                )}
+                {mayVm && (
+                  <li>
+                    <button
+                      onClick={onCreateK8sClick}
+                      className="w-full flex items-center gap-3 pl-6 pr-3 py-2 rounded-lg text-sm font-medium
+                                 text-gray-600 hover:bg-gray-100 hover:text-gray-900
+                                 transition-all duration-150 group focus:outline-none"
+                    >
+                      <Layers size={16} strokeWidth={2} className="text-gray-400 group-hover:text-gray-600 flex-shrink-0" />
+                      Create K8s Cluster
+                    </button>
+                  </li>
+                )}
               </ul>
             </div>
           </div>

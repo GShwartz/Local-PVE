@@ -37,6 +37,11 @@ PERMISSIONS: Tuple[Tuple[str, str, str, str], ...] = (
     ("vm.firewall", "Virtual machines", "VM firewall", "Change a VM's firewall options, rules and NIC firewall flags."),
     ("vm.ssh", "Virtual machines", "Remote SSH", "Open SSH sessions to Linux VMs (the VM's own login is still needed)."),
     ("vm.desktop", "Virtual machines", "Remote desktop (VMs)", "Open remote desktop to Windows VMs directly (no agent)."),
+    ("ct.power", "Containers", "Power", "Start, shut down, stop and reboot LXC containers."),
+    ("ct.console", "Containers", "Console", "Open a container's console."),
+    ("ct.create", "Containers", "Create containers", "Create LXC containers and download container templates."),
+    ("ct.delete", "Containers", "Remove containers", "Delete stopped containers and their disks."),
+    ("ct.snapshots", "Containers", "Snapshots", "Take, revert and delete container snapshots."),
     ("agent.shell", "Agents", "Command shell and scripts", "Run commands and scripts on agents (as SYSTEM/root)."),
     ("agent.files", "Agents", "Files", "Browse, upload and download files on agents."),
     ("agent.screenshot", "Agents", "Screenshots", "Take screenshots and set up the screenshot watcher."),
@@ -56,6 +61,8 @@ _KEYS = frozenset(PERMISSION_KEYS)
 DEFAULT_OPERATOR: Tuple[str, ...] = (
     "vm.power", "vm.console", "vm.create", "vm.clone", "vm.delete", "vm.snapshots", "vm.disks", "vm.network",
     "vm.config", "vm.ssh",
+    # Containers (2026-12-05): what operators get for VMs, for containers.
+    "ct.power", "ct.console", "ct.create", "ct.delete", "ct.snapshots",
 )
 
 # Agent actions any signed-in role may run: they only read status, nothing private (no files, screen, registry).
@@ -148,6 +155,7 @@ def user_key(username: Any) -> str:
 _SEG = r"[^/]+"
 _VM = rf"/vm/{_SEG}/qemu/{_SEG}"
 _POWER_ACTIONS = "start|stop|shutdown|reboot|reset|suspend|resume|hibernate"
+_CT = rf"/lxc/{_SEG}/\d+"
 
 # (methods, path regex, permission). First match wins; GETs of these paths are reads (no rule), except the WebSockets.
 _RULES: Tuple[Tuple[frozenset, "re.Pattern[str]", str], ...] = tuple(
@@ -176,6 +184,16 @@ _RULES: Tuple[Tuple[frozenset, "re.Pattern[str]", str], ...] = tuple(
         ("POST", rf"/vm/{_SEG}/upload-iso", "vm.create"),
         ("POST", rf"/vm/{_SEG}", "vm.create"),
         ("POST", rf"/user/{_SEG}/vm-configs", "vm.create"),
+        # Containers
+        ("POST", rf"{_CT}/(start|shutdown|stop|reboot)", "ct.power"),
+        ("POST", rf"{_CT}/vncproxy", "ct.console"),
+        ("WS", rf"/ws/lxc-console/{_SEG}/{_SEG}", "ct.console"),
+        ("POST", rf"{_CT}/snapshot", "ct.snapshots"),
+        ("POST", rf"{_CT}/snapshot/{_SEG}/revert", "ct.snapshots"),
+        ("DELETE", rf"{_CT}/snapshot/{_SEG}", "ct.snapshots"),
+        ("DELETE", rf"{_CT}", "ct.delete"),
+        ("POST", rf"/lxc/{_SEG}(/catalog/download)?", "ct.create"),
+        ("POST PUT PATCH DELETE", rf"/lxc/.*", ADMIN),  # any other container write: admins until it is mapped
         # Admin-only, not grantable
         ("POST PUT PATCH DELETE", r"/firewall/.*", ADMIN),
         ("POST PUT PATCH DELETE", r"/integrations/.*", ADMIN),  # tools host runs (the routes check too)

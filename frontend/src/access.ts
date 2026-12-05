@@ -12,6 +12,7 @@ export type Role = 'admin' | 'operator' | 'viewer';
 export type Permission =
   | 'vm.power' | 'vm.console' | 'vm.create' | 'vm.clone' | 'vm.delete' | 'vm.snapshots' | 'vm.disks'
   | 'vm.network' | 'vm.config' | 'vm.firewall' | 'vm.ssh' | 'vm.desktop'
+  | 'ct.power' | 'ct.console' | 'ct.create' | 'ct.delete' | 'ct.snapshots'
   | 'agent.shell' | 'agent.files' | 'agent.screenshot' | 'agent.processes' | 'agent.power' | 'agent.updates'
   | 'agent.system' | 'agent.apps' | 'agent.message' | 'agent.network' | 'agent.desktop';
 

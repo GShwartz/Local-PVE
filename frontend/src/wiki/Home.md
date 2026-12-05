@@ -34,6 +34,8 @@ Local-PVE is a web app for running a small Proxmox VE environment and the machin
 
 - [Dashboard](Dashboard.md): the VM table, row actions, bulk actions, search, the expanded row and its cards.
 - [Create a VM](Create-VM.md): from a cloud image, from an ISO, unattended installs, Cloud-Init.
+- [Create an LXC container](Create-LXC.md): from a container template; the template catalog, network, login.
+- [Containers](Containers.md): the containers table on the dashboard, power actions, snapshots, console.
 - [Console](Console.md): the VM's screen in a browser tab, power controls.
 - [Snapshots, disks and networking](Snapshots-Disks-and-Networking.md): the VM's own cards.
 - [Firewall](Firewall.md): a VM's firewall, and the datacenter, node and security-group firewalls.
