@@ -1,0 +1,29 @@
+# Linux baseline: common tools, the QEMU guest agent (so Local-PVE sees IPs), time sync,
+# time zone. Needs "target"; never touches "protected".
+- name: Linux baseline
+  hosts: "{{ target }}:!protected:!localhost:!windows"
+  gather_facts: true
+  become: true
+  vars:
+    timezone: UTC
+    baseline_packages: [curl, ca-certificates, htop, jq, rsync, qemu-guest-agent]
+  tasks:
+    - name: Packages
+      ansible.builtin.package:
+        name: "{{ baseline_packages }}"
+        state: present
+    - name: QEMU guest agent runs (if the VM has the agent device)
+      ansible.builtin.service:
+        name: qemu-guest-agent
+        state: started
+        enabled: true
+      failed_when: false
+    - name: Time zone
+      community.general.timezone:
+        name: "{{ timezone }}"
+    - name: Time sync (systemd-timesyncd) where available
+      ansible.builtin.service:
+        name: systemd-timesyncd
+        state: started
+        enabled: true
+      failed_when: false

@@ -1,0 +1,68 @@
+#cloud-config
+# Local-PVE app template: Caddy
+# @app         caddy
+# @name        Caddy
+# @description Caddy from its official repository: a static site or a reverse proxy, with automatic HTTPS for a real domain.
+# @os          Ubuntu Server 24.04, Ubuntu Server 22.04, Debian 12
+#
+# Only the variables need changing. Deploy Application asks for each one and fills them in.
+# Using this file by hand: replace the values in the Variables block of setup.sh below.
+# It is delivered as Cloud-Init vendor data, so the login user, password and SSH key set in
+# Proxmox still apply. Progress log inside the VM: /var/log/lpve-app.log
+#
+# @var SITE_ADDRESS | host   | Site address  | :80 | :80 serves plain HTTP on any name. A domain (app.example.com) gets a certificate automatically if it is reachable from the internet.
+# @var ACME_EMAIL   | email? | ACME email    |     | Contact address for Let's Encrypt; optional.
+# @var PROXY_TO     | url?   | Proxy to      |     | Leave empty to serve /var/www/app, or forward every request to this URL, such as http://10.0.0.50:3000.
+
+package_update: true
+packages:
+  - qemu-guest-agent
+  - curl
+  - gnupg
+  - ca-certificates
+
+write_files:
+  - path: /root/lpve-app/setup.sh
+    permissions: '0700'
+    content: |
+      #!/bin/bash
+      # Local-PVE app setup: Caddy
+      set -euo pipefail
+      exec >>/var/log/lpve-app.log 2>&1
+      export DEBIAN_FRONTEND=noninteractive
+      echo "== $(date -Is) caddy: setup starting"
+
+      # ── Variables ─────────────────────────────────────────────
+      SITE_ADDRESS='${SITE_ADDRESS}'
+      ACME_EMAIL='${ACME_EMAIL}'
+      PROXY_TO='${PROXY_TO}'
+      # ──────────────────────────────────────────────────────────
+
+      key=/usr/share/keyrings/caddy-stable-archive-keyring.gpg
+      curl -1sLf https://dl.cloudsmith.io/public/caddy/stable/gpg.key | gpg --batch --yes --dearmor -o "$key"
+      curl -1sLf https://dl.cloudsmith.io/public/caddy/stable/debian.deb.txt > /etc/apt/sources.list.d/caddy-stable.list
+      chmod o+r "$key" /etc/apt/sources.list.d/caddy-stable.list
+      apt-get update -y
+      apt-get install -y caddy
+
+      mkdir -p /var/www/app
+      [ -f /var/www/app/index.html ] || echo "<h1>Caddy on $(hostname)</h1>" > /var/www/app/index.html
+
+      {
+        if [ -n "$ACME_EMAIL" ]; then printf '{\n\temail %s\n}\n\n' "$ACME_EMAIL"; fi
+        printf '%s {\n' "$SITE_ADDRESS"
+        if [ -n "$PROXY_TO" ]; then
+          printf '\treverse_proxy %s\n' "$PROXY_TO"
+        else
+          printf '\troot * /var/www/app\n\tfile_server\n'
+        fi
+        printf '}\n'
+      } > /etc/caddy/Caddyfile
+      caddy validate --config /etc/caddy/Caddyfile --adapter caddyfile
+      systemctl enable caddy
+      systemctl reload-or-restart caddy
+      echo "== $(date -Is) caddy: ready at $SITE_ADDRESS"
+
+runcmd:
+  - systemctl start qemu-guest-agent || true
+  - [bash, /root/lpve-app/setup.sh]

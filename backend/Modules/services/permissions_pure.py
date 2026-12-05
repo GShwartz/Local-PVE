@@ -178,6 +178,8 @@ _RULES: Tuple[Tuple[frozenset, "re.Pattern[str]", str], ...] = tuple(
         ("POST", rf"/user/{_SEG}/vm-configs", "vm.create"),
         # Admin-only, not grantable
         ("POST PUT PATCH DELETE", r"/firewall/.*", ADMIN),
+        ("POST PUT PATCH DELETE", r"/integrations/.*", ADMIN),  # tools host runs (the routes check too)
+        ("GET", r"/integrations/tools-host/runs(/.*)?", ADMIN),  # run logs
         ("POST", r"/storage", ADMIN),
         ("GET POST", r"/users", ADMIN),
         ("PATCH DELETE", rf"/users/{_SEG}", ADMIN),

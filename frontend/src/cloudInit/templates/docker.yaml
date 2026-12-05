@@ -1,0 +1,65 @@
+#cloud-config
+# Local-PVE app template: Docker
+# @app         docker
+# @name        Docker
+# @description Docker Engine and the Compose plugin from Docker's own repository, with log rotation and a user allowed to run docker.
+# @os          Ubuntu Server 24.04, Ubuntu Server 22.04, Debian 12
+#
+# Only the variables need changing. Deploy Application asks for each one and fills them in.
+# Using this file by hand: replace the values in the Variables block of setup.sh below.
+# It is delivered as Cloud-Init vendor data, so the login user, password and SSH key set in
+# Proxmox still apply. Progress log inside the VM: /var/log/lpve-app.log
+#
+# @var DOCKER_USER  | ident? | Docker user       |     | Added to the docker group. Empty = the VM's first user (the image's default user, such as ubuntu or debian).
+# @var LOG_MAX_SIZE | size   | Log size per file | 10m | Container logs rotate at this size (3 files kept), such as 10m or 50m.
+
+package_update: true
+packages:
+  - qemu-guest-agent
+  - curl
+  - ca-certificates
+
+write_files:
+  - path: /root/lpve-app/setup.sh
+    permissions: '0700'
+    content: |
+      #!/bin/bash
+      # Local-PVE app setup: Docker
+      set -euo pipefail
+      exec >>/var/log/lpve-app.log 2>&1
+      echo "== $(date -Is) docker: setup starting"
+
+      # ── Variables ─────────────────────────────────────────────
+      DOCKER_USER='${DOCKER_USER}'
+      LOG_MAX_SIZE='${LOG_MAX_SIZE}'
+      # ──────────────────────────────────────────────────────────
+
+      mkdir -p /etc/docker
+      cat > /etc/docker/daemon.json <<EOF
+      {
+        "log-driver": "json-file",
+        "log-opts": { "max-size": "$LOG_MAX_SIZE", "max-file": "3" }
+      }
+      EOF
+
+      if ! command -v docker >/dev/null; then
+        curl -fsSL https://get.docker.com -o /root/lpve-app/get-docker.sh
+        sh /root/lpve-app/get-docker.sh
+      fi
+      systemctl enable --now docker
+
+      user="$DOCKER_USER"
+      [ -n "$user" ] || user=$(getent passwd 1000 | cut -d: -f1 || true)
+      if [ -n "$user" ] && id "$user" >/dev/null 2>&1; then
+        usermod -aG docker "$user"
+        echo "docker: $user may run docker (after signing in again)"
+      else
+        echo "docker: no user to add to the docker group"
+      fi
+
+      docker version
+      echo "== $(date -Is) docker: ready"
+
+runcmd:
+  - systemctl start qemu-guest-agent || true
+  - [bash, /root/lpve-app/setup.sh]

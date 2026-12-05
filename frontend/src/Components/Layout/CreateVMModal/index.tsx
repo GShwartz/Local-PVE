@@ -16,6 +16,8 @@ import StorageCard from './StorageCard';
 import NetworkingCard from './NetworkingCard';
 import { useCloudImages } from './useNodeProvisioning';
 import { unattendedPayload, unattendedProblems } from './UnattendedCard';
+import { findCiTemplate, templateScript } from '../../../cloudInit/appTemplates';
+import { useTemplateVars } from '../../../cloudInit/useTemplateVars';
 
 // ── API helpers ──────────────────────────────────────────────────────────────
 
@@ -27,17 +29,6 @@ const createVM = async ({ node, vmCreate }: { node: string; vmCreate: VMCreate }
 const saveVMConfig = async (userDir: string, config: unknown) => {
   const { data } = await api.post<{ saved: string; path: string }>(`/user/${userDir}/vm-configs`, config);
   return data;
-};
-
-/** Cloud-Init templates are created on the Integrations page and kept in localStorage. */
-const loadCiTemplates = (): any[] => {
-  try {
-    const raw = localStorage.getItem('local-pve-ci-templates');
-    const parsed = raw ? JSON.parse(raw) : [];
-    return Array.isArray(parsed) ? parsed : [];
-  } catch {
-    return [];
-  }
 };
 
 /** Poll a Proxmox task until it stops; throws if it fails. */
@@ -136,6 +127,9 @@ const CreateVMModal = ({
   /** What the OS catalog makes of the chosen ISO (set by OsSourceSection). */
   const [isoOs, setIsoOs] = useState<IsoOsInfo | null>(null);
   const unattendedOn = state.isoMode === 'iso' && state.ua.enabled && !!isoOs?.unattended;
+  // The chosen Cloud-Init template (the user's own from Integrations, or a built-in example) and its variables.
+  const ciScript = useMemo(() => templateScript(findCiTemplate(state.ciTemplateId)), [state.ciTemplateId]);
+  const ciVars = useTemplateVars(ciScript);
 
   // Escape closes only the top-most dialog: the Advanced modal if it is open, otherwise the whole form.
   useEffect(() => {
@@ -177,9 +171,18 @@ const CreateVMModal = ({
 
     const isCloud = state.isoMode === 'qcow2';
     const node = state.selectedNode;
-    const chosenTemplate = isCloud && userDataEnabled && state.ciTemplateId
-      ? loadCiTemplates().find(t => t.id === state.ciTemplateId) : null;
-    const user_data: string | undefined = chosenTemplate ? (chosenTemplate.phases?.[0]?.userData ?? '') : undefined;
+    let user_data: string | undefined;
+    if (isCloud && userDataEnabled && ciScript.trim()) {
+      const filled = ciVars.fill();
+      if (filled === null) {
+        // The fields live in the Optional configuration dialog: open it on them.
+        addAlert('Fill in the Cloud-Init template settings under Optional configuration.', 'error');
+        state.setOptionalOpen(true);
+        window.setTimeout(() => ciVars.formRef.current?.requestSubmit(), 50);
+        return;
+      }
+      user_data = filled;
+    }
 
     // ISO picked from disk: upload it once, then every instance boots from it.
     let isoSource = state.isoVolid;
@@ -412,6 +415,7 @@ const CreateVMModal = ({
         onSwitchToCloudImage={() => state.setIsoMode('qcow2')}
         userDataEnabled={userDataEnabled}
         userDataNote={userDataNote}
+        templateVars={ciVars}
       />
     </div>
   );

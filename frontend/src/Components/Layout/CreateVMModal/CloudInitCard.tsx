@@ -1,5 +1,8 @@
 import React, { useMemo } from 'react';
 import { FileCode, Plus } from 'lucide-react';
+import { EXAMPLE_CI_TEMPLATES, loadUserCiTemplates } from '../../../cloudInit/appTemplates';
+import TemplateVariablesForm from '../../../cloudInit/TemplateVariablesForm';
+import type { useTemplateVars } from '../../../cloudInit/useTemplateVars';
 
 interface CloudInitCardProps {
   value: string;
@@ -7,6 +10,8 @@ interface CloudInitCardProps {
   onNavigateToCloudInit: () => void;
   /** When set, the script picker is disabled and this explains why. */
   disabledReason?: string;
+  /** The chosen template's variables and values (kept by the Create VM form, so they survive this dialog closing). */
+  templateVars?: ReturnType<typeof useTemplateVars>;
 }
 
 const CloudInitCard: React.FC<CloudInitCardProps> = ({ 
@@ -14,17 +19,10 @@ const CloudInitCard: React.FC<CloudInitCardProps> = ({
   onChange, 
   onNavigateToCloudInit,
   disabledReason,
+  templateVars: tv,
 }) => {
-  // Memoize templates to avoid redundant parsing on parent re-renders
-  const ciTemplates = useMemo(() => {
-    try {
-      const stored = localStorage.getItem('local-pve-ci-templates');
-      return stored ? JSON.parse(stored) : [];
-    } catch (err) {
-      console.error("Failed to parse Cloud-Init templates:", err);
-      return [];
-    }
-  }, []);
+  // The user's templates (Integrations → Cloud-Init, localStorage); the built-in examples are listed after them.
+  const ciTemplates = useMemo(() => loadUserCiTemplates(), []);
 
   const cardCls = 'bg-white rounded-2xl border border-gray-200 p-5 space-y-4 shadow-sm hover:shadow-md transition-shadow duration-300';
   const cardTitle = 'text-[11px] font-bold text-gray-400 uppercase tracking-widest flex items-center gap-2';
@@ -52,11 +50,18 @@ const CloudInitCard: React.FC<CloudInitCardProps> = ({
         className={`${fieldBase} disabled:bg-gray-50 disabled:cursor-not-allowed`}
       >
         <option value="">Standard OS provisioning</option>
-        {ciTemplates.map((t: any) => (
-          <option key={t.id} value={t.id}>
-            {t.name} {t.targetOS && `(${t.targetOS})`}
-          </option>
-        ))}
+        {ciTemplates.length > 0 && (
+          <optgroup label="My templates">
+            {ciTemplates.map((t) => (
+              <option key={t.id} value={t.id}>
+                {t.name} {t.targetOS && `(${t.targetOS})`}
+              </option>
+            ))}
+          </optgroup>
+        )}
+        <optgroup label="Examples">
+          {EXAMPLE_CI_TEMPLATES.map((t) => <option key={t.id} value={t.id}>{t.name}</option>)}
+        </optgroup>
       </select>
       
       {disabledReason && (
@@ -66,6 +71,17 @@ const CloudInitCard: React.FC<CloudInitCardProps> = ({
         <p className="text-[10px] text-gray-400 font-medium px-1">
           Custom configuration will be applied via user-data.
         </p>
+      )}
+      {value && !disabledReason && tv && tv.meta.vars.length > 0 && (
+        <TemplateVariablesForm
+          key={value}
+          vars={tv.meta.vars}
+          values={tv.values}
+          onChange={tv.setValue}
+          formRef={tv.formRef}
+          title="Script settings"
+          intro="The template's variables: only these values change."
+        />
       )}
     </div>
   );

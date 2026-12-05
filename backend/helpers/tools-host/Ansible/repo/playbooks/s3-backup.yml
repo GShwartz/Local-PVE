@@ -1,0 +1,59 @@
+# Backs up folders from a host to Silo (S3 on 10.0.0.101:9100): a tar.gz per host and run,
+# fetched to the Ansible server, uploaded, then deleted locally.
+# Needs "target" and backup_paths (list). Bucket: backup_bucket (created if missing).
+# S3 credentials: AWS_ACCESS_KEY_ID / AWS_SECRET_ACCESS_KEY (an access key made in the Silo
+# console) in the Semaphore environment. Linux hosts.
+- name: Backup to Silo
+  hosts: "{{ target }}:!localhost:!windows"
+  gather_facts: true
+  become: true
+  vars:
+    backup_bucket: lpve-backups
+    stamp: "{{ ansible_date_time.iso8601_basic_short }}"
+    archive: "/tmp/lpve-backup-{{ inventory_hostname }}-{{ stamp }}.tar.gz"
+  tasks:
+    - name: Check the input
+      ansible.builtin.assert:
+        that: backup_paths is defined and backup_paths | length > 0
+        fail_msg: "Give backup_paths, e.g. ['/etc', '/opt/app/data']."
+        quiet: true
+    - name: Archive
+      community.general.archive:
+        path: "{{ backup_paths }}"
+        dest: "{{ archive }}"
+        format: gz
+        mode: "0600"
+    - name: Fetch to the Ansible server
+      ansible.builtin.fetch:
+        src: "{{ archive }}"
+        dest: /tmp/lpve-backups/
+        flat: false
+    - name: Remove the archive from the host
+      ansible.builtin.file:
+        path: "{{ archive }}"
+        state: absent
+    - name: Bucket exists
+      amazon.aws.s3_bucket:
+        name: "{{ backup_bucket }}"
+        endpoint_url: "{{ silo_endpoint }}"
+        region: us-east-1
+        state: present
+      delegate_to: localhost
+      become: false
+      run_once: true
+    - name: Upload
+      amazon.aws.s3_object:
+        bucket: "{{ backup_bucket }}"
+        object: "{{ inventory_hostname }}/{{ archive | basename }}"
+        src: "/tmp/lpve-backups/{{ inventory_hostname }}{{ archive }}"
+        mode: put
+        endpoint_url: "{{ silo_endpoint }}"
+        region: us-east-1
+      delegate_to: localhost
+      become: false
+    - name: Clean up on the Ansible server
+      ansible.builtin.file:
+        path: "/tmp/lpve-backups/{{ inventory_hostname }}"
+        state: absent
+      delegate_to: localhost
+      become: false

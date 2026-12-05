@@ -1,0 +1,10 @@
+# Windows hosts. Default: OpenSSH (built into Windows 10/11 and Server 2019+) with PowerShell.
+# For PSRP (WinRM over HTTPS on 5986) set WIN_CONNECTION=psrp in the Semaphore environment.
+# The account comes from WIN_USER / WIN_PASSWORD (Semaphore environment secrets).
+ansible_connection: "{{ lookup('ansible.builtin.env', 'WIN_CONNECTION') | default('ssh', true) }}"
+ansible_shell_type: powershell
+ansible_user: "{{ lookup('ansible.builtin.env', 'WIN_USER') | default(omit, true) }}"
+ansible_password: "{{ lookup('ansible.builtin.env', 'WIN_PASSWORD') | default(omit, true) }}"
+ansible_psrp_protocol: https
+ansible_psrp_cert_validation: ignore
+ansible_become_method: runas

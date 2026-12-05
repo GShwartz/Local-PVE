@@ -121,6 +121,6 @@ Your arrangement is saved on the server for your user name, so it follows you to
 The sidebar's **VM Management** section (admins, and operators with the **Create VMs** permission) also has:
 
 - **Create VM:** see [Create a VM](Create-VM.md).
-- **Deploy App:** creates a VM ready for an application, from the templates on the **Integrations** page.
+- **Deploy App:** creates a VM with an application installed (Nginx, PostgreSQL, Docker, Grafana and more). You fill in a few values, such as a password or a port; see [Ready-made app scripts](Create-VM.md#ready-made-app-scripts).
 - **Create LXC Container:** coming soon.
 - **Create K8s Cluster:** a planning form for a Kubernetes cluster; it doesn't create anything yet.

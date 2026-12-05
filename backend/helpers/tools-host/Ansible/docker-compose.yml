@@ -1,0 +1,97 @@
+# Local-PVE dev Ansible server, provisioned by Portainer (stack "lpve-ansible").
+# Deploy with deploy-ansible.py, which builds the Semaphore image, fills in the variables
+# below (the admin login is the operator's; only internal secrets are generated, once) and sets
+# up Gitea and Semaphore.
+#
+#   Semaphore UI  http://10.0.0.101:3000   runs the playbooks (web UI + REST API)
+#   Gitea         http://10.0.0.101:3001   holds the playbook repository
+#   ARA           http://10.0.0.101:3002   records every playbook run
+
+services:
+  postgres:
+    image: postgres:${POSTGRES_TAG:-16-alpine}
+    restart: unless-stopped
+    environment:
+      POSTGRES_DB: semaphore
+      POSTGRES_USER: semaphore
+      POSTGRES_PASSWORD: ${SEMAPHORE_DB_PASS:?set by deploy-ansible.py}
+    volumes:
+      - db-data:/var/lib/postgresql/data
+    healthcheck:
+      test: ["CMD-SHELL", "pg_isready -U semaphore -d semaphore"]
+      interval: 10s
+      timeout: 5s
+      retries: 10
+
+  semaphore:
+    # Built from image/ by deploy-ansible.py; the tag carries a hash of image/.
+    image: ${SEMAPHORE_IMAGE:?set by deploy-ansible.py}
+    restart: unless-stopped
+    depends_on:
+      postgres:
+        condition: service_healthy
+    ports:
+      - "${ANSIBLE_BIND_IP:-10.0.0.101}:${SEMAPHORE_PORT:-3000}:3000"
+    environment:
+      SEMAPHORE_DB_DIALECT: postgres
+      SEMAPHORE_DB_HOST: postgres
+      SEMAPHORE_DB_PORT: "5432"
+      SEMAPHORE_DB_USER: semaphore
+      SEMAPHORE_DB_PASS: ${SEMAPHORE_DB_PASS}
+      SEMAPHORE_DB: semaphore
+      SEMAPHORE_PLAYBOOK_PATH: /tmp/semaphore/
+      SEMAPHORE_ADMIN: ${SEMAPHORE_ADMIN:?set by deploy-ansible.py (the operator's admin user)}
+      SEMAPHORE_ADMIN_NAME: Administrator
+      SEMAPHORE_ADMIN_EMAIL: admin@home.lab
+      SEMAPHORE_ADMIN_PASSWORD: ${SEMAPHORE_ADMIN_PASSWORD:?set by deploy-ansible.py}
+      SEMAPHORE_ACCESS_KEY_ENCRYPTION: ${SEMAPHORE_ACCESS_KEY_ENCRYPTION:?set by deploy-ansible.py}
+      TZ: ${TZ:-UTC}
+    volumes:
+      - semaphore-tmp:/tmp/semaphore
+    # home.lab names: the dev DNS on this VM first, public DNS if it's down; the Proxmox host
+    # also as a fixed entry, which works with no DNS at all.
+    dns:
+      - ${DNS_SERVER:-10.0.0.101}
+      - 1.1.1.1
+    extra_hosts:
+      - "pve.${LPVE_DOMAIN:-home.lab}:${PVE_IP:-10.0.0.100}"
+
+  ara:
+    # ARA publishes only rolling *-latest tags: pinned by digest (ARA 1.8.0, 2026-12-05).
+    image: ${ARA_IMAGE:-recordsansible/ara-api@sha256:9dfd6e18f474c2437081a0397310a264aa368b8364aea772c3b5b22bdd788cf5}
+    restart: unless-stopped
+    ports:
+      - "${ANSIBLE_BIND_IP:-10.0.0.101}:${ARA_PORT:-3002}:8000"
+    environment:
+      ARA_ALLOWED_HOSTS: "['ara', 'localhost', '127.0.0.1', '${ANSIBLE_BIND_IP:-10.0.0.101}', 'ansible.${LPVE_DOMAIN:-home.lab}', 'ara.${LPVE_DOMAIN:-home.lab}']"
+      ARA_TIME_ZONE: ${TZ:-UTC}
+    volumes:
+      - ara-data:/opt/ara
+
+  gitea:
+    image: gitea/gitea:${GITEA_TAG:-28.4.0}
+    restart: unless-stopped
+    ports:
+      - "${ANSIBLE_BIND_IP:-10.0.0.101}:${GITEA_PORT:-3001}:3000"
+    environment:
+      USER_UID: "1000"
+      USER_GID: "1000"
+      GITEA__security__INSTALL_LOCK: "true"
+      GITEA__database__DB_TYPE: sqlite3
+      GITEA__database__PATH: /data/gitea/gitea.db
+      GITEA__server__DOMAIN: ${ANSIBLE_BIND_IP:-10.0.0.101}
+      GITEA__server__ROOT_URL: http://${ANSIBLE_BIND_IP:-10.0.0.101}:${GITEA_PORT:-3001}/
+      GITEA__server__DISABLE_SSH: "true"
+      GITEA__service__DISABLE_REGISTRATION: "true"
+      # Lowered by deploy-ansible.py when the operator's admin password is shorter than 8.
+      GITEA__security__MIN_PASSWORD_LENGTH: ${GITEA_MIN_PASSWORD_LENGTH:-8}
+      GITEA__service__REQUIRE_SIGNIN_VIEW: "true"
+      GITEA__repository__DEFAULT_BRANCH: main
+    volumes:
+      - gitea-data:/data
+
+volumes:
+  db-data:
+  semaphore-tmp:
+  ara-data:
+  gitea-data:

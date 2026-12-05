@@ -271,6 +271,8 @@ from Modules.routes.db_settings import router as db_settings_router
 app.include_router(db_settings_router)  # Settings → Database (sizing, pool, retention)
 from Modules.routes.autoinstall import router as autoinstall_router
 app.include_router(autoinstall_router)  # Create VM unattended install: preseed over HTTP, installer info
+from Modules.routes.integrations import router as integrations_router
+app.include_router(integrations_router)  # Integrations → Portainer tools host (bootstrap.sh over SSH or an agent)
 # app.include_router(console_ws_router)
 
 # Dependency providers

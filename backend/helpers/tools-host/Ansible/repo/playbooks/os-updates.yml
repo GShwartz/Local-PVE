@@ -1,0 +1,52 @@
+# Installs OS updates. Needs "target" (a host, group or pattern); never touches "protected".
+# Extra vars: reboot=true to reboot when an update asks for it (default: report only).
+- name: OS updates
+  hosts: "{{ target }}:!protected:!localhost"
+  gather_facts: true
+  become: "{{ 'windows' not in group_names }}"
+  vars:
+    reboot: false
+  tasks:
+    - name: Debian/Ubuntu
+      when: ansible_os_family == 'Debian'
+      block:
+        - name: Upgrade packages
+          ansible.builtin.apt:
+            update_cache: true
+            upgrade: dist
+            autoremove: true
+        - name: Reboot needed?
+          ansible.builtin.stat:
+            path: /var/run/reboot-required
+          register: reboot_flag
+        - name: Reboot
+          ansible.builtin.reboot:
+          when: reboot | bool and reboot_flag.stat.exists
+
+    - name: RHEL family
+      when: ansible_os_family == 'RedHat'
+      block:
+        - name: Upgrade packages
+          ansible.builtin.dnf:
+            name: "*"
+            state: latest
+        - name: Reboot needed?
+          ansible.builtin.command: dnf needs-restarting -r
+          register: needs_restart
+          changed_when: false
+          failed_when: needs_restart.rc not in [0, 1]
+        - name: Reboot
+          ansible.builtin.reboot:
+          when: reboot | bool and needs_restart.rc == 1
+
+    - name: Windows
+      when: "'windows' in group_names"
+      block:
+        - name: Install security, critical and rollup updates
+          ansible.windows.win_updates:
+            category_names: [SecurityUpdates, CriticalUpdates, UpdateRollups]
+            reboot: "{{ reboot | bool }}"
+          register: win_upd
+        - name: Result
+          ansible.builtin.debug:
+            msg: "{{ win_upd.installed_update_count | default(0) }} installed, reboot required: {{ win_upd.reboot_required | default(false) }}"

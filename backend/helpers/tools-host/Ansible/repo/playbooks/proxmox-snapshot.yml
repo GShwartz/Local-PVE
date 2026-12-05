@@ -1,0 +1,31 @@
+# Takes, rolls back or deletes a Proxmox VM snapshot through the API.
+# Extra vars: vmid, snapname (default: ansible-<date>), state=present|rollback|absent,
+# vmstate=true to include RAM. Needs the PROXMOX_* token variables with VM.Snapshot rights.
+- name: Proxmox snapshot
+  hosts: localhost
+  gather_facts: false
+  vars:
+    state: present
+    vmstate: false
+  tasks:
+    - name: Check the input
+      ansible.builtin.assert:
+        that:
+          - vmid is defined and (vmid | string) is match('^[0-9]+$')
+          - state in ['present', 'rollback', 'absent']
+          - state == 'present' or snapname is defined
+        fail_msg: "Give vmid (and snapname for rollback/absent)."
+        quiet: true
+    - name: Snapshot
+      community.proxmox.proxmox_snap:
+        validate_certs: false
+        vmid: "{{ vmid | int }}"
+        snapname: "{{ snapname | default('ansible-' ~ now(utc=true, fmt='%Y%m%d-%H%M%S')) }}"
+        description: "Taken by Local-PVE Ansible"
+        state: "{{ state }}"
+        vmstate: "{{ vmstate | bool }}"
+        timeout: 300
+      register: snap
+    - name: Result
+      ansible.builtin.debug:
+        msg: "{{ snap.msg | default(snap) }}"

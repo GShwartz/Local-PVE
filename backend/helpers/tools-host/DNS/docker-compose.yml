@@ -1,0 +1,25 @@
+# Local-PVE dev DNS (CoreDNS) for 10.0.0.0/24 and the home.lab zone.
+# Deploy with DNS/setup-dns.sh on the Docker host (it also tests the answers).
+# The config folder is bind-mounted, so edit config/home.lab.hosts on the host: no redeploy.
+
+services:
+  coredns:
+    image: coredns/coredns:${COREDNS_TAG:-1.15.0}
+    container_name: ${DNS_CONTAINER:-lpve-dns}
+    restart: unless-stopped
+    command: ["-conf", "/etc/coredns/Corefile"]
+    ports:
+      # Only on the LAN address: systemd-resolved already holds 127.0.0.53:53.
+      - "${DNS_BIND_IP:-10.0.0.101}:53:53/udp"
+      - "${DNS_BIND_IP:-10.0.0.101}:53:53/tcp"
+    volumes:
+      # A folder, not single files: editors that save by renaming would leave a
+      # single-file mount pointing at the old copy.
+      # DNS_CONFIG_DIR: an absolute path when Portainer deploys it (bootstrap.sh), where a
+      # relative one would point into Portainer's own data folder.
+      - ${DNS_CONFIG_DIR:-./config}:/etc/coredns:ro
+    logging:
+      driver: json-file
+      options:
+        max-size: "10m"
+        max-file: "3"

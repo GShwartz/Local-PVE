@@ -1,0 +1,11 @@
+# Reachability: connect to every host (or "target") and run a no-op. Changes nothing.
+- name: Ping
+  hosts: "{{ target | default('all:!localhost') }}"
+  gather_facts: false
+  tasks:
+    - name: Ping (Linux)
+      ansible.builtin.ping:
+      when: "'windows' not in group_names"
+    - name: Ping (Windows)
+      ansible.windows.win_ping:
+      when: "'windows' in group_names"

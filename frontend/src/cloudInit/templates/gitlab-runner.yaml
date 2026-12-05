@@ -1,0 +1,72 @@
+#cloud-config
+# Local-PVE app template: GitLab Runner
+# @app         gitlab-runner
+# @name        GitLab Runner
+# @description GitLab Runner from GitLab's repository, registered with a runner authentication token (glrt-...). The Docker executor also installs Docker.
+# @os          Ubuntu Server 24.04, Ubuntu Server 22.04, Debian 12
+#
+# Only the variables need changing. Deploy Application asks for each one and fills them in.
+# Using this file by hand: replace the values in the Variables block of setup.sh below.
+# It is delivered as Cloud-Init vendor data, so the login user, password and SSH key set in
+# Proxmox still apply. Progress log inside the VM: /var/log/lpve-app.log
+# The script deletes itself once done because it holds the token.
+#
+# Create the runner first in GitLab (Settings > CI/CD > Runners > New runner): its tags and
+# description are set there, and GitLab shows the token once.
+#
+# @var GITLAB_URL      | url                 | GitLab URL     | https://gitlab.com | Your GitLab instance.
+# @var RUNNER_TOKEN    | secret              | Runner token   |                    | The runner authentication token GitLab shows when you create the runner (starts with glrt-).
+# @var RUNNER_EXECUTOR | choice:docker/shell | Executor       | docker             | docker runs each job in a container; shell runs jobs on this VM.
+# @var DEFAULT_IMAGE   | text                | Default image  | alpine:latest      | Image for jobs that name none (Docker executor only).
+
+package_update: true
+packages:
+  - qemu-guest-agent
+  - curl
+  - ca-certificates
+
+write_files:
+  - path: /root/lpve-app/setup.sh
+    permissions: '0700'
+    content: |
+      #!/bin/bash
+      # Local-PVE app setup: GitLab Runner
+      set -euo pipefail
+      exec >>/var/log/lpve-app.log 2>&1
+      export DEBIAN_FRONTEND=noninteractive
+      echo "== $(date -Is) gitlab-runner: setup starting"
+
+      # ── Variables ─────────────────────────────────────────────
+      GITLAB_URL='${GITLAB_URL}'
+      RUNNER_TOKEN='${RUNNER_TOKEN}'
+      RUNNER_EXECUTOR='${RUNNER_EXECUTOR}'
+      DEFAULT_IMAGE='${DEFAULT_IMAGE}'
+      # ──────────────────────────────────────────────────────────
+
+      if [ "$RUNNER_EXECUTOR" = docker ] && ! command -v docker >/dev/null; then
+        curl -fsSL https://get.docker.com -o /root/lpve-app/get-docker.sh
+        sh /root/lpve-app/get-docker.sh
+        systemctl enable --now docker
+      fi
+
+      curl -fsSL https://packages.gitlab.com/install/repositories/runner/gitlab-runner/script.deb.sh -o /root/lpve-app/runner-repo.sh
+      bash /root/lpve-app/runner-repo.sh
+      apt-get install -y gitlab-runner
+      [ "$RUNNER_EXECUTOR" = docker ] && usermod -aG docker gitlab-runner
+
+      if grep -q '^\[\[runners\]\]' /etc/gitlab-runner/config.toml 2>/dev/null; then
+        echo "gitlab-runner: already registered, skipping"
+      else
+        args=(--non-interactive --url "$GITLAB_URL" --token "$RUNNER_TOKEN" --executor "$RUNNER_EXECUTOR")
+        [ "$RUNNER_EXECUTOR" = docker ] && args+=(--docker-image "$DEFAULT_IMAGE")
+        gitlab-runner register "${args[@]}"
+      fi
+      systemctl enable --now gitlab-runner
+      gitlab-runner verify
+
+      echo "== $(date -Is) gitlab-runner: ready ($RUNNER_EXECUTOR executor)"
+      rm -f -- "$0"
+
+runcmd:
+  - systemctl start qemu-guest-agent || true
+  - [bash, /root/lpve-app/setup.sh]

@@ -1,0 +1,25 @@
+# Hosts that are not Proxmox VMs or Local-PVE agents. Add your own below.
+all:
+  hosts:
+    localhost:
+      ansible_connection: local
+      ansible_python_interpreter: "{{ ansible_playbook_python }}"
+  children:
+    # The tools host (Portainer VM): runs the dev CA, DNS, Silo and this Ansible server.
+    # SSH as root with the Semaphore key "ansible-ssh" (add its public key to
+    # /root/.ssh/authorized_keys there first; see the README).
+    dns_server:
+      hosts:
+        tools-host:
+          ansible_host: "{{ lpve_dns_server }}"
+          ansible_user: root
+    linux:
+      children:
+        dns_server:
+    windows:
+      hosts: {}
+        # win11-sandbox:
+        #   ansible_host: 10.0.0.110
+    # Never changed by the starter playbooks, whatever the target says.
+    protected:
+      hosts: {}

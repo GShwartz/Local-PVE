@@ -1,0 +1,20 @@
+# Lists the Proxmox VMs through the API: id, name, node, status, CPUs, memory, tags.
+# Needs PROXMOX_HOST, PROXMOX_USER, PROXMOX_TOKEN_ID, PROXMOX_TOKEN_SECRET. Changes nothing.
+- name: Proxmox VM info
+  hosts: localhost
+  gather_facts: false
+  tasks:
+    - name: Query
+      community.proxmox.proxmox_vm_info:
+        validate_certs: false
+        type: qemu
+      register: pve
+    - name: Report
+      ansible.builtin.debug:
+        msg: >-
+          {{ item.vmid }} {{ item.name | default('?') }} on {{ item.node }}: {{ item.status }},
+          {{ item.cpus | default(item.maxcpu) | default('?') }} vCPU, {{ ((item.maxmem | default(0)) / 1048576) | int }} MiB{{
+          (', tags ' ~ item.tags) if item.tags | default('') else '' }}
+      loop: "{{ pve.proxmox_vms | sort(attribute='vmid') }}"
+      loop_control:
+        label: "{{ item.vmid }}"

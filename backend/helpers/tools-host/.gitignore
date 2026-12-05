@@ -1,0 +1,4 @@
+# Written when the scripts run from this folder (CA details, Silo's own login, the Ansible SSH key)
+out/
+.env
+__pycache__/

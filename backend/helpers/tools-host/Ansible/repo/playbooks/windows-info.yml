@@ -1,0 +1,28 @@
+# Windows report: edition and build, uptime, last updates, pending reboot, Defender state,
+# RDP. Changes nothing.
+- name: Windows info
+  hosts: "{{ target | default('windows') }}"
+  gather_facts: false
+  tasks:
+    - name: Collect
+      ansible.windows.win_powershell:
+        script: |
+          $os  = Get-CimInstance Win32_OperatingSystem
+          $hot = Get-HotFix | Sort-Object InstalledOn -Descending | Select-Object -First 3
+          $pending = (Test-Path 'HKLM:\SOFTWARE\Microsoft\Windows\CurrentVersion\WindowsUpdate\Auto Update\RebootRequired') -or
+                     (Test-Path 'HKLM:\SOFTWARE\Microsoft\Windows\CurrentVersion\Component Based Servicing\RebootPending')
+          $def = try { Get-MpComputerStatus -ErrorAction Stop } catch { $null }
+          $rdp = (Get-ItemProperty 'HKLM:\SYSTEM\CurrentControlSet\Control\Terminal Server').fDenyTSConnections -eq 0
+          $Ansible.Changed = $false
+          [ordered]@{
+            os = "$($os.Caption) $($os.Version)"
+            uptime_hours = [math]::Round(((Get-Date) - $os.LastBootUpTime).TotalHours, 1)
+            last_updates = @($hot | ForEach-Object { "$($_.HotFixID) $($_.InstalledOn)" })
+            reboot_pending = $pending
+            defender = if ($def) { "realtime=$($def.RealTimeProtectionEnabled), signatures $($def.AntivirusSignatureLastUpdated)" } else { 'unknown' }
+            rdp_enabled = $rdp
+          }
+      register: info
+    - name: Report
+      ansible.builtin.debug:
+        var: info.output[0]

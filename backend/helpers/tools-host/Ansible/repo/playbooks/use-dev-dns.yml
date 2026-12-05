@@ -1,0 +1,73 @@
+# Sends lookups for the dev domain (home.lab) to the dev DNS; every other name keeps the host's
+# current DNS servers, so nothing breaks if the dev DNS is down.
+#   Linux:   systemd-resolved drop-in (routing domain ~<domain>).
+#   Windows: an NRPT rule for .<domain>.
+# Needs "target"; never touches "protected". state=absent removes it again.
+- name: Use the dev DNS for the dev domain
+  hosts: "{{ target }}:!protected:!localhost"
+  gather_facts: true
+  become: "{{ 'windows' not in group_names }}"
+  vars:
+    state: present
+  tasks:
+    - name: Linux (systemd-resolved)
+      when: "'windows' not in group_names"
+      block:
+        - name: systemd-resolved is in use?
+          ansible.builtin.stat:
+            path: /run/systemd/resolve/stub-resolv.conf
+          register: resolved
+        - name: Skip hosts without systemd-resolved
+          ansible.builtin.debug:
+            msg: "{{ inventory_hostname }} has no systemd-resolved: add 'nameserver {{ lpve_dns_server }}' to its resolver by hand"
+          when: not resolved.stat.exists
+        - name: Drop-in
+          when: resolved.stat.exists
+          block:
+            - name: Folder
+              ansible.builtin.file:
+                path: /etc/systemd/resolved.conf.d
+                state: directory
+                mode: "0755"
+            - name: "{{ lpve_domain }} -> dev DNS"
+              ansible.builtin.copy:
+                dest: /etc/systemd/resolved.conf.d/lpve-home-lab.conf
+                mode: "0644"
+                content: |
+                  # Managed by Local-PVE Ansible (use-dev-dns.yml)
+                  [Resolve]
+                  DNS={{ lpve_dns_server }}
+                  Domains=~{{ lpve_domain }}
+              when: state == 'present'
+              register: dropin_add
+            - name: Remove
+              ansible.builtin.file:
+                path: /etc/systemd/resolved.conf.d/lpve-home-lab.conf
+                state: absent
+              when: state == 'absent'
+              register: dropin_del
+            - name: Restart systemd-resolved
+              ansible.builtin.service:
+                name: systemd-resolved
+                state: restarted
+              when: dropin_add is changed or dropin_del is changed
+
+    - name: Windows (NRPT)
+      when: "'windows' in group_names"
+      ansible.windows.win_powershell:
+        parameters:
+          Server: "{{ lpve_dns_server }}"
+          Namespace: ".{{ lpve_domain }}"
+          Wanted: "{{ state }}"
+        script: |
+          param([string]$Server, [string]$Namespace, [string]$Wanted)
+          $rule = Get-DnsClientNrptRule | Where-Object { $_.Namespace -contains $Namespace }
+          if ($Wanted -eq 'present') {
+            if ($rule -and ($rule.NameServers -contains $Server)) { $Ansible.Changed = $false; return }
+            $rule | ForEach-Object { Remove-DnsClientNrptRule -Name $_.Name -Force }
+            Add-DnsClientNrptRule -Namespace $Namespace -NameServers $Server -Comment 'Local-PVE dev DNS' | Out-Null
+          } else {
+            if (-not $rule) { $Ansible.Changed = $false; return }
+            $rule | ForEach-Object { Remove-DnsClientNrptRule -Name $_.Name -Force }
+          }
+          Clear-DnsClientCache

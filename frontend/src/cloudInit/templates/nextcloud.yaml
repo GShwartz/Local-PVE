@@ -1,0 +1,59 @@
+#cloud-config
+# Local-PVE app template: Nextcloud
+# @app         nextcloud
+# @name        Nextcloud
+# @description Nextcloud from the snap (web server, PHP and database included), installed with your admin login and address.
+# @os          Ubuntu Server 24.04, Ubuntu Server 22.04, Debian 12
+#
+# Only the variables need changing. Deploy Application asks for each one and fills them in.
+# Using this file by hand: replace the values in the Variables block of setup.sh below.
+# It is delivered as Cloud-Init vendor data, so the login user, password and SSH key set in
+# Proxmox still apply. Progress log inside the VM: /var/log/lpve-app.log
+# The script deletes itself once done because it holds the password.
+# Give the VM at least 2 GB of RAM and 20 GB of disk.
+#
+# @var NC_ADMIN_USER     | ident                    | Admin user     | admin | Nextcloud's first administrator.
+# @var NC_ADMIN_PASSWORD | secret                   | Admin password |       | Their password (8+ characters, no spaces).
+# @var NC_TRUSTED_DOMAIN | host                     | Address        |       | The IP address or name people open Nextcloud with, such as 10.0.0.70 or cloud.home.lab.
+# @var NC_HTTPS          | choice:none/self-signed  | HTTPS          | none  | self-signed turns on HTTPS with a certificate browsers will warn about.
+
+package_update: true
+packages:
+  - qemu-guest-agent
+  - snapd
+
+write_files:
+  - path: /root/lpve-app/setup.sh
+    permissions: '0700'
+    content: |
+      #!/bin/bash
+      # Local-PVE app setup: Nextcloud
+      set -euo pipefail
+      exec >>/var/log/lpve-app.log 2>&1
+      export PATH="$PATH:/snap/bin"
+      echo "== $(date -Is) nextcloud: setup starting"
+
+      # ── Variables ─────────────────────────────────────────────
+      NC_ADMIN_USER='${NC_ADMIN_USER}'
+      NC_ADMIN_PASSWORD='${NC_ADMIN_PASSWORD}'
+      NC_TRUSTED_DOMAIN='${NC_TRUSTED_DOMAIN}'
+      NC_HTTPS='${NC_HTTPS}'
+      # ──────────────────────────────────────────────────────────
+
+      snap wait system seed.loaded
+      snap list core >/dev/null 2>&1 || snap install core
+      snap list nextcloud >/dev/null 2>&1 || snap install nextcloud
+
+      for _ in $(seq 1 60); do nextcloud.occ status >/dev/null 2>&1 && break; sleep 5; done
+      if nextcloud.occ status 2>/dev/null | grep -q 'installed: false'; then
+        nextcloud.manual-install "$NC_ADMIN_USER" "$NC_ADMIN_PASSWORD"
+      fi
+      nextcloud.occ config:system:set trusted_domains 1 --value="$NC_TRUSTED_DOMAIN"
+      if [ "$NC_HTTPS" = self-signed ]; then nextcloud.enable-https self-signed; fi
+
+      echo "== $(date -Is) nextcloud: ready at $NC_TRUSTED_DOMAIN"
+      rm -f -- "$0"
+
+runcmd:
+  - systemctl start qemu-guest-agent || true
+  - [bash, /root/lpve-app/setup.sh]

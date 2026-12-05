@@ -56,6 +56,31 @@ The app waits while Proxmox imports the disk, grows it and starts the VM, then r
 
 > Cloud-Init settings apply only to cloud images. An ISO install doesn't use them.
 
+### Ready-made app scripts
+
+The app comes with one ready Cloud-Init script for each app in **Deploy App**: Nginx, Caddy, PostgreSQL, MySQL, MariaDB, Redis, Docker, K3s, GitLab Runner, Grafana, Prometheus, Pi-hole and Nextcloud. You only fill in a few values; the rest of the script is done.
+
+- **Deploy App:** pick an app. Its values appear under **App settings** with sensible defaults (ports, names, networks). Passwords and tokens are always empty: type your own. **Show the Cloud-Init script** shows the finished script, with passwords hidden.
+- **Create VM:** in **Optional configuration → Deployment script**, the scripts are listed under **Examples**. Picking one shows its values under **Script settings**.
+- **Integrations → Cloud-Init Template Builder:** the scripts are listed under **Examples**. **Copy to my templates** makes your own copy that you can change freely.
+
+A value is checked when you leave its field, and again when you deploy: the app won't deploy until every required value is filled in and valid. Quotes, backslashes and line breaks aren't allowed in any value.
+
+Your own templates can ask for values the same way. Write `${NAME}` (capital letters, digits and `_`) where the value goes, and describe it in a comment line near the top:
+
+```yaml
+# @var DB_PASSWORD | secret | Database password |      | The user's password (8+ characters).
+# @var HTTP_PORT   | port   | HTTP port         | 80   | Port the site listens on.
+```
+
+The parts are: the name, the kind, the label, the default and a help text. Kinds: `text`, `host`, `ident`, `int`, `port`, `secret`, `email`, `cidr`, `duration`, `size`, `url`, `list` and `choice:a/b`. Add `?` to the kind (`url?`) for a value that may stay empty. A `${NAME}` without an `@var` line still gets a required text field.
+
+Good to know:
+
+- The scripts are written for Ubuntu Server 24.04 and 22.04 and Debian 12 (MySQL: Ubuntu only). Deploy App says so if you pick another system.
+- They are delivered as Cloud-Init *vendor data*, so the login user, password and SSH key from Proxmox still apply. Deploy App doesn't set a login yet: use **Create VM** with a script from **Examples** when you need to sign in to the VM.
+- Inside the VM, each script logs to `/var/log/lpve-app.log`. Scripts that hold a password delete themselves when done; Cloud-Init keeps its own copy, readable by root only.
+
 ## From an ISO
 
 1. Choose **ISO File**.

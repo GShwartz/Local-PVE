@@ -1,0 +1,46 @@
+# Adds the dev CA root (step-ca on 10.0.0.101) to the system trust store.
+# Needs "target"; never touches "protected".
+- name: Trust the dev CA
+  hosts: "{{ target }}:!protected:!localhost"
+  gather_facts: true
+  become: "{{ 'windows' not in group_names }}"
+  tasks:
+    - name: Debian/Ubuntu
+      when: ansible_os_family == 'Debian'
+      block:
+        - name: Install the root
+          ansible.builtin.copy:
+            src: "{{ lpve_dev_ca_file }}"
+            dest: /usr/local/share/ca-certificates/lpve-dev-ca.crt
+            mode: "0644"
+          register: ca_deb
+        - name: Update the trust store
+          ansible.builtin.command: update-ca-certificates
+          when: ca_deb is changed
+
+    - name: RHEL family
+      when: ansible_os_family == 'RedHat'
+      block:
+        - name: Install the root
+          ansible.builtin.copy:
+            src: "{{ lpve_dev_ca_file }}"
+            dest: /etc/pki/ca-trust/source/anchors/lpve-dev-ca.crt
+            mode: "0644"
+          register: ca_rh
+        - name: Update the trust store
+          ansible.builtin.command: update-ca-trust extract
+          when: ca_rh is changed
+
+    - name: Windows (Local Machine, Trusted Root)
+      when: "'windows' in group_names"
+      block:
+        - name: Copy the root
+          ansible.windows.win_copy:
+            src: "{{ lpve_dev_ca_file }}"
+            dest: C:\Windows\Temp\lpve-dev-ca.crt
+        - name: Import it
+          ansible.windows.win_certificate_store:
+            path: C:\Windows\Temp\lpve-dev-ca.crt
+            store_name: Root
+            store_location: LocalMachine
+            state: present

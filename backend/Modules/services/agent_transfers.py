@@ -93,6 +93,12 @@ class TransferStore:
     def discard(self, path: str) -> None:
         _unlink(path)
 
+    def remove(self, transfer_id: str) -> None:
+        """Forget a transfer and delete its file now (e.g. a script with secrets, once its job ended)."""
+        with self._lock:
+            self._meta.pop(transfer_id, None)
+        _unlink(self._path(transfer_id))
+
     def get(self, transfer_id: str, *, agent_id: Optional[str] = None) -> Optional[Tuple[str, Dict[str, Any]]]:
         with self._lock:
             meta = self._meta.get(transfer_id)

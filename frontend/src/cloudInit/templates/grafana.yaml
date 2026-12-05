@@ -1,0 +1,77 @@
+#cloud-config
+# Local-PVE app template: Grafana
+# @app         grafana
+# @name        Grafana
+# @description Grafana OSS from Grafana's repository, with your admin login and port.
+# @os          Ubuntu Server 24.04, Ubuntu Server 22.04, Debian 12
+#
+# Only the variables need changing. Deploy Application asks for each one and fills them in.
+# Using this file by hand: replace the values in the Variables block of setup.sh below.
+# It is delivered as Cloud-Init vendor data, so the login user, password and SSH key set in
+# Proxmox still apply. Progress log inside the VM: /var/log/lpve-app.log
+# The script deletes itself once done because it holds the password; Grafana uses the
+# password only to create the admin on first start, and the script removes it from disk after.
+#
+# @var GRAFANA_ADMIN_USER     | ident  | Admin user     | admin | Grafana's first administrator.
+# @var GRAFANA_ADMIN_PASSWORD | secret | Admin password |       | Their password (8+ characters, no spaces).
+# @var GRAFANA_PORT           | port   | HTTP port      | 3000  | Port of the web interface.
+# @var GRAFANA_ROOT_URL       | url?   | Public URL     |       | Only if Grafana sits behind a proxy, such as https://grafana.example.com/.
+
+package_update: true
+packages:
+  - qemu-guest-agent
+  - apt-transport-https
+  - wget
+  - gnupg
+  - curl
+
+write_files:
+  - path: /root/lpve-app/setup.sh
+    permissions: '0700'
+    content: |
+      #!/bin/bash
+      # Local-PVE app setup: Grafana
+      set -euo pipefail
+      exec >>/var/log/lpve-app.log 2>&1
+      export DEBIAN_FRONTEND=noninteractive
+      echo "== $(date -Is) grafana: setup starting"
+
+      # ── Variables ─────────────────────────────────────────────
+      GRAFANA_ADMIN_USER='${GRAFANA_ADMIN_USER}'
+      GRAFANA_ADMIN_PASSWORD='${GRAFANA_ADMIN_PASSWORD}'
+      GRAFANA_PORT='${GRAFANA_PORT}'
+      GRAFANA_ROOT_URL='${GRAFANA_ROOT_URL}'
+      # ──────────────────────────────────────────────────────────
+
+      install -d -m 0755 /etc/apt/keyrings
+      wget -q -O - https://apt.grafana.com/gpg.key | gpg --batch --yes --dearmor -o /etc/apt/keyrings/grafana.gpg
+      echo "deb [signed-by=/etc/apt/keyrings/grafana.gpg] https://apt.grafana.com stable main" > /etc/apt/sources.list.d/grafana.list
+      apt-get update -y
+      apt-get install -y grafana
+
+      # Grafana reads GF_* variables; a systemd drop-in keeps grafana.ini as the package shipped it.
+      env_file=/etc/grafana/lpve.env
+      install -m 0600 /dev/null "$env_file"
+      {
+        echo "GF_SERVER_HTTP_PORT=$GRAFANA_PORT"
+        echo "GF_SECURITY_ADMIN_USER=$GRAFANA_ADMIN_USER"
+        echo "GF_SECURITY_ADMIN_PASSWORD=$GRAFANA_ADMIN_PASSWORD"
+        if [ -n "$GRAFANA_ROOT_URL" ]; then echo "GF_SERVER_ROOT_URL=$GRAFANA_ROOT_URL"; fi
+      } > "$env_file"
+      mkdir -p /etc/systemd/system/grafana-server.service.d
+      printf '[Service]\nEnvironmentFile=%s\n' "$env_file" > /etc/systemd/system/grafana-server.service.d/lpve.conf
+      systemctl daemon-reload
+      systemctl enable grafana-server
+      systemctl restart grafana-server
+
+      for _ in $(seq 1 60); do curl -fsS "http://127.0.0.1:$GRAFANA_PORT/api/health" >/dev/null 2>&1 && break; sleep 2; done
+      curl -fsS "http://127.0.0.1:$GRAFANA_PORT/api/health"
+      # The admin now exists, so the password is no longer needed on disk.
+      sed -i '/^GF_SECURITY_ADMIN_PASSWORD=/d' "$env_file"
+
+      echo "== $(date -Is) grafana: ready on port $GRAFANA_PORT"
+      rm -f -- "$0"
+
+runcmd:
+  - systemctl start qemu-guest-agent || true
+  - [bash, /root/lpve-app/setup.sh]

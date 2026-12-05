@@ -358,6 +358,29 @@ class UserPermission(Base):
     updated_by: Mapped[Optional[str]] = mapped_column(String(128), nullable=True)
 
 
+# ── 16. tools_hosts ──────────────────────────────────────────────────────────
+class ToolsHost(Base):
+    """Integrations → Portainer tools host: a host bootstrap.sh set up (services/tools_host_pure.py).
+    Never a password: `info` is bootstrap's result line (user names, ports, the CA's public root),
+    `access` how the app reached it (SSH host/port/user, or an agent id), `settings` the flags used."""
+    __tablename__ = "tools_hosts"
+
+    id: Mapped[str] = mapped_column(String(36), primary_key=True)
+    host: Mapped[str] = mapped_column(String(255), nullable=False, index=True)
+    state_dir: Mapped[str] = mapped_column(String(255), nullable=False, default="/opt/lpve-tools")
+    status: Mapped[str] = mapped_column(String(16), nullable=False, default="failed",
+                                        comment="deployed | failed | removed")
+    info: Mapped[Optional[dict]] = mapped_column(JSONB, nullable=True)
+    access: Mapped[Optional[dict]] = mapped_column(JSONB, nullable=True)
+    settings: Mapped[Optional[dict]] = mapped_column(JSONB, nullable=True)
+    last_run: Mapped[Optional[dict]] = mapped_column(JSONB, nullable=True)
+    created_at: Mapped[datetime] = mapped_column(DateTime(timezone=True), nullable=False, server_default=func.now())
+    updated_at: Mapped[datetime] = mapped_column(
+        DateTime(timezone=True), nullable=False, server_default=func.now(), onupdate=func.now()
+    )
+    updated_by: Mapped[Optional[str]] = mapped_column(String(128), nullable=True)
+
+
 # ── Future owned-entity template ──────────────────────────────────────────────
 # To add a new user-owned feature (e.g. apps, containers, networks):
 #
