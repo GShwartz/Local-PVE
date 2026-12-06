@@ -119,6 +119,10 @@ class HistoryManager:
         self._enabled, self._interval_s = enabled, interval
         if just_enabled and not self._seeded:
             self._seed()
+        elif not enabled and self._seeded:
+            # Off: forget where each file was read up to, so the next enable seeds again instead of
+            # uploading everything typed while recording was off. Batches already queued still go out.
+            self._forget_offsets()
         log.info("history recorder: enabled=%s interval=%ss", enabled, interval)
 
     # ── connection hooks (called from connection.py) ──
@@ -156,6 +160,16 @@ class HistoryManager:
             log.info("history recorder seeded (%d file(s)); only new commands are recorded", len(self._offsets))
         except Exception:
             log.debug("seeding history failed", exc_info=True)
+
+    def _forget_offsets(self) -> None:
+        self._offsets = {}
+        self._seeded = False
+        if self.offsets_path is not None:
+            try:
+                self.offsets_path.unlink(missing_ok=True)
+            except OSError:
+                log.debug("removing history offsets failed", exc_info=True)
+        log.info("history recorder off; read offsets cleared (the next enable seeds again)")
 
     def _collect_once(self) -> None:
         records, new_state = history_reader.collect(self._files(), self._offsets)

@@ -129,6 +129,35 @@ def test_manager_seeds_on_first_enable(tmp_path: Path, monkeypatch):
     assert [i["command"] for i in mgr.queue.pending()[0]["items"]] == ["fresh"]
 
 
+def test_manager_reseeds_after_off_and_keeps_offsets_across_restart(tmp_path: Path, monkeypatch):
+    rt = _runtime(tmp_path, monkeypatch)
+    hist = tmp_path / ".bash_history"
+    _write(hist, "old\n")
+    monkeypatch.setattr(R, "user_history_files", lambda: [("gil", "bash", hist)])
+    on = {"history_recorder": {"enabled": True, "interval_s": 60}}
+    mgr = HistoryManager(rt)
+    mgr.apply(on)
+    # A restart while on keeps the offsets: a line typed meanwhile is still caught.
+    with hist.open("ab") as fh:
+        fh.write(b"while-restarting\n")
+    mgr2 = HistoryManager(rt)
+    mgr2.apply(on)
+    mgr2._collect_once()
+    assert [i["command"] for i in mgr2.queue.pending()[0]["items"]] == ["while-restarting"]
+    # Off, then lines typed while off, then on again: those lines are never sent.
+    mgr2.apply({})
+    assert not (tmp_path / "history-offsets.json").exists()
+    with hist.open("ab") as fh:
+        fh.write(b"typed-while-off\n")
+    mgr2.apply(on)
+    mgr2._collect_once()
+    assert len(mgr2.queue) == 1  # only the earlier batch
+    with hist.open("ab") as fh:
+        fh.write(b"after-on\n")
+    mgr2._collect_once()
+    assert [i["command"] for i in mgr2.queue.pending()[-1]["items"]] == ["after-on"]
+
+
 def test_manager_disabled_collects_nothing(tmp_path: Path, monkeypatch):
     rt = _runtime(tmp_path, monkeypatch)
     hist = tmp_path / ".bash_history"
