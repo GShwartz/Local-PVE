@@ -11,12 +11,16 @@
 #        acme     lpve-acme     step-ca: ACME for *.<domain>, configured by ACME/setup-acme.sh
 #        silo     lpve-silo     S3 over HTTPS (Silo/deploy-silo.py), certificate from the CA
 #        ansible  lpve-ansible  Semaphore UI + Gitea + ARA (Ansible/deploy-ansible.py)
+#        harbor   lpve-harbor   Harbor registry behind HTTPS (Harbor/deploy-harbor.py); only with
+#                               --with-harbor or --only ...,harbor (it needs about 4 GB of RAM)
 #      and tests each one.
 #
 # Admin logins, given by the operator; the script never makes one up (without one it stops):
 #   Portainer          --admin-user / LPVE_ADMIN_USER + LPVE_ADMIN_PASSWORD (or asked on the terminal)
 #   Silo               SILO_ROOT_USER + SILO_ROOT_PASSWORD         (default: the Portainer login)
 #   Semaphore + Gitea  ANSIBLE_ADMIN_USER + ANSIBLE_ADMIN_PASSWORD (default: the Portainer login)
+#   Harbor             HARBOR_ADMIN_USER + HARBOR_ADMIN_PASSWORD   (default: the Portainer login); Harbor's
+#                      built-in 'admin' gets the password, and the user is added as a second administrator
 # On a re-run a new login replaces the old one (users renamed, passwords set).
 # The last line of a run is "##LPVE-RESULT## <JSON>" (no secrets), read by Local-PVE's Integrations
 # page (backend/Modules/services/tools_host_pure.py).
@@ -27,14 +31,15 @@
 set -Eeuo pipefail
 
 HERE="$(cd -- "$(dirname -- "${BASH_SOURCE[0]}")" && pwd)"
-ALL_COMPONENTS="dns acme silo ansible"
-OUR_PROJECTS="lpve-portainer lpve-dns lpve-acme lpve-silo lpve-ansible"
+ALL_COMPONENTS="dns acme silo ansible harbor"
+DEFAULT_COMPONENTS="dns acme silo ansible"   # harbor is opt-in: --with-harbor, or name it in --only
+OUR_PROJECTS="lpve-portainer lpve-dns lpve-acme lpve-silo lpve-ansible lpve-harbor"
 
 # ---------- settings (empty = default, or the value saved by an earlier run) ----------
 HOST_IP=""; DOMAIN=""; LAN=""; FORWARDERS=""; PVE_IP=""; STATE_DIR="/opt/lpve-tools"
 PORTAINER_PORT=""; PORTAINER_BIND_IP=""; PORTAINER_TAG=""; ADMIN_USER=""
 CA_NAME=""; CA_PORT=""; CERT_LIFETIME=""; SILO_API_PORT=""; SILO_CONSOLE_PORT=""
-RECORDS=(); ONLY=""; SKIP=""
+RECORDS=(); ONLY=""; SKIP=""; WITH_HARBOR=0; HARBOR_TRIVY=1
 INSTALL_DEPS=1; INSTALL_DOCKER=0; DRY_RUN=0; REMOVE=0; PURGE=0; YES=0
 
 usage() {
@@ -49,8 +54,9 @@ Where and what
   --forwarders LIST       upstream DNS servers, comma list     (default: 1.1.1.1,8.8.8.8)
   --pve-ip IP             Proxmox host: record pve.<domain>   (default: 10.0.0.100)
   --record "IP NAME"      extra DNS record, repeatable (NAME with or without .<domain>)
-  --only LIST             only these components: dns,acme,silo,ansible
+  --only LIST             only these components: dns,acme,silo,ansible,harbor
   --skip LIST             all but these
+  --with-harbor           add Harbor to the default components (dns,acme,silo,ansible)
   --state-dir DIR         settings, secrets, DNS records, CA root (default: $STATE_DIR)
 
 Admin logins (required; never made up)
@@ -61,6 +67,9 @@ Admin logins (required; never made up)
                           Silo: SILO_ROOT_USER + SILO_ROOT_PASSWORD (3+ / 8+ characters).
                           Semaphore + Gitea: ANSIBLE_ADMIN_USER + ANSIBLE_ADMIN_PASSWORD
                           (Gitea refuses some names, such as admin).
+                          Harbor: HARBOR_ADMIN_USER + HARBOR_ADMIN_PASSWORD (8-128 characters with
+                          an upper-case letter, a lower-case letter and a digit). Harbor's own
+                          'admin' gets that password; the user becomes a second administrator.
                           Changing them on a re-run renames the users and sets the password.
 
 Portainer
@@ -74,6 +83,9 @@ Tools
   --cert-lifetime DUR     ACME certificate lifetime            (default: 2160h = 90 days)
   --silo-api-port N       Silo S3 API port                     (default: 9100)
   --silo-console-port N   Silo console port                    (default: 9101)
+  --no-trivy              Harbor without its Trivy vulnerability scanner
+  Harbor is https://harbor.<domain> on port 443 (fixed: its certificate comes from the CA over
+  TLS-ALPN-01, which is checked on 443); it also uses 127.0.0.1:1514 for its logs.
   Ansible uses 3000-3002; its playbook settings come from the environment (PROXMOX_*, LPVE_*,
   AWS_*, WIN_*: see Ansible/README.md).
 
@@ -108,13 +120,15 @@ result() {  # KIND: deploy | dry_run | remove
     --arg silo_api_port "${SILO_API_PORT:-}" --arg silo_console_port "${SILO_CONSOLE_PORT:-}" \
     --arg ca_fp "${CA_FP:-}" --arg ca_pem "$pem" --arg pve_ip "${PVE_IP:-}" \
     --arg portainer_user "${ADMIN_USER:-}" --arg silo_user "${SILO_USER:-}" --arg ansible_user "${ANSIBLE_USER:-}" \
+    --arg harbor_user "${HARBOR_USER:-}" --arg harbor_port "$(has harbor || done_before harbor && echo 443)" \
     --argjson purged "$(( PURGE ))" --argjson bootstrapped "$([[ -f "$MARKER" ]] && echo true || echo false)" \
     '{kind: $kind, host_ip: $host_ip, domain: $domain, lan: $lan, pve_ip: $pve_ip, state_dir: $state_dir,
       components: ($components | split(" ") | map(select(. != ""))), done: ($done | split(" ") | map(select(. != ""))),
       portainer_url: $portainer_url,
-      ports: {portainer: $portainer_port, ca: $ca_port, silo_api: $silo_api_port, silo_console: $silo_console_port},
+      ports: {portainer: $portainer_port, ca: $ca_port, silo_api: $silo_api_port, silo_console: $silo_console_port,
+              harbor: $harbor_port},
       ca_fingerprint: $ca_fp, ca_root_pem: $ca_pem,
-      users: {portainer: $portainer_user, silo: $silo_user, ansible: $ansible_user},
+      users: {portainer: $portainer_user, silo: $silo_user, ansible: $ansible_user, harbor: $harbor_user},
       purged: ($purged == 1), bootstrapped: $bootstrapped}')"
 }
 
@@ -139,6 +153,8 @@ while [[ $# -gt 0 ]]; do
     --cert-lifetime)      need_arg "$@"; CERT_LIFETIME="$2"; shift 2 ;;
     --silo-api-port)      need_arg "$@"; SILO_API_PORT="$2"; shift 2 ;;
     --silo-console-port)  need_arg "$@"; SILO_CONSOLE_PORT="$2"; shift 2 ;;
+    --with-harbor)        WITH_HARBOR=1; shift ;;
+    --no-trivy)           HARBOR_TRIVY=0; shift ;;
     --install-docker)     INSTALL_DOCKER=1; shift ;;
     --no-install-deps)    INSTALL_DEPS=0; shift ;;
     --dry-run)            DRY_RUN=1; shift ;;
@@ -265,13 +281,16 @@ for r in "${RECORDS[@]}"; do
   is_ipv4 "$rip" && [[ -n "$rname" && -z "$rest" && "$rname" =~ ^[a-z0-9.-]+$ ]] || die "--record: want \"IP NAME\", got \"$r\""
 done
 
-COMPONENTS="$ALL_COMPONENTS"
+COMPONENTS="$DEFAULT_COMPONENTS"
+(( WITH_HARBOR )) && COMPONENTS="$COMPONENTS harbor"
 if [[ -n "$ONLY" ]]; then COMPONENTS="${ONLY//,/ }"; fi
 for s in ${SKIP//,/ }; do COMPONENTS=" $COMPONENTS "; COMPONENTS="${COMPONENTS// $s / }"; done
 COMPONENTS="$(echo $COMPONENTS)"
 for c in $COMPONENTS ${SKIP//,/ }; do [[ " $ALL_COMPONENTS " == *" $c "* ]] || die "unknown component: $c (have: $ALL_COMPONENTS)"; done
-if has silo && ! has dns && ! done_before dns; then die "silo needs dns (the CA resolves silo.$DOMAIN through it)"; fi
-for c in silo ansible; do
+for c in silo harbor; do
+  if has "$c" && ! has dns && ! done_before dns; then die "$c needs dns (the CA resolves $c.$DOMAIN through it)"; fi
+done
+for c in silo ansible harbor; do
   if has "$c" && ! has acme && ! done_before acme; then die "$c needs acme (it trusts the CA's root)"; fi
 done
 # ---------- admin login (given by the operator; never made up) ----------
@@ -309,6 +328,15 @@ ask_login() {
         die "Gitea refuses the user name '$ANSIBLE_USER' (reserved): pick another one for Ansible" ;;
     esac
     [[ -n "$ANSIBLE_PASSWORD" && "$ANSIBLE_PASSWORD" != *$'\n'* ]] || die "the Ansible password is empty or has a newline"
+  fi
+  # Harbor: its own login, else the Portainer one. Harbor's password rule is stricter: say so up front.
+  HARBOR_USER="${HARBOR_ADMIN_USER:-$ADMIN_USER}"; HARBOR_PASSWORD="${HARBOR_ADMIN_PASSWORD:-$ADMIN_PASSWORD}"
+  if has harbor; then
+    [[ "$HARBOR_USER" =~ ^[A-Za-z0-9._-]{3,64}$ ]] || die "Harbor user: 3-64 letters, digits, . _ - (got '$HARBOR_USER')"
+    if (( ${#HARBOR_PASSWORD} < 8 || ${#HARBOR_PASSWORD} > 128 )) || [[ ! "$HARBOR_PASSWORD" =~ [A-Z] || ! "$HARBOR_PASSWORD" =~ [a-z] || ! "$HARBOR_PASSWORD" =~ [0-9] ]]; then
+      die "Harbor needs a password of 8-128 characters with an upper-case letter, a lower-case letter and a digit: set HARBOR_ADMIN_PASSWORD (and HARBOR_ADMIN_USER if you like) for Harbor, or leave harbor out"
+    fi
+    [[ "$HARBOR_PASSWORD" != *$'\n'* ]] || die "the Harbor password can't contain a newline"
   fi
 }
 (( REMOVE )) || ask_login
@@ -363,6 +391,7 @@ else
   has acme && ports+=("$CA_PORT/tcp")
   has silo && ports+=("80/tcp" "$SILO_API_PORT/tcp" "$SILO_CONSOLE_PORT/tcp")
   has ansible && ports+=("3000/tcp" "3001/tcp" "3002/tcp")
+  has harbor && ports+=("443/tcp")
   taken=()
   for pp in "${ports[@]}"; do
     port="${pp%/*}"; proto="${pp#*/}"
@@ -371,6 +400,9 @@ else
       taken+=("$pp")
     fi
   done
+  if has harbor && ss -Hltn "sport = :1514" | awk '{print $4}' | grep -Eq '^(127\.0\.0\.1|0\.0\.0\.0|\*|\[::\]):1514$'; then
+    taken+=("127.0.0.1:1514/tcp (Harbor's log service)")
+  fi
   (( ${#taken[@]} == 0 )) || die "ports already in use on $HOST_IP: ${taken[*]} (see: ss -tulpn)"
   ok "fresh: no Portainer or lpve-* containers, ports free (${ports[*]})"
 fi
@@ -378,6 +410,7 @@ if (( ! REMOVE )); then
   ok "host $HOST_IP, domain $DOMAIN, LAN $LAN (reverse zone $REV_ZONE), components: $COMPONENTS"
   free_kb=$(awk '/MemAvailable/ {print $2}' /proc/meminfo)
   if has ansible && (( free_kb < 1200000 )); then warn "only $((free_kb / 1024)) MiB RAM free: the Ansible stack (4 services) may be tight"; fi
+  if has harbor && (( free_kb < 3000000 )); then warn "only $((free_kb / 1024)) MiB RAM free: Harbor wants about 4 GB (2 GB at the very least)"; fi
 fi
 
 if (( DRY_RUN )); then
@@ -389,6 +422,7 @@ $(has dns && echo "  dns          stack lpve-dns on $HOST_IP:53, records $HOSTS_
 $(has acme && echo "  acme         stack lpve-acme, $CA_URL/acme/acme/directory, names *.$DOMAIN, $CERT_LIFETIME")
 $(has silo && echo "  silo         stack lpve-silo, https://silo.$DOMAIN:$SILO_API_PORT (console :$SILO_CONSOLE_PORT, ACME on :80)")
 $(has ansible && echo "  ansible      stack lpve-ansible, http://$HOST_IP:3000 (Gitea :3001, ARA :3002)")
+$(has harbor && echo "  harbor       stack lpve-harbor, https://harbor.$DOMAIN (443; Trivy $( ((HARBOR_TRIVY)) && echo on || echo off); data in $STATE_DIR/harbor)")
 EOF
   result dry_run
   exit 0
@@ -473,14 +507,14 @@ if (( REMOVE )); then
   if [[ -n "${PORTAINER_API_KEY:-}" ]] && [[ "$(AUTH="X-API-Key: $PORTAINER_API_KEY" api_raw GET /status)" == 200 ]]; then
     AUTH="X-API-Key: $PORTAINER_API_KEY"
     find_endpoint
-    for name in lpve-ansible lpve-silo lpve-acme lpve-dns; do
+    for name in lpve-harbor lpve-ansible lpve-silo lpve-acme lpve-dns; do
       id="$(api GET /stacks | jq -r --arg n "$name" --argjson e "$EID" '.[] | select(.Name == $n and .EndpointId == $e) | .Id')"
       [[ -z "$id" ]] && continue
       API_TIMEOUT=300 api DELETE "/stacks/$id?endpointId=$EID" >/dev/null && ok "stack $name removed" || warn "could not remove stack $name"
     done
   else
     warn "Portainer isn't answering: removing the containers directly"
-    for p in lpve-ansible lpve-silo lpve-acme lpve-dns; do
+    for p in lpve-harbor lpve-ansible lpve-silo lpve-acme lpve-dns; do
       ids="$(docker ps -aq --filter "label=com.docker.compose.project=$p")"
       if [[ -n "$ids" ]]; then docker rm -f $ids >/dev/null; ok "$p containers removed"; fi
     done
@@ -490,7 +524,7 @@ if (( REMOVE )); then
   docker compose -p lpve-portainer -f "$HERE/docker-compose.yml" --env-file "$TMPD/p.env" down $( ((PURGE)) && echo -v ) >/dev/null 2>&1 \
     && ok "Portainer removed" || warn "Portainer: docker compose down failed"
   if (( PURGE )); then
-    for p in lpve-ansible lpve-silo lpve-acme lpve-dns; do
+    for p in lpve-harbor lpve-ansible lpve-silo lpve-acme lpve-dns; do
       vols="$(docker volume ls -q --filter "label=com.docker.compose.project=$p")"
       if [[ -n "$vols" ]]; then docker volume rm $vols >/dev/null; ok "$p volumes deleted"; fi
     done
@@ -659,7 +693,7 @@ EOF
       echo "# $DOMAIN records, hosts-file format: IP  name [more names]. Full names only."
       echo "# CoreDNS reloads this file within 10 s. The first name on a line is the PTR answer."
       echo
-      echo "$HOST_IP  portainer.$DOMAIN ca.$DOMAIN silo.$DOMAIN ansible.$DOMAIN dns.$DOMAIN"
+      echo "$HOST_IP  portainer.$DOMAIN ca.$DOMAIN silo.$DOMAIN ansible.$DOMAIN harbor.$DOMAIN dns.$DOMAIN"
       echo "$PVE_IP  pve.$DOMAIN"
       for r in "${RECORDS[@]}"; do
         read -r rip rname <<<"$r"; [[ "$rname" == *".$DOMAIN" ]] || rname="$rname.$DOMAIN"
@@ -743,6 +777,24 @@ if has ansible; then
   mark_done ansible
 fi
 
+# ---------- 3e. Harbor ----------
+if has harbor; then
+  step "Harbor (stack lpve-harbor, through Harbor/deploy-harbor.py)"
+  # The CA checks harbor.<domain> on port 443: make sure the dev DNS has the name (reloaded within 10 s).
+  if [[ -f "$HOSTS_FILE" ]] && ! grep -Eq "^[^#]*[[:space:]]harbor\.${DOMAIN//./\\.}([[:space:]]|$)" "$HOSTS_FILE"; then
+    echo "$HOST_IP  harbor.$DOMAIN" >>"$HOSTS_FILE"; ok "added harbor.$DOMAIN to $HOSTS_FILE"
+    for _ in $(seq 1 20); do [[ "$(dig +time=2 +tries=1 "@$HOST_IP" +short "harbor.$DOMAIN" A || true)" == "$HOST_IP" ]] && break; sleep 1; done
+  fi
+  if ! HARBOR_ADMIN_USER="$HARBOR_USER" HARBOR_ADMIN_PASSWORD="$HARBOR_PASSWORD" \
+    python3 -u "$HERE/Harbor/deploy-harbor.py" --portainer "$PURL" --endpoint "$EID" \
+    --bind-ip "$HOST_IP" --domain "harbor.$DOMAIN" --ca-url "$CA_URL" --root-ca "$ROOT_CA" \
+    --dir "$STATE_DIR/harbor" $( ((HARBOR_TRIVY)) || echo --no-trivy) \
+    2>&1 | awk '{print "  | " $0; fflush()}'; then
+    die "deploy-harbor.py failed (see above)"
+  fi
+  mark_done harbor
+fi
+
 # ---------- summary ----------
 summary="$STATE_DIR/summary.txt"
 {
@@ -752,6 +804,7 @@ summary="$STATE_DIR/summary.txt"
   if done_before acme; then echo "  CA         $CA_URL/acme/acme/directory  root $ROOT_CA  SHA-256 ${CA_FP:-?}"; fi
   if done_before silo; then echo "  Silo       https://silo.$DOMAIN:$SILO_API_PORT (console :$SILO_CONSOLE_PORT)$(has silo && echo "  user $SILO_USER")"; fi
   if done_before ansible; then echo "  Ansible    http://$HOST_IP:3000 (Semaphore), :3001 (Gitea), :3002 (ARA)$(has ansible && echo "  user $ANSIBLE_USER")"; fi
+  if done_before harbor; then echo "  Harbor     https://harbor.$DOMAIN (web + registry)$(has harbor && echo "  user $HARBOR_USER (and admin)")"; fi
 } >"$summary"
 chmod 600 "$summary"
 step "Done"
@@ -760,5 +813,6 @@ cat <<EOF
 
   Clients: use $HOST_IP as DNS for $DOMAIN (keep their current servers after it), and trust
   $ROOT_CA (check the SHA-256 above). Each tool's README has the details.
+  Docker clients of Harbor: copy the root to /etc/docker/certs.d/harbor.$DOMAIN/ca.crt, then docker login.
 EOF
 result deploy

@@ -39,14 +39,18 @@ const PATTERN = {
   domain: '^[a-z0-9]([a-z0-9\\-]*[a-z0-9])?(\\.[a-z0-9]([a-z0-9\\-]*[a-z0-9])?)+$',
   lan: `^${ip4}/24$`,
   forwarders: `^\\s*${ip4}(\\s*[,\\s]\\s*${ip4})*\\s*$`,
-  stateDir: '^/[A-Za-z0-9._/\\-]{1,200}$',
+  // `pattern` compiles with the v flag: / ( ) - must be escaped inside a class, else the browser ignores the pattern.
+  stateDir: '^/[A-Za-z0-9._\\/\\-]{1,200}$',
   tag: '^[A-Za-z0-9][A-Za-z0-9._\\-]{0,63}$',
-  caName: '^[A-Za-z0-9 ._()\\-]{1,64}$',
+  caName: '^[A-Za-z0-9 ._\\(\\)\\-]{1,64}$',
   duration: '^([0-9]+(\\.[0-9]+)?(ns|us|ms|s|m|h))+$',
 };
 
-const ALL_TOOLS: ToolId[] = ['dns', 'acme', 'silo', 'ansible'];
-const NEEDS: Record<ToolId, ToolId[]> = { dns: [], acme: [], silo: ['dns', 'acme'], ansible: ['acme'] };
+const ALL_TOOLS: ToolId[] = ['dns', 'acme', 'silo', 'ansible', 'harbor'];
+const NEEDS: Record<ToolId, ToolId[]> = { dns: [], acme: [], silo: ['dns', 'acme'], ansible: ['acme'], harbor: ['dns', 'acme'] };
+const LOGIN_TOOLS: LoginTool[] = ['portainer', 'silo', 'ansible', 'harbor'];
+// Harbor's rule for local users (backend tools_host_pure.harbor_password_problem checks the same).
+const HARBOR_PASSWORD = '(?=.*[A-Z])(?=.*[a-z])(?=.*[0-9])[\\s\\S]{8,128}';
 
 // ── small field helpers ───────────────────────────────────────────────────────
 
@@ -84,16 +88,18 @@ const Text = ({ name, label, hint, error, defaultValue, required, pattern, place
   </Field>
 );
 
-const Password = ({ name, label, hint, error, show, required = true, minLength, autoComplete = 'new-password' }: {
+const Password = ({ name, label, hint, error, show, required = true, minLength, maxLength = 256, pattern, rulesId,
+  autoComplete = 'new-password' }: {
   name: string; label: string; hint?: ReactNode; error?: string; show: boolean; required?: boolean; minLength?: number;
-  autoComplete?: string;
+  maxLength?: number; pattern?: string; rulesId?: string; autoComplete?: string;
 }) => (
   <Field label={label} hint={hint} error={error}>
     {({ id, hintId, errId }) => (
       <input
         id={id} name={name} type={show ? 'text' : 'password'} className="lp-as-input" required={required}
-        minLength={minLength} maxLength={256} autoComplete={autoComplete} spellCheck={false} autoCapitalize="none"
-        aria-describedby={hintId} data-error={error ? errId : undefined}
+        minLength={minLength} maxLength={maxLength} pattern={pattern} autoComplete={autoComplete} spellCheck={false}
+        autoCapitalize="none" aria-describedby={[rulesId, hintId].filter(Boolean).join(' ') || undefined}
+        data-error={error ? errId : undefined}
       />
     )}
   </Field>
@@ -349,11 +355,14 @@ const ToolsHostDialog = ({ page, mode, deployment, runId: initialRun, onClose, o
         components: comps, state_dir: s('state_dir'), portainer_port: num('portainer_port'),
         portainer_bind_ip: s('portainer_bind_ip'), portainer_tag: s('portainer_tag'), ca_name: s('ca_name'),
         ca_port: num('ca_port'), cert_lifetime: s('cert_lifetime'), silo_api_port: num('silo_api_port'),
-        silo_console_port: num('silo_console_port'), install_docker: f.get('install_docker') === 'on',
+        silo_console_port: num('silo_console_port'),
+        // The box shows only while Harbor is ticked; otherwise keep what the host had.
+        harbor_trivy: comps.includes('harbor') ? f.get('harbor_trivy') === 'on' : (base.harbor_trivy ?? true),
+        install_docker: f.get('install_docker') === 'on',
         install_deps: f.get('install_deps') === 'on',
       };
       const logins: StartRun['logins'] = {};
-      (['portainer', 'silo', 'ansible'] as LoginTool[]).forEach((t) => {
+      LOGIN_TOOLS.forEach((t) => {
         if (t === 'portainer' || comps.includes(t as ToolId)) {
           logins[t] = { username: s(`logins.${t}.username`), password: String(f.get(`logins.${t}.password`) ?? '') };
         }
@@ -509,10 +518,18 @@ const ToolsHostDialog = ({ page, mode, deployment, runId: initialRun, onClose, o
                           disabled={done.has(c.id)} onChange={(e) => toggleTool(c.id, e.target.checked)} />
                         <span>{c.label}{done.has(c.id) && <em className="lp-th-on"> on the host</em>}
                           {c.needs.length > 0 && <span className="lp-as-hint"> — needs {c.needs.map((n) => TOOL_LABEL[n]).join(' and ')}</span>}
+                          {c.id === 'harbor' && <span className="lp-as-hint">; about 4 GB of RAM, https://harbor.&lt;domain&gt; on port 443</span>}
                         </span>
                       </label>
                     ))}
                   </div>
+                  {tools.has('harbor') && (
+                    <label className="lp-as-field lp-as-field-check">
+                      <input type="checkbox" name="harbor_trivy" className="lp-as-check" defaultChecked={base.harbor_trivy ?? true} />
+                      <span className="lp-as-label">Harbor: Trivy vulnerability scanner</span>
+                      <span className="lp-as-hint">Scans pushed images for known vulnerabilities. About 300–500 MB more RAM; downloads its database from ghcr.io.</span>
+                    </label>
+                  )}
                 </fieldset>
 
                 <fieldset className="lp-as-group lp-as-wide">
@@ -520,16 +537,27 @@ const ToolsHostDialog = ({ page, mode, deployment, runId: initialRun, onClose, o
                   <p className="lp-as-hint m-0">One per tool, typed for this run: never stored by Local-PVE. On a host
                     set up before, a new login renames that tool's admin and sets the password. DNS and the CA have no login.</p>
                   <div className="lp-th-logins">
-                    {(['portainer', 'silo', 'ansible'] as LoginTool[]).filter((t) => t === 'portainer' || tools.has(t as ToolId)).map((t) => (
+                    {LOGIN_TOOLS.filter((t) => t === 'portainer' || tools.has(t as ToolId)).map((t) => (
                       <div key={t} className="lp-th-login">
                         <h2 className="lp-th-h2">{page.logins.find((l) => l.id === t)?.label ?? t}</h2>
+                        {t === 'harbor' && (
+                          <p id={`${uid}-harbor-rules`} className="lp-as-hint m-0">
+                            8–128 characters with an upper-case letter, a lower-case letter and a digit. Harbor's own
+                            “admin” gets this password too; the user becomes a second administrator.
+                          </p>
+                        )}
                         <Text name={`logins.${t}.username`} label="User" required
                           pattern={t === 'ansible' ? `^(?!(?:${gitea})$)[A-Za-z0-9._\\-]{3,64}$` : PATTERN.user}
                           defaultValue={deployment?.info.users?.[t] || ''} autoComplete="off"
                           error={t === 'ansible' ? '3–64 letters, digits, . _ - (Gitea refuses names such as admin)' : '3–64 letters, digits, . _ -'} />
                         <Password name={`logins.${t}.password`} label="Password" show={showPw}
-                          minLength={t === 'silo' ? siloMin : undefined}
-                          error={t === 'silo' ? `At least ${siloMin} characters` : 'A password is required'} />
+                          minLength={t === 'silo' ? siloMin : t === 'harbor' ? 8 : undefined}
+                          maxLength={t === 'harbor' ? 128 : undefined}
+                          pattern={t === 'harbor' ? HARBOR_PASSWORD : undefined}
+                          rulesId={t === 'harbor' ? `${uid}-harbor-rules` : undefined}
+                          error={t === 'silo' ? `At least ${siloMin} characters`
+                            : t === 'harbor' ? '8–128 characters with an upper-case letter, a lower-case letter and a digit'
+                            : 'A password is required'} />
                       </div>
                     ))}
                   </div>
@@ -601,7 +629,8 @@ const ToolsHostDialog = ({ page, mode, deployment, runId: initialRun, onClose, o
                     <span className="lp-as-label">Install missing tools (curl, jq, python3, dig, ss)</span>
                     <span className="lp-as-hint">With apt or apk.</span>
                   </label>
-                  <p className="lp-as-hint m-0">Ansible uses ports 3000–3002, DNS 53, Silo also 80 (its certificate).</p>
+                  <p className="lp-as-hint m-0">Ansible uses ports 3000–3002, DNS 53, Silo also 80 (its certificate), Harbor 443
+                    (fixed: its certificate is checked there) and 127.0.0.1:1514.</p>
                 </details>
               </>
             )}

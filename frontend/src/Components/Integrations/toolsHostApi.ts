@@ -7,8 +7,8 @@ import api from '../../api';
  * go to the backend once per run and are never stored.
  */
 
-export type ToolId = 'dns' | 'acme' | 'silo' | 'ansible';
-export type LoginTool = 'portainer' | 'silo' | 'ansible';
+export type ToolId = 'dns' | 'acme' | 'silo' | 'ansible' | 'harbor';
+export type LoginTool = 'portainer' | 'silo' | 'ansible' | 'harbor';
 export type RunMode = 'deploy' | 'dry_run' | 'remove';
 export type RunStatus = 'running' | 'ok' | 'failed' | 'cancelled';
 
@@ -29,6 +29,8 @@ export interface ToolsHostSettings {
   cert_lifetime: string;
   silo_api_port: number;
   silo_console_port: number;
+  /** Harbor's Trivy vulnerability scanner (only used when Harbor is deployed). */
+  harbor_trivy: boolean;
   install_docker: boolean;
   install_deps: boolean;
 }
@@ -60,7 +62,7 @@ export interface ToolsHostInfo {
   state_dir?: string;
   done?: ToolId[];
   portainer_url?: string;
-  ports?: { portainer: number | null; ca: number | null; silo_api: number | null; silo_console: number | null };
+  ports?: { portainer: number | null; ca: number | null; silo_api: number | null; silo_console: number | null; harbor?: number | null };
   ca_fingerprint?: string;
   users?: Partial<Record<LoginTool, string>>;
   ansible_ssh_pubkey?: string;
@@ -191,6 +193,7 @@ export const TOOL_LABEL: Record<ToolId | 'portainer', string> = {
   acme: 'Certificate authority',
   silo: 'Silo (S3)',
   ansible: 'Ansible',
+  harbor: 'Harbor',
 };
 
 export const MODE_LABEL: Record<RunMode, string> = { deploy: 'Deploy', dry_run: 'Dry run', remove: 'Remove' };

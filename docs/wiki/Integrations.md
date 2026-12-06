@@ -13,6 +13,7 @@
   - [Following a run](#following-a-run)
   - [The host's card](#the-hosts-card)
   - [Update, remove or forget a host](#update-remove-or-forget-a-host)
+  - [Using Harbor](#using-harbor)
 - [Good to know](#good-to-know)
 
 ## Cloud-Init Template Builder
@@ -41,6 +42,7 @@ Sets up one Linux host with [Portainer](https://www.portainer.io/) and the tools
 | **Certificate authority (step-ca, ACME)** | Your own certificate authority: tools and servers in the lab get HTTPS certificates for `*.<domain>` automatically (ACME, like Let's Encrypt). | port 9000 |
 | **Silo (S3 storage)** | S3-compatible object storage over HTTPS. Needs DNS and the certificate authority. | 9100 (S3 API), 9101 (console) |
 | **Ansible (Semaphore, Gitea, ARA)** | Semaphore runs Ansible playbooks from a web page, Gitea holds the playbooks, ARA records every run. Needs the certificate authority. | 3000, 3001, 3002 |
+| **Harbor (container registry)** | A private Docker registry with a web page, projects and users, and the optional Trivy scanner that checks pushed images for known vulnerabilities. Not ticked by default. Needs DNS and the certificate authority. | `https://harbor.<domain>` on 443 |
 
 Portainer itself listens on port 9443.
 
@@ -50,7 +52,7 @@ Only **admins** set up, update or remove a tools host; everyone else sees the li
 
 ### Before you start
 
-You need a **fresh** Linux VM: Ubuntu or Debian, with 2 GB of RAM or more if you add Ansible. Local-PVE reaches it in one of two ways:
+You need a **fresh** Linux VM: Ubuntu or Debian, with 2 GB of RAM or more if you add Ansible, and about 4 GB more for Harbor. Local-PVE reaches it in one of two ways:
 
 - **SSH** as `root`, or as a user that may use `sudo`, with a password or a private key.
 - A **Local-PVE Linux agent** on it (see [Agents](Agents.md)). The agent's service runs as root.
@@ -64,8 +66,8 @@ Click **Set up a tools host**.
 ![The set-up dialog](images/integrations-tools-host-dialog.png)
 
 1. **How to reach the host**: **SSH** (host, port, user, then a password or a private key, which you can paste or load from a file; a `sudo` password for a user other than `root`, if it differs from the SSH password) or **A Linux agent** (only online Linux agents can be picked).
-2. **Tools**: Portainer is always set up. Ticking a tool also ticks what it needs; unticking one also unticks the tools that need it.
-3. **Logins**: a user and a password for **Portainer**, **Silo** (8 characters or more) and **Ansible** (one login for both Semaphore and Gitea; Gitea refuses some names, such as `admin`). DNS and the certificate authority have no login. **Show passwords** shows what you typed.
+2. **Tools**: Portainer is always set up. Ticking a tool also ticks what it needs; unticking one also unticks the tools that need it. Harbor is the only tool that isn't ticked at first; when you tick it, **Harbor: Trivy vulnerability scanner** appears (ticked; it needs a few hundred MB more RAM and downloads its database from the internet).
+3. **Logins**: a user and a password for **Portainer**, **Silo** (8 characters or more), **Ansible** (one login for both Semaphore and Gitea; Gitea refuses some names, such as `admin`) and **Harbor**. Harbor's password needs 8 to 128 characters with an upper-case letter, a lower-case letter and a digit; Harbor's own `admin` gets it too, and your user becomes a second Harbor administrator. DNS and the certificate authority have no login. **Show passwords** shows what you typed.
 4. **Network and DNS**: the host's address (empty: the address of its default route), the **DNS domain** (for example `home.lab`), the **LAN** that may use the DNS (empty: the host's /24), the **Upstream DNS** servers, the **Proxmox host** (it gets the name `pve.<domain>`) and **Extra DNS records**, one `IP NAME` per line.
 5. **Advanced** (folded): the state folder on the host (`/opt/lpve-tools`), Portainer's port, address and version, the certificate authority's name, port and certificate lifetime (`2160h` = 90 days), Silo's ports, and whether to install Docker and the small tools the setup needs if they are missing.
 
@@ -95,8 +97,22 @@ Each host the app has set up gets a card:
 ### Update, remove or forget a host
 
 - **Update or add tools** (or **Deploy again** after a failure) opens the same dialog. Tools already on the host stay; tick more to add them. The network settings were saved on the host by its first run, and a change is refused: remove with purge first to start over. A different login renames that tool's admin and sets the new password.
-- **Remove from the host** takes the stacks and Portainer down. Without **Purge** the data and the state folder stay, so a later deploy brings everything back with the same certificate authority. **Purge** also deletes the certificate authority's keys, Silo's data, the playbooks and Portainer's data, for good. Type `remove` to confirm.
+- **Remove from the host** takes the stacks and Portainer down. Without **Purge** the data and the state folder stay, so a later deploy brings everything back with the same certificate authority. **Purge** also deletes the certificate authority's keys, Silo's data, the playbooks, Harbor's images and Portainer's data, for good. Type `remove` to confirm.
 - **Forget** only drops the host from this list; nothing on the host changes. Deploying to it again brings it back.
+
+### Using Harbor
+
+Harbor is at `https://harbor.<domain>` (its link is on the host's card). The computer you use needs the lab's DNS (or a hosts-file line for that name) and the certificate authority's root installed as trusted.
+
+To push and pull with Docker, put the root certificate (**Download the root certificate** on the card) at `/etc/docker/certs.d/harbor.<domain>/ca.crt` on the Docker host, then:
+
+```bash
+docker login harbor.<domain>
+docker tag alpine:3 harbor.<domain>/library/alpine:3
+docker push harbor.<domain>/library/alpine:3
+```
+
+`library` is the project Harbor starts with. For scripts and CI, create a robot account in the project instead of using an administrator's login.
 
 ## Good to know
 

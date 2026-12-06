@@ -69,6 +69,9 @@ const HostCard = ({ dep, canRun, onDeploy, onRemove, onForget, onLog }: {
               {(l.id === 'portainer' && info.users?.portainer) && <span className="lp-as-hint"> user {info.users.portainer}</span>}
               {(l.id === 'silo' && info.users?.silo) && <span className="lp-as-hint"> user {info.users.silo}</span>}
               {(l.id === 'semaphore' && info.users?.ansible) && <span className="lp-as-hint"> user {info.users.ansible} (Gitea too)</span>}
+              {(l.id === 'harbor' && info.users?.harbor) && (
+                <span className="lp-as-hint"> user {info.users.harbor}{info.users.harbor.toLowerCase() !== 'admin' ? ' (and admin)' : ''}</span>
+              )}
             </li>
           ))}
         </ul>
@@ -143,8 +146,9 @@ const ToolsHostView = () => {
           <h2 className="text-xl font-bold text-gray-900 flex items-center gap-2"><Boxes size={20} aria-hidden="true" /> Portainer tools host</h2>
           <p className="text-sm text-gray-500 mt-0.5 max-w-[75ch]">
             One Linux host with Portainer and the tools around it, each a stack Portainer owns: DNS (CoreDNS) for
-            your lab domain, a certificate authority (step-ca, ACME), Silo S3 storage over HTTPS, and Ansible
-            (Semaphore, Gitea, ARA). Local-PVE runs <code>bootstrap.sh</code> on the host over SSH or through a Linux agent.
+            your lab domain, a certificate authority (step-ca, ACME), Silo S3 storage over HTTPS, Ansible
+            (Semaphore, Gitea, ARA) and, if you like, the Harbor container registry.
+            Local-PVE runs <code>bootstrap.sh</code> on the host over SSH or through a Linux agent.
           </p>
         </div>
         {canRun && (
@@ -164,7 +168,7 @@ const ToolsHostView = () => {
         <div className="lp-th-empty">
           <p className="m-0 font-medium text-gray-700">No tools host yet.</p>
           <p className="m-0">You need a fresh Linux VM (Ubuntu or Debian; 2 GB RAM or more with Ansible) that you can
-            reach over SSH as root or a sudo user, or that runs a Local-PVE Linux agent.</p>
+            reach over SSH as root or a sudo user, or that runs a Local-PVE Linux agent. With Harbor, give it about 4 GB.</p>
         </div>
       ) : (
         <div className="lp-th-grid">

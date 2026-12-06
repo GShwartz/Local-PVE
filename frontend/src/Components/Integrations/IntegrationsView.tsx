@@ -108,7 +108,7 @@ const IntegrationsView = ({ addAlert }: IntegrationsViewProps) => {
         <IntegrationCard
           icon={Boxes}
           name="Portainer tools host"
-          description="Set up one Linux host with Portainer and the tools around it: DNS (CoreDNS) for your lab domain, a certificate authority (step-ca, ACME), Silo S3 storage and Ansible (Semaphore, Gitea, ARA). Over SSH or through a Linux agent."
+          description="Set up one Linux host with Portainer and the tools around it: DNS (CoreDNS) for your lab domain, a certificate authority (step-ca, ACME), Silo S3 storage, Ansible (Semaphore, Gitea, ARA) and optionally the Harbor container registry. Over SSH or through a Linux agent."
           badge="active"
           color="bg-indigo-500"
           onClick={() => setSubView('tools-host')}

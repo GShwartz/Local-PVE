@@ -21,24 +21,28 @@ import re
 import shlex
 from typing import Any, Dict, List, Optional, Tuple
 
-COMPONENTS: Tuple[str, ...] = ("dns", "acme", "silo", "ansible")
+COMPONENTS: Tuple[str, ...] = ("dns", "acme", "silo", "ansible", "harbor")
+# bootstrap.sh's default set; Harbor (about 4 GB of RAM) is opt-in (--with-harbor / --only).
+DEFAULT_COMPONENTS: Tuple[str, ...] = ("dns", "acme", "silo", "ansible")
 COMPONENT_LABELS = {"dns": "DNS (CoreDNS)", "acme": "Certificate authority (step-ca, ACME)",
-                    "silo": "Silo (S3 storage)", "ansible": "Ansible (Semaphore, Gitea, ARA)"}
-# bootstrap.sh's own rules: silo needs dns + acme, ansible needs acme (unless done on that host before).
-NEEDS = {"silo": ("dns", "acme"), "ansible": ("acme",)}
+                    "silo": "Silo (S3 storage)", "ansible": "Ansible (Semaphore, Gitea, ARA)",
+                    "harbor": "Harbor (container registry)"}
+# bootstrap.sh's own rules: silo and harbor need dns + acme, ansible needs acme (unless done on that host before).
+NEEDS = {"silo": ("dns", "acme"), "ansible": ("acme",), "harbor": ("dns", "acme")}
 MODES = ("deploy", "dry_run", "remove")
 RESULT_PREFIX = "##LPVE-RESULT## "
 SSH_KEY_MARKER = "SSH public key of 'ansible-ssh'"
 
 DEFAULTS: Dict[str, Any] = {
     "host_ip": "", "domain": "home.lab", "lan": "", "forwarders": "1.1.1.1,8.8.8.8", "pve_ip": "",
-    "records": [], "components": list(COMPONENTS), "state_dir": "/opt/lpve-tools",
+    "records": [], "components": list(DEFAULT_COMPONENTS), "state_dir": "/opt/lpve-tools",
     "portainer_port": 9443, "portainer_bind_ip": "", "portainer_tag": "2.45.4",
     "ca_name": "Local-PVE Dev CA", "ca_port": 9000, "cert_lifetime": "2160h",
-    "silo_api_port": 9100, "silo_console_port": 9101,
+    "silo_api_port": 9100, "silo_console_port": 9101, "harbor_trivy": True,
     "install_docker": False, "install_deps": True,
 }
-FIXED_PORTS = {"ansible": (3000, 3001, 3002), "dns": (53,), "silo": (80,)}
+# Harbor is fixed on 443: its certificate comes over TLS-ALPN-01, which the CA checks on 443.
+FIXED_PORTS = {"ansible": (3000, 3001, 3002), "dns": (53,), "silo": (80,), "harbor": (443,)}
 
 # Gitea refuses these user names (models/user reserved names); Semaphore + Gitea share the Ansible login.
 GITEA_RESERVED = frozenset({
@@ -46,9 +50,10 @@ GITEA_RESERVED = frozenset({
     "explore", "ghost", "gitea-actions", "issues", "login", "metrics", "milestones", "new", "notifications",
     "org", "pulls", "raw", "repo", "repo-avatars", "search", "ssh_info", "user", "v2",
 })
-LOGIN_TOOLS = ("portainer", "silo", "ansible")
-LOGIN_LABELS = {"portainer": "Portainer", "silo": "Silo", "ansible": "Ansible (Semaphore + Gitea)"}
-MIN_PASSWORD = {"portainer": 1, "silo": 8, "ansible": 1}
+LOGIN_TOOLS = ("portainer", "silo", "ansible", "harbor")
+LOGIN_LABELS = {"portainer": "Portainer", "silo": "Silo", "ansible": "Ansible (Semaphore + Gitea)", "harbor": "Harbor"}
+MIN_PASSWORD = {"portainer": 1, "silo": 8, "ansible": 1, "harbor": 8}
+HARBOR_MAX_PASSWORD = 128
 
 _USER_RE = re.compile(r"^[A-Za-z0-9._-]{3,64}$")
 _DOMAIN_RE = re.compile(r"^[a-z0-9]([a-z0-9-]*[a-z0-9])?(\.[a-z0-9]([a-z0-9-]*[a-z0-9])?)+$")
@@ -183,6 +188,7 @@ def validate_settings(body: Any, already_done: Optional[List[str]] = None) -> Di
                          "Letters, digits, spaces and . _ ( ) - only, up to 64")
     s["cert_lifetime"] = _text(b.get("cert_lifetime") or DEFAULTS["cert_lifetime"], "cert_lifetime", _DURATION_RE,
                                "A duration like 2160h (90 days)")
+    s["harbor_trivy"] = bool(b.get("harbor_trivy", DEFAULTS["harbor_trivy"]))
     s["install_docker"] = bool(b.get("install_docker", DEFAULTS["install_docker"]))
     s["install_deps"] = bool(b.get("install_deps", DEFAULTS["install_deps"]))
     # Ports this run publishes must not collide with each other.
@@ -202,10 +208,10 @@ def validate_settings(body: Any, already_done: Optional[List[str]] = None) -> Di
 
 
 def validate_logins(body: Any, components: List[str]) -> Dict[str, Dict[str, str]]:
-    """Per tool (the user's choice): Portainer always; Silo / Ansible when they are deployed. Typed for the
-    run, never stored or logged."""
+    """Per tool (the user's choice): Portainer always; Silo / Ansible / Harbor when they are deployed. Typed for
+    the run, never stored or logged."""
     b = body if isinstance(body, dict) else {}
-    need = ["portainer"] + [t for t in ("silo", "ansible") if t in components]
+    need = ["portainer"] + [t for t in ("silo", "ansible", "harbor") if t in components]
     out: Dict[str, Dict[str, str]] = {}
     for tool in need:
         entry = b.get(tool) if isinstance(b.get(tool), dict) else {}
@@ -222,8 +228,22 @@ def validate_logins(body: Any, components: List[str]) -> Dict[str, Dict[str, str
             raise FormError(f"logins.{tool}.password", f"{label} needs a password of {MIN_PASSWORD[tool]}+ characters")
         if len(pw) > 256 or any(c in pw for c in "\n\r\x00"):
             raise FormError(f"logins.{tool}.password", f"{label} password: up to 256 characters, no line breaks")
+        if tool == "harbor":
+            problem = harbor_password_problem(pw)
+            if problem:
+                raise FormError(f"logins.{tool}.password", problem)
         out[tool] = {"username": user, "password": pw}
     return out
+
+
+def harbor_password_problem(pw: str) -> Optional[str]:
+    """Harbor's rule for local users (deploy-harbor.py checks the same): 8-128 characters with an upper-case
+    letter, a lower-case letter and a digit."""
+    if not MIN_PASSWORD["harbor"] <= len(pw) <= HARBOR_MAX_PASSWORD:
+        return f"Harbor needs {MIN_PASSWORD['harbor']}–{HARBOR_MAX_PASSWORD} characters"
+    if not (re.search(r"[A-Z]", pw) and re.search(r"[a-z]", pw) and re.search(r"[0-9]", pw)):
+        return "Harbor needs an upper-case letter, a lower-case letter and a digit"
+    return None
 
 
 def validate_access(body: Any) -> Dict[str, Any]:
@@ -315,9 +335,13 @@ def bootstrap_args(mode: str, settings: Optional[Dict[str, Any]], *, purge: bool
             args += [flag, str(v)]
     for r in s.get("records") or []:
         args += ["--record", f"{r['ip']} {r['name']}"]
-    comps = s.get("components") or list(COMPONENTS)
-    if list(comps) != list(COMPONENTS):
+    comps = s.get("components") or list(DEFAULT_COMPONENTS)
+    if list(comps) == list(DEFAULT_COMPONENTS) + ["harbor"]:
+        args.append("--with-harbor")
+    elif list(comps) != list(DEFAULT_COMPONENTS):
         args += ["--only", ",".join(comps)]
+    if "harbor" in comps and not s.get("harbor_trivy", True):
+        args.append("--no-trivy")
     if s.get("install_docker"):
         args.append("--install-docker")
     if not s.get("install_deps", True):
@@ -338,6 +362,9 @@ def login_env(logins: Dict[str, Dict[str, str]]) -> Dict[str, str]:
     if "ansible" in logins:
         env["ANSIBLE_ADMIN_USER"] = logins["ansible"]["username"]
         env["ANSIBLE_ADMIN_PASSWORD"] = logins["ansible"]["password"]
+    if "harbor" in logins:
+        env["HARBOR_ADMIN_USER"] = logins["harbor"]["username"]
+        env["HARBOR_ADMIN_PASSWORD"] = logins["harbor"]["password"]
     return env
 
 
@@ -426,7 +453,7 @@ def parse_result(line: str) -> Optional[Dict[str, Any]]:
         "pve_ip": s("pve_ip", 64), "state_dir": s("state_dir"),
         "components": lst("components"), "done": lst("done"),
         "portainer_url": s("portainer_url"),
-        "ports": {k: port(ports.get(k)) for k in ("portainer", "ca", "silo_api", "silo_console")},
+        "ports": {k: port(ports.get(k)) for k in ("portainer", "ca", "silo_api", "silo_console", "harbor")},
         "ca_fingerprint": s("ca_fingerprint", 64) if re.fullmatch(r"[0-9a-f]{64}", s("ca_fingerprint", 64)) else "",
         "ca_root_pem": pem if pem.startswith("-----BEGIN CERTIFICATE-----") else "",
         "users": {k: (users.get(k) if isinstance(users.get(k), str) else "")[:64] for k in LOGIN_TOOLS},
@@ -466,6 +493,10 @@ def links(info: Dict[str, Any]) -> List[Dict[str, str]]:
         out.append({"id": "semaphore", "label": "Semaphore", "url": f"http://{host}:3000"})
         out.append({"id": "gitea", "label": "Gitea", "url": f"http://{host}:3001"})
         out.append({"id": "ara", "label": "ARA", "url": f"http://{host}:3002"})
+    if "harbor" in done:
+        port = ports.get("harbor") or 443
+        out.append({"id": "harbor", "label": "Harbor",
+                    "url": f"https://harbor.{info.get('domain') or 'home.lab'}" + ("" if port == 443 else f":{port}")})
     return out
 
 
