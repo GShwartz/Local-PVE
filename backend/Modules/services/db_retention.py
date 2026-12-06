@@ -5,7 +5,8 @@ Clean-up (`run_cleanup`), with the saved retention (services/db_settings_store.p
   - audit_log rows older than `audit_days` (0 = keep forever);
   - user_sessions that expired more than `sessions_days` ago (they hold raw Proxmox tickets);
   - app_sessions created more than `sessions_days` + 12 h ago (an app session lives 12 h at most);
-  - legacy_sessions that expired more than `sessions_days` ago.
+  - legacy_sessions that expired more than `sessions_days` ago;
+  - agent_command_history (terminal history, §16) older than `history_days` (0 = keep forever).
 Deletes go in batches of BATCH rows (short transactions, no long table locks). A run that deleted anything is
 audited (`db_retention_cleanup`, who = the admin, or "system" for the scheduled run). The scheduled loop
 (`retention_loop`, started by main.py's lifespan) runs 2 minutes after start and then every 6 hours.
@@ -22,7 +23,8 @@ from typing import Any, Dict, Optional
 
 from sqlalchemy import delete, func, select, text
 
-from Modules.database.db_models import AppSession, AuditLog, LegacySession, LpveAgent, UserSession
+from Modules.database.db_models import (
+    AgentCommandHistory, AppSession, AuditLog, LegacySession, LpveAgent, UserSession)
 from Modules.services import db_settings_store as STORE
 from Modules.services.db_sizing_pure import cleanup_cutoffs
 
@@ -87,6 +89,10 @@ async def run_cleanup(who: str = "system", now: Optional[datetime] = None) -> Di
                 AppSession, AppSession.token_hash, AppSession.created_at < cut["app_sessions_created_before"])
             deleted["legacy_sessions"] = await _delete_batched(
                 LegacySession, LegacySession.ticket_hash, LegacySession.expires_at < cut["sessions_ended_before"])
+            if cut["history_before"] is not None:
+                deleted["agent_command_history"] = await _delete_batched(
+                    AgentCommandHistory, AgentCommandHistory.id,
+                    AgentCommandHistory.created_at < cut["history_before"])
         except Exception as e:  # keep what was done; report the rest
             error = f"{type(e).__name__}: {e}"[:300]
             log.warning(f"Retention clean-up failed: {error}")

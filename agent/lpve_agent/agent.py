@@ -40,8 +40,10 @@ def make_connection(
     table = actions if actions is not None else build_actions(runtime)
 
     from .watcher_manager import WatcherManager
+    from .history_manager import HistoryManager
 
     manager = WatcherManager(runtime)
+    history = HistoryManager(runtime)
 
     def hello_info(capabilities: list[str]) -> dict[str, Any]:
         # `packaging` tells the backend which update to offer (the exe or the source package).
@@ -50,6 +52,7 @@ def make_connection(
     def apply_config(config: dict[str, Any]) -> None:
         conn.tray_allow_update = tray_allows_update(config)  # read by the tray manager (service side)
         manager.apply(config)
+        history.apply(config)
 
     # Events (a tray-started update) wait on disk until the backend acks them: they survive the restart an update
     # causes. A hand-started agent keeps them in memory only.
@@ -65,6 +68,7 @@ def make_connection(
     )
     conn.tray_allow_update = False  # until the server says otherwise (every connect pushes the config)
     conn.watcher_manager = manager
+    conn.history_manager = history
     conn.runtime = runtime
     return conn
 
@@ -87,6 +91,9 @@ async def run_agent(cfg: Config, *, foreground: bool, stop: asyncio.Event | None
     manager = getattr(conn, "watcher_manager", None)
     if manager is not None:
         manager.start()  # supervise the screenshot watcher (resumes from persisted state)
+    history = getattr(conn, "history_manager", None)
+    if history is not None:
+        history.start(conn)  # terminal history recorder (§16); resumes from persisted offsets/queue
     tray = None
     if sys.platform == "win32" and not foreground:
         # The tray icon in every logged-on session (the service itself has no desktop).
@@ -111,6 +118,8 @@ async def run_agent(cfg: Config, *, foreground: bool, stop: asyncio.Event | None
         watcher.cancel()
         if manager is not None:
             manager.stop()
+        if history is not None:
+            history.stop()
         if tray is not None:
             tray.stop()
         await conn.dispatcher.cancel_all("cancelled")

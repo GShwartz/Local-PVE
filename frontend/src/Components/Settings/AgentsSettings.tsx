@@ -5,7 +5,7 @@ import '../../CSS/agent-settings.css';
 import { useAccess } from '../../access';
 import {
   agentConfigKey, agentErrorText, agentsKey, fetchAgents, putAgentConfig,
-  type Agent, type ScreenshotWatcherConfig,
+  type Agent, type AgentConfig, type HistoryRecorderConfig, type ScreenshotWatcherConfig,
 } from '../Agents/agentsApi';
 import {
   agentSettingsAgentKey, agentSettingsKey, fetchAgentSettings, fetchGlobalAgentSettings, putAgentOverrides,
@@ -183,6 +183,20 @@ const watcherFromDraft = (w: WatcherDraft): ScreenshotWatcherConfig => ({
   active_delay_s: Number(w.active), min_interval_s: Number(w.minInterval), dir: w.dir.trim(),
 });
 
+// ── terminal history recorder (§16) ────────────────────────────────────────────
+
+interface RecorderDraft { use: boolean; enabled: boolean; interval: string }
+const RECORDER_INTERVALS = [30, 60, 300, 900, 3600];
+const DEFAULT_RECORDER: HistoryRecorderConfig = { enabled: true, interval_s: 300 };
+const recorderDraft = (use: boolean, r: HistoryRecorderConfig | null | undefined): RecorderDraft => {
+  const c = r ?? DEFAULT_RECORDER;
+  return { use, enabled: c.enabled, interval: String(c.interval_s) };
+};
+const recorderFromDraft = (r: RecorderDraft): HistoryRecorderConfig => ({
+  enabled: r.enabled, interval_s: Number(r.interval) || DEFAULT_RECORDER.interval_s,
+});
+const recorderIntervalLabel = (s: number) => (s < 60 ? `${s} s` : s < 3600 ? `${s / 60} min` : `${s / 3600} h`);
+
 // ── :user-invalid ↔ aria-invalid ──────────────────────────────────────────────
 
 /**
@@ -324,16 +338,22 @@ const SettingsForm = ({ agent, global, builtin, agentData, readOnly, addAlert }:
   const initialWatcher = useMemo(() => (agentMode
     ? watcherDraft(agentData?.watcher.source === 'agent', agentData?.watcher.config ?? global.screenshot_watcher)
     : watcherDraft(!!global.screenshot_watcher, global.screenshot_watcher)), [agentMode, agentData, global]);
+  const initialRecorder = useMemo(() => (agentMode
+    ? recorderDraft(agentData?.recorder.source === 'agent', agentData?.recorder.config ?? global.history_recorder)
+    : recorderDraft(!!global.history_recorder, global.history_recorder)), [agentMode, agentData, global]);
 
   const [draft, setDraft] = useState<Draft>(initialDraft);
   const [w, setW] = useState<WatcherDraft>(initialWatcher);
+  const [r, setR] = useState<RecorderDraft>(initialRecorder);
   const [saving, setSaving] = useState(false);
   const [error, setError] = useState<string | null>(null);
   const thresholdsRef = useRef<HTMLInputElement>(null);
 
   const draftDirty = JSON.stringify(draft) !== JSON.stringify(initialDraft);
   const watcherDirty = JSON.stringify(w) !== JSON.stringify(initialWatcher);
-  const dirty = draftDirty || watcherDirty;
+  const recorderDirty = JSON.stringify(r) !== JSON.stringify(initialRecorder);
+  const configDirty = watcherDirty || recorderDirty;  // both live in the agent's pushed config
+  const dirty = draftDirty || configDirty;
   const os = agent?.os;
   const showWatcher = !agentMode || os === 'windows';
 
@@ -343,6 +363,7 @@ const SettingsForm = ({ agent, global, builtin, agentData, readOnly, addAlert }:
 
   const set = (k: string, v: string) => setDraft((d) => ({ ...d, [k]: v }));
   const setWatch = (patch: Partial<WatcherDraft>) => setW((cur) => ({ ...cur, ...patch }));
+  const setRec = (patch: Partial<RecorderDraft>) => setR((cur) => ({ ...cur, ...patch }));
 
   const save = async () => {
     if (readOnly || saving || !dirty) return;
@@ -352,14 +373,20 @@ const SettingsForm = ({ agent, global, builtin, agentData, readOnly, addAlert }:
       if (!agent) {
         const body: Partial<GlobalAgentSettings> = fromDraft(draft, false) as unknown as Partial<GlobalAgentSettings>;
         if (w.use) body.screenshot_watcher = watcherFromDraft(w);
+        if (r.use) body.history_recorder = recorderFromDraft(r);
         const res = await putGlobalAgentSettings(body);
         addAlert(res.pushed
           ? `Agents settings saved and sent to ${res.pushed} online agent${res.pushed === 1 ? '' : 's'}.`
           : 'Agents settings saved.', 'success');
       } else {
         const res = draftDirty ? await putAgentOverrides(agent.id, fromDraft(draft, true) as AgentOverrides) : null;
-        if (watcherDirty) {
-          await putAgentConfig(agent.id, w.use ? { screenshot_watcher: watcherFromDraft(w) } : {});
+        if (configDirty) {
+          // The pushed config holds both the watcher and the recorder: send them together so saving one
+          // doesn't drop the other.
+          const cfg: AgentConfig = {};
+          if (w.use) cfg.screenshot_watcher = watcherFromDraft(w);
+          if (r.use) cfg.history_recorder = recorderFromDraft(r);
+          await putAgentConfig(agent.id, cfg);
           void qc.invalidateQueries({ queryKey: agentConfigKey(agent.id) });
         }
         addAlert(`Settings for ${agent.name} saved${res?.pushed ? ' and sent to the agent' : ''}.`, 'success');
@@ -462,6 +489,44 @@ const SettingsForm = ({ agent, global, builtin, agentData, readOnly, addAlert }:
             )}
           </fieldset>
         )}
+
+        <fieldset className="lp-as-group lp-as-wide">
+          <legend>Terminal history <code>admins only</code></legend>
+          {agentMode ? (
+            <div className="lp-as-radios" role="radiogroup" aria-label="History recording for this agent">
+              <label><input type="radio" name={`${uid}-rsrc`} checked={!r.use} onChange={() => setRec({ use: false })} />
+                Use the global default{' '}
+                <span className="lp-as-hint-inline">
+                  ({global.history_recorder ? (global.history_recorder.enabled ? 'on' : 'off') : 'none set: off'})
+                </span>
+              </label>
+              <label><input type="radio" name={`${uid}-rsrc`} checked={r.use} onChange={() => setRec({ use: true })} />
+                This agent's own setting
+              </label>
+            </div>
+          ) : (
+            <div className="lp-as-field lp-as-field-check">
+              <label htmlFor={`${uid}-ruse`} className="lp-as-label">Set a default for agents without their own</label>
+              <span id={`${uid}-ruse-hint`} className="lp-as-hint">Records shell history (PSReadLine, bash, zsh) by reading the history files. Pushed to those agents now and whenever they connect. Users aren't told.</span>
+              <input id={`${uid}-ruse`} type="checkbox" checked={r.use} onChange={(e) => setRec({ use: e.target.checked })}
+                aria-describedby={`${uid}-ruse-hint`} className="lp-as-check" />
+            </div>
+          )}
+          {r.use && (
+            <div className="lp-as-watch">
+              <div className="lp-as-field lp-as-field-check">
+                <label htmlFor={`${uid}-ren`} className="lp-as-label">Record terminal history</label>
+                <input id={`${uid}-ren`} type="checkbox" checked={r.enabled} onChange={(e) => setRec({ enabled: e.target.checked })} className="lp-as-check" />
+              </div>
+              <div className="lp-as-field">
+                <label htmlFor={`${uid}-riv`} className="lp-as-label">Check the history files every</label>
+                <select id={`${uid}-riv`} value={r.interval} onChange={(e) => setRec({ interval: e.target.value })} className="lp-as-input">
+                  {RECORDER_INTERVALS.map((s) => <option key={s} value={s}>{recorderIntervalLabel(s)}</option>)}
+                </select>
+              </div>
+            </div>
+          )}
+        </fieldset>
       </fieldset>
 
       {error && <p role="alert" className="lp-as-alert">{error}</p>}
@@ -470,13 +535,13 @@ const SettingsForm = ({ agent, global, builtin, agentData, readOnly, addAlert }:
         <button type="submit" disabled={readOnly || saving || !dirty} aria-busy={saving || undefined} className="lp-as-btn lp-as-btn-primary">
           <Save size={14} aria-hidden="true" /> {saving ? 'Saving…' : 'Save agents settings'}
         </button>
-        <button type="button" disabled={readOnly || saving || !dirty} onClick={() => { setDraft(initialDraft); setW(initialWatcher); setError(null); }}
+        <button type="button" disabled={readOnly || saving || !dirty} onClick={() => { setDraft(initialDraft); setW(initialWatcher); setR(initialRecorder); setError(null); }}
           className="lp-as-btn">
           <Undo2 size={14} aria-hidden="true" /> Discard changes
         </button>
         {agentMode ? (
           <button type="button" disabled={readOnly || saving}
-            onClick={() => { setDraft(toDraft(undefined)); setWatch({ use: false }); }} className="lp-as-btn">
+            onClick={() => { setDraft(toDraft(undefined)); setWatch({ use: false }); setRec({ use: false }); }} className="lp-as-btn">
             <RotateCcw size={14} aria-hidden="true" /> Inherit everything
           </button>
         ) : (

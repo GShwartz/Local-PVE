@@ -68,12 +68,13 @@ async def _agent_view(agent: Dict[str, Any]) -> Dict[str, Any]:
     g = await SS.load_global()
     overrides = await SS.load_overrides(agent["id"])
     own = agent.get("config") or {}
-    source = S.watcher_source(own, g)
+    effective_cfg = S.effective_agent_config(own, g)
     return {
         "agent_id": agent["id"],
         "overrides": overrides,
         "effective": S.merge_settings(g, overrides),
-        "watcher": {"source": source, "config": S.effective_agent_config(own, g).get(S.WATCHER_KEY)},
+        "watcher": {"source": S.watcher_source(own, g), "config": effective_cfg.get(S.WATCHER_KEY)},
+        "recorder": {"source": S.recorder_source(own, g), "config": effective_cfg.get(S.RECORDER_KEY)},
     }
 
 

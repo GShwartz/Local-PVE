@@ -322,9 +322,35 @@ export interface ScreenshotWatcherConfig {
   dir: string;
 }
 
+/** Terminal history recorder (§16): read shell history files every interval_s and ship the new lines. */
+export interface HistoryRecorderConfig {
+  enabled: boolean;
+  interval_s: number;
+}
+
 export interface AgentConfig {
   screenshot_watcher?: ScreenshotWatcherConfig;
+  history_recorder?: HistoryRecorderConfig;
 }
+
+export interface HistoryRow {
+  id: number;
+  user: string | null;
+  shell: string;
+  source: string | null;
+  command: string;
+  seq: number | null;
+  executed_at: string | null;
+  recorded_at: string | null;
+  created_at: string | null;
+}
+
+export const agentHistoryKey = (id: string) => ['agent-history', id] as const;
+
+/** Admin-only (GET /agents/{id}/history). Newest first; since_id for incremental polling. */
+export const getAgentHistory = async (id: string, sinceId = 0, limit = 200): Promise<HistoryRow[]> =>
+  (await api.get<{ items: HistoryRow[] }>(`/agents/${encodeURIComponent(id)}/history`,
+    { params: { since_id: sinceId, limit } })).data.items ?? [];
 
 /** Upload a file the UI will stage for an fs.write / script.run; returns the url the agent downloads from. */
 export const uploadAgentFile = async (id: string, file: File | Blob, filename?: string): Promise<UploadedFile> => {

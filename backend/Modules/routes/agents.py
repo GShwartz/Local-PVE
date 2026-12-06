@@ -39,6 +39,8 @@ from pydantic import BaseModel, Field
 from Modules.services import pve_lookup
 from Modules.services import agent_settings_store
 from Modules.services import agent_events
+from Modules.services import agent_history_pure
+from Modules.services import agent_history_store
 from Modules.services.agent_hub import AgentOffline, hub
 from Modules.services.agent_store import get_agent_store
 from Modules.services.agent_transfers import MAX_TRANSFER_BYTES, get_transfer_store
@@ -452,6 +454,33 @@ async def _handle_agent_event(store, agent: Dict[str, Any], conn, frame: Dict[st
         pass
 
 
+async def _handle_history_batch(agent: Dict[str, Any], conn, frame: Dict[str, Any]) -> None:
+    """A `history_batch` frame (§16): store the shell-history rows, then ack so the agent drops the batch.
+    The store is idempotent by (agent_id, batch_id), so a re-send after a lost ack never doubles rows. A malformed
+    frame is ignored (no ack, no re-send loop since the agent only queues well-formed batches); over the rate limit,
+    or when the store write fails, there is no ack and the agent re-sends after its next reconnect."""
+    bid = agent_history_pure.batch_id(frame)
+    if bid is None:
+        return
+    agent_id = agent["id"]
+    batch = agent_history_pure.clean_batch(frame)
+    if batch is None:
+        return
+    if not agent_history_pure.guard.allow(agent_id):
+        return
+    try:
+        n = await asyncio.wait_for(agent_history_store.get_history_store().store_batch(agent_id, batch), timeout=10)
+        if n:
+            _log().info(f"Agent {agent_id}: stored {n} terminal-history line(s)")
+    except Exception as e:
+        _log().warning(f"Agent {agent_id}: could not store a history batch: {e}")
+        return
+    try:
+        await conn.send({"type": "history_ack", "batch_id": bid})
+    except Exception:
+        pass
+
+
 @router.websocket("/ws/agent")
 async def agent_socket(ws: WebSocket, store=Depends(get_agent_store)):
     auth_header = ws.headers.get("authorization")
@@ -492,7 +521,7 @@ async def agent_socket(ws: WebSocket, store=Depends(get_agent_store)):
         # `features`: what this backend takes beyond the base protocol (agents ignore unknown fields).
         await conn.send({"type": "welcome", "agent_id": agent_id,
                          "name": agent.get("name") or hello.get("hostname") or agent_id,
-                         "features": [agent_events.EVENTS_FEATURE]})
+                         "features": [agent_events.EVENTS_FEATURE, agent_history_pure.HISTORY_FEATURE]})
         # Push the stored per-agent config so watchers resume after a restart (Phase 1); the global screenshot
         # watcher (Agents settings, Phase 4) fills in when the agent has none of its own; plus the effective
         # tray policy (tray.allow_update, agent 2.5.1).
@@ -527,6 +556,9 @@ async def agent_socket(ws: WebSocket, store=Depends(get_agent_store)):
             elif frame.get("type") == "event":
                 conn.touch()
                 await _handle_agent_event(store, agent, conn, frame)
+            elif frame.get("type") == "history_batch":
+                conn.touch()
+                await _handle_history_batch(agent, conn, frame)
             else:
                 hub.handle_frame(conn, frame)
             if time.monotonic() - last_write >= LAST_SEEN_WRITE_S:
@@ -951,6 +983,16 @@ async def put_agent_config(agent_id: str, body: ConfigBody, caller=Depends(requi
     pushed = await hub.push_config(agent_id, await agent_settings_store.config_for_push(clean, agent_id))
     await _audit(store, "agent_config", caller.get("username"), {"agent_id": agent_id, "config": clean})
     return {"config": (updated or {}).get("config") or {}, "pushed": pushed}
+
+
+@router.get("/agents/{agent_id}/history")
+async def get_agent_history(agent_id: str, since_id: int = 0, limit: int = 200,
+                            caller=Depends(require_admin), store=Depends(get_agent_store)):
+    """Terminal history rows for an agent (§16), newest first. Admins only — never a grantable operator
+    permission; PermissionGate also marks the path admin-only."""
+    await _get_agent_or_404(store, agent_id)
+    rows = await agent_history_store.get_history_store().recent(agent_id, since_id=since_id, limit=limit)
+    return {"items": rows}
 
 
 @router.patch("/agents/{agent_id}")

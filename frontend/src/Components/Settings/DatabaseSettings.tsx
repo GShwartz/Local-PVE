@@ -42,6 +42,7 @@ const POOL_FIELDS: NumField[] = [
 const RETENTION_FIELDS: NumField[] = [
   { section: 'retention', key: 'audit_days', label: 'Keep the audit log for', unit: 'days', hint: '0 = keep forever.', error: '' },
   { section: 'retention', key: 'sessions_days', label: 'Keep ended sign-ins for', unit: 'days', hint: 'Sign-in records hold Proxmox tickets; ended ones are of no use.', error: 'Enter a whole number of days' },
+  { section: 'retention', key: 'history_days', label: 'Keep terminal history for', unit: 'days', hint: '0 = keep forever. Shell commands recorded from agents (Agents → Terminal history).', error: '' },
 ];
 
 const toDraft = (v: DbSettingsView['settings']): Draft => ({

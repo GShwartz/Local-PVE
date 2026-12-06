@@ -17,6 +17,7 @@ from . import __version__, protocol
 from .config import Config, ws_url
 from .dispatcher import Dispatcher
 from .events import EVENTS_FEATURE, EventQueue
+from .history_manager import HISTORY_FEATURE
 
 log = logging.getLogger(__name__)
 
@@ -122,6 +123,10 @@ class AgentConnection:
         self._events_sent: set[str] = set()
         self._event_acked = asyncio.Event()
         self._bg: set[asyncio.Task[None]] = set()
+        # Terminal history (§16): a HistoryManager, set by agent.py, owns the queue/sending; the connection only
+        # tells it when a history-capable welcome arrives and routes `history_ack` to it.
+        self.history_manager: Any = None
+        self.history_supported = False
 
     # --- sending -----------------------------------------------------------------------------------------
     async def send(self, msg: dict[str, Any]) -> None:
@@ -250,6 +255,7 @@ class AgentConnection:
             self._ws = None
             self.events_supported = False
             self._events_sent.clear()
+            self.history_supported = False
             self.connected.clear()
             self.connected_since = None
             await self.dispatcher.cancel_all("cancelled")
@@ -295,10 +301,16 @@ class AgentConnection:
                 self.events_supported = isinstance(features, list) and EVENTS_FEATURE in features
                 if self.events_supported and len(self.events):
                     await self._flush_events_quietly()  # queued while offline, or before the last restart
+                self.history_supported = isinstance(features, list) and HISTORY_FEATURE in features
+                if self.history_supported and self.history_manager is not None:
+                    self.history_manager.on_connected()
             elif kind == "event_ack":
                 if self.events.ack(msg.get("event_id")):
                     log.info("event %s acknowledged", msg.get("event_id"))
                 self._event_acked.set()
+            elif kind == "history_ack":
+                if self.history_manager is not None:
+                    self.history_manager.ack(msg.get("batch_id"))
             elif kind == "config":
                 if self._on_config is not None:
                     cfg = msg.get("config")

@@ -2,7 +2,7 @@ import uuid
 from datetime import datetime
 from typing import Optional
 from sqlalchemy import (
-    Integer, String, Text, Boolean, DateTime,
+    Integer, BigInteger, String, Text, Boolean, DateTime,
     ForeignKey, UniqueConstraint, Index, func
 )
 from sqlalchemy.orm import Mapped, mapped_column, relationship
@@ -379,6 +379,32 @@ class ToolsHost(Base):
         DateTime(timezone=True), nullable=False, server_default=func.now(), onupdate=func.now()
     )
     updated_by: Mapped[Optional[str]] = mapped_column(String(128), nullable=True)
+
+
+# ── 17. agent_command_history ─────────────────────────────────────────────────
+class AgentCommandHistory(Base):
+    """Shell history lines an agent read from a machine and shipped in a `history_batch` frame
+    (docs/AGENTS_DESIGN.md §16). Read-only audit data; admins only. A new table, so create_all adds it.
+    `batch_id` (the frame's event id) gives persistent dedup of a re-sent batch; retention trims by `created_at`."""
+    __tablename__ = "agent_command_history"
+
+    id: Mapped[int] = mapped_column(BigInteger, primary_key=True, autoincrement=True)
+    agent_id: Mapped[uuid.UUID] = mapped_column(Uuid, nullable=False)
+    os_user: Mapped[Optional[str]] = mapped_column(String(256), nullable=True, comment="the OS account")
+    shell: Mapped[str] = mapped_column(String(16), nullable=False, comment="powershell | bash | zsh")
+    source: Mapped[Optional[str]] = mapped_column(String(1024), nullable=True, comment="the history file")
+    command: Mapped[str] = mapped_column(Text, nullable=False)
+    seq: Mapped[Optional[int]] = mapped_column(Integer, nullable=True, comment="line index within the file")
+    executed_at: Mapped[Optional[datetime]] = mapped_column(DateTime(timezone=True), nullable=True)
+    batch_id: Mapped[str] = mapped_column(String(32), nullable=False)
+    recorded_at: Mapped[Optional[datetime]] = mapped_column(DateTime(timezone=True), nullable=True,
+                                                            comment="when the agent read it")
+    created_at: Mapped[datetime] = mapped_column(DateTime(timezone=True), nullable=False, server_default=func.now())
+
+    __table_args__ = (
+        Index("ix_cmd_history_agent_created", "agent_id", "created_at"),
+        Index("ix_cmd_history_agent_batch", "agent_id", "batch_id"),
+    )
 
 
 # ── Future owned-entity template ──────────────────────────────────────────────

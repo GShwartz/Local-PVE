@@ -1,7 +1,7 @@
 import { useEffect, useRef, useState } from 'react';
 import { useQuery } from '@tanstack/react-query';
 import api from '../../api';
-import type { ScreenshotWatcherConfig } from './agentsApi';
+import type { HistoryRecorderConfig, ScreenshotWatcherConfig } from './agentsApi';
 
 /*
  * Agents settings (Phase 4): action defaults for every agent (global) and per-agent overrides.
@@ -28,8 +28,11 @@ export interface AgentActionSettings {
 
 export type SectionId = keyof AgentActionSettings;
 
-/** The global settings: every field, plus the optional global screenshot watcher. */
-export type GlobalAgentSettings = AgentActionSettings & { screenshot_watcher?: ScreenshotWatcherConfig };
+/** The global settings: every field, plus the optional global screenshot watcher and history recorder. */
+export type GlobalAgentSettings = AgentActionSettings & {
+  screenshot_watcher?: ScreenshotWatcherConfig;
+  history_recorder?: HistoryRecorderConfig;
+};
 
 /** A sparse per-agent override (missing = inherit). */
 export type AgentOverrides = { [S in SectionId]?: Partial<AgentActionSettings[S]> };
@@ -49,6 +52,8 @@ export interface AgentSettingsReply {
   effective: GlobalAgentSettings;
   /** Where the agent's screenshot watcher comes from: its own config, the global default, or nowhere. */
   watcher: { source: 'agent' | 'global' | 'none'; config: ScreenshotWatcherConfig | null };
+  /** Same for the terminal history recorder (§16). */
+  recorder: { source: 'agent' | 'global' | 'none'; config: HistoryRecorderConfig | null };
 }
 
 export const agentSettingsKey = ['agent-settings'] as const;
@@ -77,7 +82,8 @@ export const useAgentDefaults = (agentId: string, enabled = true) => {
     retry: false,
     refetchOnWindowFocus: false,
   });
-  return { defaults: q.data?.effective, watcher: q.data?.watcher, ready: !enabled || !q.isLoading };
+  return { defaults: q.data?.effective, watcher: q.data?.watcher, recorder: q.data?.recorder,
+    ready: !enabled || !q.isLoading };
 };
 
 /**

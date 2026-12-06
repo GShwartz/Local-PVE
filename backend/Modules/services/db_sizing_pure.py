@@ -53,6 +53,7 @@ AUDIT_DAYS_MIN = 30
 RETENTION_FIELDS: Dict[str, tuple] = {
     "audit_days": (0, 3_650, 0),
     "sessions_days": (1, 365, 7),
+    "history_days": (0, 3_650, 30),   # terminal history (§16); 0 = keep forever
 }
 
 # Assumed activity (rows per day), shown next to the estimate.
@@ -372,9 +373,12 @@ def cleanup_cutoffs(retention: Dict[str, Any], now) -> Dict[str, Any]:
     from datetime import timedelta
     a = retention.get("audit_days") or 0
     s = retention.get("sessions_days") or RETENTION_FIELDS["sessions_days"][2]
+    h = retention.get("history_days") or 0
     return {
         "audit_before": (now - timedelta(days=a)) if a else None,
         # user_sessions / app_sessions / legacy_sessions that ended more than `s` days ago
         "sessions_ended_before": now - timedelta(days=s),
         "app_sessions_created_before": now - timedelta(days=s, seconds=APP_SESSION_MAX_S),
+        # terminal history rows older than `h` days (0 = keep forever)
+        "history_before": (now - timedelta(days=h)) if h else None,
     }

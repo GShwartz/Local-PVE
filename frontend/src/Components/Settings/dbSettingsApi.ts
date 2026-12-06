@@ -8,7 +8,7 @@ import api from '../../api';
 
 export interface DbEstimate { vms: number; agents: number; users: number; db_ram_gb: number; db_cores: number; ssd: boolean }
 export interface DbPool { pool_size: number; max_overflow: number; pool_timeout_s: number; pool_recycle_s: number }
-export interface DbRetention { audit_days: number; sessions_days: number }
+export interface DbRetention { audit_days: number; sessions_days: number; history_days: number }
 
 export interface DbSettings {
   estimate: DbEstimate;

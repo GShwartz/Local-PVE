@@ -462,6 +462,15 @@ def validate_agent_config(config: Any) -> Dict[str, Any]:
             "min_interval_s": min_interval,
             "dir": directory,
         }
+    # Terminal history recorder (§16). Validation lives in agent_history_pure to avoid an import cycle on
+    # agent_settings; it raises HistoryConfigError (a ValueError), re-raised as ParamError here.
+    rec = config.get("history_recorder")
+    if rec is not None:
+        from Modules.services import agent_history_pure
+        try:
+            out["history_recorder"] = agent_history_pure.validate_recorder(rec)
+        except agent_history_pure.HistoryConfigError as exc:
+            raise ParamError(str(exc))
     return out
 
 

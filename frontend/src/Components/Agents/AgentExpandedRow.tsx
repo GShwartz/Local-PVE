@@ -21,6 +21,7 @@ import RegistryCard from './cards/RegistryCard';
 import AppsCard from './cards/AppsCard';
 import NetworkScanCard from './cards/NetworkScanCard';
 import SecurityAuditCard from './cards/SecurityAuditCard';
+import TerminalHistoryCard from './cards/TerminalHistoryCard';
 import PowerCard from './cards/PowerCard';
 import AgentInfoCard from './cards/AgentInfoCard';
 
@@ -42,7 +43,7 @@ const AgentExpandedRow = ({
   admin: ReturnType<typeof useAgentAdmin>;
   colSpan: number;
 }) => {
-  const { can } = useAccess();
+  const { can, role } = useAccess();
   const cap = (a: string) => hasCap(agent, a);
   // A card that acts with `perm`; `read`: its data is a status read (every role sees it, read-only).
   const p = (perm: Permission, read = false) => ({ agent, addAlert, canAct: can(perm), canRead: read || can(perm) });
@@ -76,6 +77,9 @@ const AgentExpandedRow = ({
     // Phase 3: report/read
     { id: 'netscan', title: 'Network scan', fullWidth: true, visible: show('agent.network') && cap('net.scan'), content: <NetworkScanCard {...p('agent.network')} /> },
     { id: 'audit', title: 'Security audit', fullWidth: true, visible: show('agent.network') && cap('security.audit'), content: <SecurityAuditCard {...p('agent.network')} /> },
+    // Terminal history (§16): admin only — not a grantable permission. The backend enforces it too.
+    { id: 'history', title: 'Terminal history', fullWidth: true, visible: role === 'admin',
+      content: <TerminalHistoryCard agent={agent} addAlert={addAlert} canAct={role === 'admin'} canRead={role === 'admin'} /> },
   ];
 
   return (

@@ -23,7 +23,12 @@ from __future__ import annotations
 import copy
 from typing import Any, Dict, Optional, Tuple
 
+from Modules.services import agent_history_pure
 from Modules.services.agents_pure import ParamError, validate_agent_config
+
+RECORDER_KEY = agent_history_pure.RECORDER_KEY  # "history_recorder" (§16), carried like the global watcher
+# Config sections that live in agents.config (not SPEC action defaults) but may also have a global default here.
+_CONFIG_KEYS = ("screenshot_watcher", RECORDER_KEY)
 
 WIN_SHELLS = ("powershell", "cmd")
 LINUX_SHELLS = ("bash", "sh")
@@ -118,7 +123,7 @@ def _sections(raw: Any, what: str) -> Dict[str, Any]:
     if not isinstance(raw, dict):
         raise ParamError(f"{what} must be an object")
     for sec, fields in raw.items():
-        if sec == WATCHER_KEY:
+        if sec in _CONFIG_KEYS:
             continue
         if sec not in SPEC:
             raise ParamError(f"Unknown settings section: {sec}")
@@ -138,12 +143,22 @@ def _watcher(raw: Any) -> Optional[Dict[str, Any]]:
     return validate_agent_config({WATCHER_KEY: raw})[WATCHER_KEY]
 
 
+def _recorder(raw: Any) -> Optional[Dict[str, Any]]:
+    """Validate a global history_recorder (§16); raises ParamError on a bad value."""
+    if raw is None:
+        return None
+    try:
+        return agent_history_pure.validate_recorder(raw)
+    except agent_history_pure.HistoryConfigError as exc:
+        raise ParamError(str(exc))
+
+
 def validate_global(raw: Any) -> Dict[str, Any]:
     """The global settings an admin saves: every field (missing -> built-in), plus an optional watcher."""
     raw = _sections(raw, "settings")
     out = builtin_settings()
     for sec, fields in raw.items():
-        if sec == WATCHER_KEY or not fields:
+        if sec in _CONFIG_KEYS or not fields:
             continue
         for key, value in fields.items():
             if value is not None:
@@ -151,6 +166,9 @@ def validate_global(raw: Any) -> Dict[str, Any]:
     w = _watcher(raw.get(WATCHER_KEY))
     if w is not None:
         out[WATCHER_KEY] = w
+    r = _recorder(raw.get(RECORDER_KEY))
+    if r is not None:
+        out[RECORDER_KEY] = r
     return out
 
 
@@ -160,9 +178,11 @@ def validate_overrides(raw: Any) -> Dict[str, Any]:
     raw = _sections(raw, "overrides")
     if raw.get(WATCHER_KEY) is not None:
         raise ParamError("The per-agent screenshot watcher is set through the agent's config")
+    if raw.get(RECORDER_KEY) is not None:
+        raise ParamError("The per-agent history recorder is set through the agent's config")
     out: Dict[str, Dict[str, Any]] = {}
     for sec, fields in raw.items():
-        if sec == WATCHER_KEY or not fields:
+        if sec in _CONFIG_KEYS or not fields:
             continue
         clean = {k: _field(sec, k, v) for k, v in fields.items() if v is not None}
         if clean:
@@ -192,6 +212,9 @@ def normalize_global(stored: Any) -> Dict[str, Any]:
         w = None
     if w is not None:
         out[WATCHER_KEY] = w
+    r = agent_history_pure.normalize_recorder(stored.get(RECORDER_KEY))
+    if r is not None:
+        out[RECORDER_KEY] = r
     return out
 
 
@@ -270,11 +293,13 @@ def effective_agent_config(agent_config: Any, global_settings: Any) -> Dict[str,
     """The config pushed to an agent: its own config; the global screenshot watcher fills in when the agent has
     none of its own. `{}` when there is nothing to push."""
     out = dict(agent_config) if isinstance(agent_config, dict) else {}
-    if out.get(WATCHER_KEY) is None:
-        out.pop(WATCHER_KEY, None)
-        g = normalize_global(global_settings).get(WATCHER_KEY)
-        if g is not None:
-            out[WATCHER_KEY] = g
+    g = normalize_global(global_settings)
+    for key in _CONFIG_KEYS:
+        if out.get(key) is None:
+            out.pop(key, None)
+            inherited = g.get(key)
+            if inherited is not None:
+                out[key] = inherited
     return out
 
 
@@ -283,6 +308,13 @@ def watcher_source(agent_config: Any, global_settings: Any) -> str:
     if isinstance(agent_config, dict) and agent_config.get(WATCHER_KEY) is not None:
         return "agent"
     return "global" if normalize_global(global_settings).get(WATCHER_KEY) is not None else "none"
+
+
+def recorder_source(agent_config: Any, global_settings: Any) -> str:
+    """'agent' (its own config), 'global' (inherited), or 'none' — for the history recorder (§16)."""
+    if isinstance(agent_config, dict) and agent_config.get(RECORDER_KEY) is not None:
+        return "agent"
+    return "global" if normalize_global(global_settings).get(RECORDER_KEY) is not None else "none"
 
 
 def tray_policy(settings: Any) -> Dict[str, Any]:
