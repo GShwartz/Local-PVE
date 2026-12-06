@@ -69,7 +69,7 @@ When an admin changes your permissions, they apply on the server at once; reload
   - **Dashboard**.
   - **VM Management** (with Proxmox, for admins and operators allowed to create VMs): **Create VM**, **Deploy App**, **Create LXC Container** and **Create K8s Cluster**.
   - **Datacenter Management** and **PVE Management** (with Proxmox): drop-downs for the datacenter's storage, backup, ACME and permissions, and the node's firewall, updates, network, storages, disks, Ceph and task history. See [Datacenter and PVE Management](PVE-Management.md).
-  - **Navigate:** **User Management** and **Audit Log** (admins), **Agents**, **Integrations**, **Settings** and **Documentation** (everyone; Integrations needs a Proxmox session).
+  - **Navigate:** **User Management** and **Audit Log** (admins), **Agents**, [**Integrations**](Integrations.md), **Settings** and **Documentation** (everyone; Integrations needs a Proxmox session).
 - **Main area:** the page you picked.
 
 On a window narrower than about 1000 pixels the sidebar starts closed and opens over the page; **Esc**, a click outside it or picking a page closes it. On a phone-sized screen the navbar shows icons only and tables turn into stacked cards, so nothing scrolls sideways.

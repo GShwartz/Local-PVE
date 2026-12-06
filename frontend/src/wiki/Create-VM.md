@@ -62,7 +62,7 @@ The app comes with one ready Cloud-Init script for each app in **Deploy App**: N
 
 - **Deploy App:** pick an app and set how you sign in under **Login**. The app's values appear under **App settings** with sensible defaults (ports, names, networks). Passwords and tokens are always empty: type your own. **Show the Cloud-Init script** shows the finished script, with passwords hidden.
 - **Create VM:** in **Optional configuration → Deployment script**, the scripts are listed under **Examples**. Picking one shows its values under **Script settings**.
-- **Integrations → Cloud-Init Template Builder:** the scripts are listed under **Examples**. **Copy to my templates** makes your own copy that you can change freely.
+- **Integrations → [Cloud-Init Template Builder](Integrations.md#cloud-init-template-builder):** the scripts are listed under **Examples**. **Copy to my templates** makes your own copy that you can change freely.
 
 A value is checked when you leave its field, and again when you deploy: the app won't deploy until every required value is filled in and valid. Quotes, backslashes and line breaks aren't allowed in any value.
 

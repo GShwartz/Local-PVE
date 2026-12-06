@@ -26,6 +26,7 @@
 
 - [Users and roles](Users-and-Roles.md)
 - [Datacenter and PVE Management](PVE-Management.md)
+- [Integrations](Integrations.md)
 - [Settings](Settings.md)
 - [Audit log](Audit-Log.md)
 

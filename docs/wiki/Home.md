@@ -51,6 +51,7 @@ Local-PVE is a web app for running a small Proxmox VE environment and the machin
 
 - [Users and roles](Users-and-Roles.md): Proxmox users, roles, local agent accounts, sign-in during a Proxmox outage.
 - [Datacenter and PVE Management](PVE-Management.md): storage, backup jobs, ACME certificates, Proxmox permissions; a node's updates, network, storages, disks, Ceph and task history.
+- [Integrations](Integrations.md): your own Cloud-Init templates, and a Portainer tools host (DNS, certificate authority, S3 storage, Ansible) set up from the app.
 - [Settings](Settings.md): appearance, the database page, agent defaults.
 - [Audit log](Audit-Log.md): who did what and when.
 
