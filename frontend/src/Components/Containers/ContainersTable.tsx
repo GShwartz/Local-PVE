@@ -66,7 +66,7 @@ const Usage = ({ used, total, running }: { used: number; total: number; running:
 };
 
 /*
- * LXC containers on the dashboard (the "Containers" side of the view switch). Every role sees the list and the
+ * LXC containers on the dashboard (the "LXC Containers" side of the view switch). Every role sees the list and the
  * details; each action follows its permission (src/access.ts → ct.power, ct.console, ct.delete; the backend
  * enforces the same in permissions_pure). .lp-cttable adapts to its own width (containers.css): columns fold into
  * the name cell, then rows become stacked cards.

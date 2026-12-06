@@ -1,4 +1,4 @@
-import { useState, useEffect } from 'react';
+import { useState, useEffect, useId } from 'react';
 import { Lock, Eye, EyeOff, ShieldCheck } from 'lucide-react';
 
 interface PasswordCardProps {
@@ -12,14 +12,22 @@ const PasswordCard = ({ password: initialPassword = '', onPasswordChange }: Pass
   const [confirmPassword, setConfirmPassword] = useState(initialPassword);
   const [showPass, setShowPass] = useState(false);
   const [error, setError] = useState('');
+  const id = useId();
 
+  // A password counts only once it is confirmed: an empty Verify field used to let a typo through unchecked.
   useEffect(() => {
-    if (password && confirmPassword && password !== confirmPassword) {
+    if (!password) {
+      setError(confirmPassword ? 'Type the password in the first field too' : '');
+      onPasswordChange('', false);
+    } else if (!confirmPassword) {
+      setError('Type the password again to confirm it');
+      onPasswordChange(password, false);
+    } else if (password !== confirmPassword) {
       setError('Passwords do not match');
       onPasswordChange(password, false);
     } else {
       setError('');
-      onPasswordChange(password, password.length > 0);
+      onPasswordChange(password, true);
     }
   }, [password, confirmPassword]);
 
@@ -32,9 +40,11 @@ const PasswordCard = ({ password: initialPassword = '', onPasswordChange }: Pass
       <p className={cardTitle}><Lock size={14}/>Credentials</p>
       <div className="space-y-4">
         <div className="relative">
-          <label className="block text-xs font-bold text-gray-500 uppercase mb-2 ml-1">Root/Admin Password</label>
+          <label htmlFor={`${id}-pw`} className="block text-xs font-bold text-gray-500 uppercase mb-2 ml-1">Root/Admin Password</label>
           <div className="relative">
             <input
+              id={`${id}-pw`}
+              autoComplete="new-password"
               type={showPass ? 'text' : 'password'}
               value={password}
               onChange={(e) => setPassword(e.target.value)}
@@ -44,6 +54,7 @@ const PasswordCard = ({ password: initialPassword = '', onPasswordChange }: Pass
             <button
               type="button"
               onClick={() => setShowPass(!showPass)}
+              aria-label={showPass ? 'Hide password' : 'Show password'}
               className="absolute right-3 top-1/2 -translate-y-1/2 text-gray-400 hover:text-gray-600"
             >
               {showPass ? <EyeOff size={16} /> : <Eye size={16} />}
@@ -52,15 +63,19 @@ const PasswordCard = ({ password: initialPassword = '', onPasswordChange }: Pass
         </div>
 
         <div>
-          <label className="block text-xs font-bold text-gray-500 uppercase mb-2 ml-1">Verify Password</label>
+          <label htmlFor={`${id}-pw2`} className="block text-xs font-bold text-gray-500 uppercase mb-2 ml-1">Verify Password</label>
           <input
+            id={`${id}-pw2`}
+            autoComplete="new-password"
+            aria-invalid={!!error || undefined}
+            aria-describedby={error ? `${id}-pw-err` : undefined}
             type="password"
             value={confirmPassword}
             onChange={(e) => setConfirmPassword(e.target.value)}
             className={`${fieldBase} ${error ? 'border-red-300 bg-red-50/30' : ''}`}
             placeholder="••••••••"
           />
-          {error && <p className="mt-1.5 text-[10px] text-red-500 font-bold ml-1">{error}</p>}
+          {error && <p id={`${id}-pw-err`} className="mt-1.5 text-[10px] text-red-500 font-bold ml-1">{error}</p>}
           {!error && password && confirmPassword && (
             <p className="mt-1.5 text-[10px] text-emerald-500 font-bold ml-1 flex items-center gap-1">
               <ShieldCheck size={10} /> Passwords match

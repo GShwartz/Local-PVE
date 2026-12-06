@@ -15,7 +15,7 @@ const read = (): DashboardView => {
   }
 };
 
-/** The dashboard's view ("Virtual machines" | "Containers" | "Agents" | "All"), persisted in localStorage. */
+/** The dashboard's view ("Virtual machines" | "LXC Containers" | "Agents" | "All"), persisted in localStorage. */
 export const useDashboardView = () => {
   const [view, setViewState] = useState<DashboardView>(read);
   const setView = useCallback((v: DashboardView) => {
@@ -34,7 +34,7 @@ const DashboardViewSwitch = ({ value, onChange }: { value: DashboardView; onChan
   const name = useId();
   const options: { id: DashboardView; label: string; icon: typeof Monitor }[] = [
     { id: 'vms', label: 'Virtual machines', icon: Monitor },
-    { id: 'containers', label: 'Containers', icon: Box },
+    { id: 'containers', label: 'LXC Containers', icon: Box },
     { id: 'agents', label: 'Agents', icon: Bot },
     { id: 'all', label: 'All', icon: LayoutGrid },
   ];

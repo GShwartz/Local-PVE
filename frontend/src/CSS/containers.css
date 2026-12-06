@@ -232,6 +232,30 @@
   font-size: 0.875rem;
 }
 
+/* Docker app card (the Dockerfile deploy from Create LXC) */
+.lp-ct-deploy {
+  display: flex; align-items: center; gap: 0.5rem; margin: 0 0 0.625rem;
+  font-size: 0.875rem; color: var(--lp-gray-700);
+}
+.lp-ct-deploy[data-tone='busy'] { @apply text-blue-700; }
+.lp-ct-deploy[data-tone='ok'] { @apply text-green-700; }
+.lp-ct-deploy[data-tone='bad'] { @apply text-red-700; }
+.lp-ct-ports { margin: 0; padding: 0; list-style: none; display: grid; gap: 0.125rem; }
+.lp-ct-log {
+  margin: 0.75rem 0 0;
+  max-block-size: 18rem;
+  overflow: auto;
+  overscroll-behavior: contain;
+  padding: 0.625rem 0.75rem;
+  border-radius: 0.5rem;
+  @apply bg-gray-900 text-gray-50 font-mono;
+  font-size: 0.75rem;
+  line-height: 1.45;
+  white-space: pre-wrap;
+  overflow-wrap: anywhere;
+}
+.lp-ct-log:focus-visible { outline: 2px solid #3b82f6; outline-offset: 2px; }
+
 /* ── Folding (container queries) ── */
 @container cttable (width < 1240px) {
   .lp-cttable > table > :is(thead, tbody) > tr > [data-col='os'] {

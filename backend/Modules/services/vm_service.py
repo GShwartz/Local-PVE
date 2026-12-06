@@ -236,17 +236,24 @@ class VMService:
             raise HTTPException(status_code=500, detail=f"Cannot write the Cloud-Init script to SNIPPETS_PATH: {e}")
         return file_name
 
-    def create_vm(self, node: str, vm_create: VMCreateRequest, csrf_token: str, ticket: str) -> Any:
+    def check_create(self, node: str, vm_create: VMCreateRequest, csrf_token: str, ticket: str) -> Dict[str, Any]:
         """
-        Create a VM and return a Proxmox task UPID for the frontend to poll.
-
-        ISO mode returns the create task at once. Cloud-image mode waits for the import, grows the disk
-        to `disk_size`, optionally starts the VM, and returns the last task (already finished).
-        Runs blocking HTTP calls, so call it from a worker thread.
+        Every check `create_vm` makes before it touches Proxmox, without creating anything: the node exists, the
+        payload is valid (name, disks, slots), the cloud image is staged, the unattended answers are complete.
+        Raises HTTPException(400/503) with the reason. The Create VM form calls it (POST /vm/{node}/check) before
+        it closes, so a refusal shows in the form instead of after the form was cleared.
         """
-        self.logger.info(f"Creating VM on node {node}: {vm_create!r}")
         self.session.cookies.set("PVEAuthCookie", ticket)
         headers = {"CSRFPreventionToken": csrf_token}
+
+        resp = self.session.get(f"{PROXMOX_BASE_URL}/nodes", headers=headers)
+        if resp.ok:
+            names = {n.get("node") for n in resp.json().get("data", []) or []}
+            if names and node not in names:
+                raise HTTPException(status_code=400, detail=(
+                    f"Node '{node}' is not part of this Proxmox cluster (nodes: {', '.join(sorted(names))})."))
+        else:
+            self.logger.warning(f"Cannot list nodes to check '{node}': {self._proxmox_error(resp)}")
 
         try:
             build_create_payload(vm_create, 0)  # validate before touching Proxmox
@@ -269,6 +276,30 @@ class VMService:
                             f"or set {cloud_image_env_var(image.id)} in backend/.env."),
                 )
 
+        ua = self._prepare_unattended(node, vm_create, is_cloud, csrf_token, ticket)
+        if ua:
+            # The seed CD (ide3) and virtio-win (sata5) take slots: check the disks still fit around them.
+            try:
+                seeded = bool(self._plan(ua, new_token()).seed_files)
+                build_create_payload(vm_create, 0, seed_volid="local:iso/lpve-seed-check.iso" if seeded else None,
+                                     virtio_volid=ua["virtio_volid"], ostype=ua["os"].ostype, force_start=True)
+            except (PayloadError, UnattendedError) as e:
+                raise HTTPException(status_code=400, detail=str(e))
+        return {"is_cloud": is_cloud, "cloud_volid": cloud_volid, "ua": ua}
+
+    def create_vm(self, node: str, vm_create: VMCreateRequest, csrf_token: str, ticket: str) -> Any:
+        """
+        Create a VM and return a Proxmox task UPID for the frontend to poll.
+
+        ISO mode returns the create task at once. Cloud-image mode waits for the import, grows the disk
+        to `disk_size`, optionally starts the VM, and returns the last task (already finished).
+        Runs blocking HTTP calls, so call it from a worker thread.
+        """
+        self.logger.info(f"Creating VM on node {node}: {vm_create!r}")
+        headers = {"CSRFPreventionToken": csrf_token}
+        prep = self.check_create(node, vm_create, csrf_token, ticket)
+        is_cloud, cloud_volid, ua = prep["is_cloud"], prep["cloud_volid"], prep["ua"]
+
         snippet_dir, snippet_storage = snippet_settings()
         user_data = (vm_create.user_data or "").strip()
         if user_data and not is_cloud:
@@ -277,8 +308,6 @@ class VMService:
         if user_data and not snippet_dir:
             self.logger.warning("user_data ignored: SNIPPETS_PATH is not set, so custom Cloud-Init scripts are disabled")
             user_data = ""
-
-        ua = self._prepare_unattended(node, vm_create, is_cloud, csrf_token, ticket)
 
         # nextid can race when several instances are created at once; retry on "already exists".
         response = None

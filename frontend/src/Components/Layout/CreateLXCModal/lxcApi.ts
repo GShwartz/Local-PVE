@@ -68,8 +68,56 @@ export const useLxcCatalog = (node: string, enabled: boolean) =>
 export const downloadTemplate = async (node: string, storage: string, template: string): Promise<string> =>
   (await api.post<{ upid: string }>(`/lxc/${encodeURIComponent(node)}/catalog/download`, { storage, template })).data.upid;
 
-export const createContainer = async (node: string, body: LxcCreateBody): Promise<{ upid: string; vmid: number }> =>
-  (await api.post<{ upid: string; vmid: number }>(`/lxc/${encodeURIComponent(node)}`, body)).data;
+export const createContainer = async (node: string, body: LxcCreateBody): Promise<{ upid: string; vmid: number; deploy_id?: string }> =>
+  (await api.post<{ upid: string; vmid: number; deploy_id?: string }>(`/lxc/${encodeURIComponent(node)}`, body)).data;
+
+/** A Dockerfile deploy (GET /lxc/{node}/{vmid}/docker; services/lxc_docker_runner.py). */
+export interface DockerDeploy {
+  id: string;
+  node: string;
+  vmid: number;
+  hostname: string;
+  status: 'running' | 'ok' | 'failed' | 'cancelled';
+  step: string;
+  step_label: string;
+  error: string | null;
+  ip: string | null;
+  runtime: 'docker' | 'podman';
+  runtime_label: string;
+  image: string;
+  name: string;
+  ports: string[];          // "8080:80/tcp"
+  restart: string;
+  started_at: string;
+  ended_at: string | null;
+  requested_by: string | null;
+  lines: { seq: number; text: string }[];
+  last_seq: number;
+}
+
+/** The container's latest deploy and its log lines after `since`; null when there is none (404) or it isn't ours (403). */
+export const getDockerDeploy = async (node: string, vmid: number, since = 0): Promise<DockerDeploy | null> => {
+  try {
+    const { data } = await api.get<DockerDeploy>(`/lxc/${encodeURIComponent(node)}/${vmid}/docker`, { params: { since } });
+    // An older backend (no such route) or a proxy page answers something else: treat it as "no deploy".
+    return data && typeof data === 'object' && typeof data.id === 'string' && Array.isArray(data.lines) ? data : null;
+  } catch (e: any) {
+    if (e?.response?.status === 404 || e?.response?.status === 403) return null;
+    throw e;
+  }
+};
+
+/** Follow a deploy until it ends (the log lines are dropped; the expanded row's Docker card shows them). */
+export const waitForDeploy = async (node: string, vmid: number, intervalMs = 3000): Promise<DockerDeploy> => {
+  let since = 0;
+  for (;;) {
+    const d = await getDockerDeploy(node, vmid, since);
+    if (!d) throw new Error('The backend no longer knows this deploy (was it restarted?).');
+    since = d.last_seq;
+    if (d.status !== 'running') return d;
+    await new Promise((r) => setTimeout(r, intervalMs));
+  }
+};
 
 /** Poll a Proxmox task until it stops; throws with Proxmox's exit status if it failed. */
 export const waitForTask = async (node: string, upid: string, intervalMs = 1500): Promise<void> => {

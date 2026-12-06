@@ -1,6 +1,6 @@
 # Containers
 
-The dashboard lists the node's LXC containers when you pick **Containers** in the switch at the top (or **All**, which shows virtual machines, containers and agents one under the other). To create a container, see [Create an LXC container](Create-LXC.md).
+The dashboard lists the node's LXC containers when you pick **LXC Containers** in the switch at the top (or **All**, which shows virtual machines, containers and agents one under the other). To create a container, see [Create an LXC container](Create-LXC.md).
 
 Every role sees the list and the details. What you can do with a container follows your [permissions](Users-and-Roles.md#operator-permissions): admins can do everything, operators what an admin ticked under **Containers**, viewers only look.
 
@@ -52,6 +52,7 @@ Click the arrow at the start of a row to open its cards. Like the VM cards, you 
 - **Summary:** OS, cores, memory and swap, the root disk and other mount points with their sizes, unprivileged or privileged and the features (nesting, keyctl), start at boot, DNS, tags and notes. The container's settings are changed in the Proxmox web interface for now.
 - **Network:** each interface with its bridge, VLAN, IPv4 and IPv6 setting, MAC address and firewall flag, and the addresses the container has now.
 - **Snapshots:** see below.
+- **Docker app** (only for a container created with [Deploy a Dockerfile](Create-LXC.md#deploy-a-dockerfile), and only for the person who created it or an admin): whether the app is still being deployed (and which step), running or failed; the runtime, app name and image; the published ports (a link to the app once it runs); and the deploy log, which keeps scrolling to the end while you're at the bottom. The backend keeps this for 6 hours and forgets it when it restarts; the app itself keeps running.
 
 ## Snapshots
 

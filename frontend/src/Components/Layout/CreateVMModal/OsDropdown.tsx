@@ -1,4 +1,4 @@
-import { useState, useMemo, useRef, useEffect } from 'react';
+import React, { useState, useMemo, useRef, useEffect } from 'react';
 import { Search, Check, ChevronDown, Disc, Wand2 } from 'lucide-react';
 import { useCloudImages, useNodeIsos } from './useNodeProvisioning';
 import { NodeIso } from '../../../types';
@@ -142,6 +142,17 @@ const OsDropdown = ({ value, onSelect, node, onPickIso }: OsDropdownProps) => {
 
   const selected = entries.find(e => e.id === value);
 
+  const triggerRef = useRef<HTMLButtonElement>(null);
+  // Escape closes only this list. React's stopPropagation also stops the native event before it reaches
+  // window, where the Create VM form listens for Escape to close (and clear) the whole form.
+  const onListKeyDown = (e: React.KeyboardEvent) => {
+    if (e.key !== 'Escape' || !isOpen) return;
+    e.preventDefault();
+    e.stopPropagation();
+    setIsOpen(false);
+    triggerRef.current?.focus();
+  };
+
   const choose = (e: Entry) => {
     const a = availability(e);
     if (!a.ok) return;
@@ -151,12 +162,13 @@ const OsDropdown = ({ value, onSelect, node, onPickIso }: OsDropdownProps) => {
   };
 
   return (
-    <div className="relative" ref={dropdownRef}>
+    <div className="relative" ref={dropdownRef} onKeyDown={onListKeyDown}>
       <label className="block text-xs font-bold text-gray-700 uppercase mb-2 ml-1">
         Select Image
       </label>
 
       <button
+        ref={triggerRef}
         type="button"
         onClick={() => setIsOpen(!isOpen)}
         aria-expanded={isOpen}

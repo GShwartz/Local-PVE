@@ -1,7 +1,9 @@
 // LXC containers on the dashboard: the backend calls (backend/Modules/routes/lxc.py, services/lxc_pure.py).
+import { useEffect, useState } from 'react';
 import { useQuery } from '@tanstack/react-query';
 import api from '../../api';
-export { errorText, waitForTask } from '../Layout/CreateLXCModal/lxcApi';
+import { errorText as errText, getDockerDeploy, type DockerDeploy } from '../Layout/CreateLXCModal/lxcApi';
+export { errorText, waitForTask, type DockerDeploy } from '../Layout/CreateLXCModal/lxcApi';
 export { formatBytes } from '../Layout/CreateLXCModal/lxcForm';
 
 export interface Container {
@@ -147,4 +149,51 @@ export function openContainerConsole(node: string, vmid: number, name?: string) 
   const params = new URLSearchParams({ console: String(vmid), node, kind: 'lxc' });
   if (name) params.set('name', name);
   window.open(`${window.location.origin}/?${params}`, `lpve-ct-console-${node}-${vmid}`);
+}
+
+export interface DockerDeployState {
+  deploy: DockerDeploy | null | undefined;   // undefined while loading, null when there is none (or not ours)
+  lines: { seq: number; text: string }[];
+  error: string | null;
+}
+
+/** The container's Dockerfile deploy (Create LXC → Docker app), followed while it runs. Lines are fetched
+ *  incrementally (?since=) and the last 2000 kept. */
+export function useDockerDeploy(node: string, vmid: number): DockerDeployState {
+  const [state, setState] = useState<DockerDeployState>({ deploy: undefined, lines: [], error: null });
+  useEffect(() => {
+    let stopped = false;
+    let timer: ReturnType<typeof setTimeout> | undefined;
+    let since = 0;
+    let id: string | null = null;
+    let lines: DockerDeployState['lines'] = [];
+    const tick = async () => {
+      try {
+        const d = await getDockerDeploy(node, vmid, since);
+        if (stopped) return;
+        if (!d) {
+          setState({ deploy: null, lines: [], error: null });
+          return;
+        }
+        if (d.id !== id) {   // a newer deploy for this container: start its log over
+          id = d.id;
+          lines = [];
+        }
+        lines = [...lines, ...d.lines].slice(-2000);
+        since = d.last_seq;
+        setState({ deploy: d, lines, error: null });
+        if (d.status === 'running') timer = setTimeout(tick, 2500);
+      } catch (e) {
+        if (stopped) return;
+        setState((old) => ({ ...old, error: errText(e) }));
+        timer = setTimeout(tick, 5000);
+      }
+    };
+    void tick();
+    return () => {
+      stopped = true;
+      clearTimeout(timer);
+    };
+  }, [node, vmid]);
+  return state;
 }

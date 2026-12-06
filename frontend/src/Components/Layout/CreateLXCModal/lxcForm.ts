@@ -20,6 +20,24 @@ export interface LxcNicState {
   firewall: boolean;
 }
 
+export type DockerRuntime = 'docker' | 'podman';
+export type RestartPolicy = 'no' | 'always' | 'unless-stopped' | 'on-failure';
+export interface DockerPortState { key: number; host: string; container: string; proto: 'tcp' | 'udp' }
+export interface DockerEnvState { key: number; name: string; value: string }
+
+/** "Deploy a Dockerfile" (backend: services/lxc_docker_pure.py checks it all again). */
+export interface DockerState {
+  enabled: boolean;
+  runtime: DockerRuntime;
+  dockerfile: string;
+  fileName: string;     // set when the Dockerfile came from an upload
+  name: string;         // container name inside the LXC
+  image: string;        // '' = lpve/<name>:latest
+  restart: RestartPolicy;
+  ports: DockerPortState[];
+  env: DockerEnvState[];
+}
+
 export interface LxcFormState {
   hostname: string;
   count: number;
@@ -40,6 +58,7 @@ export interface LxcFormState {
   searchdomain: string;
   start: boolean;
   onboot: boolean;
+  docker: DockerState;
 }
 
 /** Same limits as the backend's LIMITS. */
@@ -52,6 +71,34 @@ export const HOSTNAME_PATTERN = '[A-Za-z0-9](?:[A-Za-z0-9\\-]{0,61}[A-Za-z0-9])?
 const HOSTNAME = new RegExp(`^${HOSTNAME_PATTERN}$`);
 const DOMAIN = /^(?=.{1,253}$)[A-Za-z0-9](?:[A-Za-z0-9-]{0,61}[A-Za-z0-9])?(?:\.[A-Za-z0-9](?:[A-Za-z0-9-]{0,61}[A-Za-z0-9])?)*$/;
 
+export const DOCKER_LIMITS = { dockerfileBytes: 64 * 1024, ports: 20, env: 50, envValue: 4096 } as const;
+export const DOCKER_NAME_PATTERN = '[A-Za-z0-9][A-Za-z0-9_.\\-]{0,62}';
+const DOCKER_NAME = new RegExp(`^${DOCKER_NAME_PATTERN}$`);
+const COMPONENT = '[a-z0-9]+(?:(?:[._]|__|-+)[a-z0-9]+)*';
+const IMAGE = new RegExp(`^${COMPONENT}(?:/${COMPONENT})*(?::[A-Za-z0-9_][A-Za-z0-9_.-]{0,127})?$`);
+const ENV_NAME = /^[A-Za-z_][A-Za-z0-9_]{0,127}$/;
+const FROM_LINE = /^\s*FROM\s+\S/im;
+
+/** The package family a template's file name implies, as the backend's template_family: only templates with an
+ *  SSH server can take a Dockerfile. */
+export const dockerTemplateProblem = (volid: string): string | undefined => {
+  if (!volid) return undefined;
+  const os = (volid.split('/').pop() ?? '').split(/[-_]/)[0].toLowerCase();
+  if (['debian', 'ubuntu', 'rockylinux', 'almalinux', 'centos', 'fedora'].includes(os)) return undefined;
+  if (os === 'alpine') return "Alpine has no SSH server, so Local-PVE can't get in to deploy. Pick a Debian or Ubuntu template.";
+  return 'Deploying a Dockerfile needs a Debian, Ubuntu, Rocky Linux, AlmaLinux, CentOS Stream or Fedora template.';
+};
+
+export const defaultImage = (name: string) => `lpve/${(name || 'app').toLowerCase().replace(/[._]/g, '-')}:latest`;
+
+let dockerKey = 0;
+export const newPort = (): DockerPortState => ({ key: ++dockerKey, host: '', container: '', proto: 'tcp' });
+export const newEnv = (): DockerEnvState => ({ key: ++dockerKey, name: '', value: '' });
+export const initialDocker = (): DockerState => ({
+  enabled: false, runtime: 'docker', dockerfile: '', fileName: '', name: 'app', image: '', restart: 'unless-stopped',
+  ports: [], env: [],
+});
+
 let nicKey = 0;
 export const newNic = (bridge = 'vmbr0'): LxcNicState => ({
   key: ++nicKey, bridge, ipv4: 'dhcp', ipv4Cidr: '', gateway: '', ipv6: 'auto', ipv6Cidr: '', gateway6: '', vlan: '', firewall: true,
@@ -60,7 +107,7 @@ export const newNic = (bridge = 'vmbr0'): LxcNicState => ({
 export const initialLxcState = (node: string): LxcFormState => ({
   hostname: '', count: 1, node, template: '', cores: 1, memory: 512, swap: 512, storage: '', diskSize: 8,
   nics: [newNic()], unprivileged: true, nesting: true, keyctl: false, password: '', sshKeys: '',
-  nameserver: '', searchdomain: '', start: true, onboot: false,
+  nameserver: '', searchdomain: '', start: true, onboot: false, docker: initialDocker(),
 });
 
 /** The hostnames the form will create: base, or base-1 … base-N. */
@@ -125,6 +172,53 @@ export const ipv6Problem = (cidr: string, gw: string): { cidr?: string; gw?: str
 
 export type NicProblems = Partial<Record<'bridge' | 'ipv4Cidr' | 'gateway' | 'ipv6Cidr' | 'gateway6' | 'vlan', string>>;
 
+export type PortProblems = Partial<Record<'host' | 'container', string>>;
+export type EnvProblems = Partial<Record<'name' | 'value', string>>;
+export interface DockerProblems {
+  template?: string;
+  dockerfile?: string;
+  name?: string;
+  image?: string;
+  ports: PortProblems[];
+  env: EnvProblems[];
+}
+
+const portNumber = (v: string) => /^\d{1,5}$/.test(v.trim()) && +v >= 1 && +v <= 65535;
+
+export const dockerProblems = (s: LxcFormState): DockerProblems => {
+  const d = s.docker;
+  const p: DockerProblems = { ports: [], env: [] };
+  if (!d.enabled) return p;
+  p.template = dockerTemplateProblem(s.template);
+  const bytes = new TextEncoder().encode(d.dockerfile).length;
+  if (!d.dockerfile.trim()) p.dockerfile = 'Paste a Dockerfile or upload one.';
+  else if (bytes > DOCKER_LIMITS.dockerfileBytes) p.dockerfile = `Larger than ${DOCKER_LIMITS.dockerfileBytes / 1024} KB.`;
+  else if (!FROM_LINE.test(d.dockerfile)) p.dockerfile = 'A Dockerfile needs a FROM line (the image it starts from).';
+  if (!DOCKER_NAME.test(d.name)) p.name = "Letters, digits, '.', '_' and '-' (starting with a letter or digit).";
+  if (d.image.trim() && (d.image.trim().length > 200 || !IMAGE.test(d.image.trim()))) {
+    p.image = "Lower-case letters, digits, '.', '_', '-' and '/', with an optional :tag, e.g. myapp:1.0.";
+  }
+  const seen = new Set<string>();
+  d.ports.forEach((port, i) => {
+    const pp: PortProblems = {};
+    if (!portNumber(port.host)) pp.host = 'From 1 to 65535.';
+    else if (seen.has(`${+port.host}/${port.proto}`)) pp.host = `${+port.host}/${port.proto} is published twice.`;
+    if (!portNumber(port.container)) pp.container = 'From 1 to 65535.';
+    if (portNumber(port.host)) seen.add(`${+port.host}/${port.proto}`);
+    p.ports[i] = pp;
+  });
+  const names = new Set<string>();
+  d.env.forEach((e, i) => {
+    const ep: EnvProblems = {};
+    if (!ENV_NAME.test(e.name)) ep.name = "Letters, digits and '_', not starting with a digit.";
+    else if (names.has(e.name)) ep.name = `${e.name} is set twice.`;
+    names.add(e.name);
+    if (e.value.length > DOCKER_LIMITS.envValue || /[\r\n\0]/.test(e.value)) ep.value = `One line, at most ${DOCKER_LIMITS.envValue} characters.`;
+    p.env[i] = ep;
+  });
+  return p;
+};
+
 export interface LxcProblems {
   hostname?: string;
   count?: string;
@@ -136,12 +230,13 @@ export interface LxcProblems {
   searchdomain?: string;
   keyctl?: string;
   nics: NicProblems[];
+  docker: DockerProblems;
 }
 
 export const sshKeyLines = (text: string) => text.split('\n').map((k) => k.trim()).filter(Boolean);
 
 export const lxcProblems = (s: LxcFormState): LxcProblems => {
-  const p: LxcProblems = { nics: [] };
+  const p: LxcProblems = { nics: [], docker: dockerProblems(s) };
   const longest = s.count > 1 ? `${s.hostname}-${s.count}` : s.hostname;
   if (!s.hostname) p.hostname = 'Give the container a hostname.';
   else if (!HOSTNAME.test(s.hostname)) p.hostname = "Letters, digits and '-' (not first or last), no dots.";
@@ -187,8 +282,24 @@ export const lxcProblems = (s: LxcFormState): LxcProblems => {
   return p;
 };
 
+const anyKeys = (list: object[]) => list.some((x) => Object.values(x).some(Boolean));
+
+export const hasDockerProblems = (d: DockerProblems) =>
+  !!(d.template || d.dockerfile || d.name || d.image) || anyKeys(d.ports) || anyKeys(d.env);
+
 export const hasProblems = (p: LxcProblems) =>
-  Object.entries(p).some(([k, v]) => (k === 'nics' ? (v as NicProblems[]).some((n) => Object.keys(n).length > 0) : !!v));
+  Object.entries(p).some(([k, v]) => {
+    if (k === 'nics') return anyKeys(v as NicProblems[]);
+    if (k === 'docker') return hasDockerProblems(v as DockerProblems);
+    return !!v;
+  });
+
+/** What the container gets when a Dockerfile is deployed (the backend forces the same): nesting and a start right
+ *  away. keyctl stays the user's (Proxmox lets only root@pam set it). */
+export const effectiveSecurity = (s: LxcFormState) =>
+  s.docker.enabled
+    ? { nesting: true, keyctl: s.unprivileged && s.keyctl, start: true }
+    : { nesting: s.nesting, keyctl: s.unprivileged && s.keyctl, start: s.start };
 
 // ── Request bodies ──
 
@@ -213,6 +324,11 @@ export interface LxcCreateBody {
   searchdomain?: string;
   start: boolean;
   onboot: boolean;
+  docker?: {
+    runtime: DockerRuntime; dockerfile: string; name: string; image?: string; restart: RestartPolicy;
+    ports: { host: number; container: number; proto: 'tcp' | 'udp' }[];
+    env: { key: string; value: string }[];
+  };
 }
 
 /** One request body per container (the backend creates one per call). */
@@ -227,12 +343,21 @@ export const toBodies = (s: LxcFormState): LxcCreateBody[] => {
       ipv6: n.ipv6, ...(n.ipv6 === 'static' ? { ipv6_cidr: n.ipv6Cidr.trim(), ...(n.gateway6.trim() ? { gateway6: n.gateway6.trim() } : {}) } : {}),
       ...(n.vlan.trim() ? { vlan: Number(n.vlan) } : {}),
     })),
-    unprivileged: s.unprivileged, nesting: s.nesting, keyctl: s.unprivileged && s.keyctl,
+    unprivileged: s.unprivileged, ...effectiveSecurity(s),
     ...(s.password ? { password: s.password } : {}),
     ...(keys.length ? { ssh_keys: keys.join('\n') } : {}),
     ...(dns ? { nameserver: dns } : {}),
     ...(s.searchdomain.trim() ? { searchdomain: s.searchdomain.trim() } : {}),
-    start: s.start, onboot: s.onboot,
+    onboot: s.onboot,
+    ...(s.docker.enabled ? {
+      docker: {
+        runtime: s.docker.runtime, dockerfile: s.docker.dockerfile, name: s.docker.name,
+        ...(s.docker.image.trim() ? { image: s.docker.image.trim() } : {}),
+        restart: s.docker.restart,
+        ports: s.docker.ports.map((p) => ({ host: Number(p.host), container: Number(p.container), proto: p.proto })),
+        env: s.docker.env.map((e) => ({ key: e.name, value: e.value })),
+      },
+    } : {}),
   };
   return hostnames(s).map((hostname) => ({ hostname, ...common }));
 };

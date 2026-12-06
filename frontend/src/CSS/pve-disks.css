@@ -1,0 +1,66 @@
+/* PVE Management → Disks (Components/PveAdmin/Node/DisksView.tsx + disks/*). Prefix lp-pdk-. Shared pieces
+   come from pve-admin.css (lp-pa-*); colours from the palette variables and light-dark() pairs only. */
+
+.lp-pdk-panel { margin-block-start: 0.75rem; }
+
+.lp-pdk-dev { display: flex; flex-direction: column; gap: 0.125rem; min-inline-size: 0; }
+.lp-pdk-part { flex-direction: row; padding-inline-start: 0.75rem; font-weight: 500; color: var(--lp-gray-700); }
+.lp-pdk-part > span[aria-hidden] { color: var(--lp-gray-400); }
+.lp-pdk-sub { font-size: 0.6875rem; font-weight: 400; color: var(--lp-gray-500); overflow-wrap: anywhere; }
+.lp-pdk-usage { display: inline-flex; flex-wrap: wrap; align-items: center; gap: 0.25rem 0.375rem; }
+.lp-pdk-wrap { overflow-wrap: anywhere; }
+.lp-pdk-code {
+  font: 0.75rem ui-monospace, SFMono-Regular, Menlo, monospace;
+  padding: 0.0625rem 0.25rem;
+  border-radius: 0.25rem;
+  background: var(--lp-gray-100);
+  color: var(--lp-gray-900);
+}
+
+/* Row actions wrap instead of pushing the table sideways. */
+.lp-pdk-actions { display: inline-flex; flex-wrap: wrap; justify-content: flex-end; gap: 0.25rem; }
+.lp-pdk-disks .lp-pa-row-actions,
+.lp-pa-section .lp-pa-row-actions:has(.lp-pdk-actions) { white-space: normal; }
+
+/* The disk table drops its less important columns as its own width shrinks (the stacked layout below 600 px
+   shows everything again with labels). Columns: 1 device, 2 type, 3 usage, 4 size, 5 GPT, 6 S.M.A.R.T., 7 actions. */
+@container fittable (600px <= width < 900px) {
+  .lp-pdk-disks :is(th, td):nth-child(5) { display: none; }
+}
+@container fittable (600px <= width < 760px) {
+  .lp-pdk-disks :is(th, td):nth-child(2) { display: none; }
+}
+
+/* Field errors: shown while the field before them is :user-invalid. */
+.lp-pdk-err { display: none; font-size: 0.6875rem; color: var(--lp-pa-red, light-dark(#b91c1c, #ff8f8f)); }
+:is(input, select):user-invalid ~ .lp-pdk-err { display: block; }
+
+.lp-pdk-wait { display: flex; align-items: center; gap: 0.375rem; min-block-size: 1.25rem; font-size: 0.75rem; color: var(--lp-gray-600); }
+.lp-pdk-wait:empty { min-block-size: 0; }
+
+.lp-pdk-devices {
+  display: grid;
+  gap: 0.375rem;
+  padding: 0.625rem 0.75rem;
+  border: 1px solid var(--lp-gray-200);
+  border-radius: 0.5rem;
+}
+.lp-pdk-devices legend { padding-inline: 0.25rem; }
+
+.lp-pdk-smart { max-block-size: 26rem; overflow: auto; }
+
+/* Volume tables (LVM, thin pools, directories, ZFS): usage bars stack their text under the bar, so the
+   tables fit without scrolling sideways. */
+.lp-pdk-vol .lp-pa-usage { flex-wrap: wrap; row-gap: 0.125rem; min-inline-size: 6.5rem; }
+.lp-pdk-vol .lp-pa-meter { flex-basis: 100%; }
+.lp-pdk-vol .lp-pa-usage-text { white-space: normal; }
+.lp-pdk-vol .lp-pa-row-actions { white-space: normal; }
+/* Between the stacked layout (< 600 px) and full width, drop the least important columns. */
+@container fittable (600px <= width < 800px) {
+  .lp-pdk-vol-lvm :is(th, td):is(:nth-child(4), :nth-child(6)) { display: none; }       /* free, volumes */
+  .lp-pdk-vol-lvmthin :is(th, td):nth-child(5) { display: none; }                       /* metadata */
+  .lp-pdk-vol-zfs :is(th, td):nth-child(4) { display: none; }                           /* free */
+}
+@container fittable (600px <= width < 960px) {
+  .lp-pdk-vol-zfs :is(th, td):is(:nth-child(5), :nth-child(6)) { display: none; }       /* fragmentation, dedup */
+}

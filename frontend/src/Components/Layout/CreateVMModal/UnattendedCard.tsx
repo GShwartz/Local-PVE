@@ -5,6 +5,7 @@ import { useId, useState } from 'react';
 import { Eye, EyeOff, Info, Wand2 } from 'lucide-react';
 import { InstallersInfo, IsoOsInfo } from '../../../types';
 import { INSTALLER_LABEL } from './isoCatalog';
+import { SSH_KEY, windowsComputerName, windowsMinDiskGb } from './vmFormRules';
 
 export interface UnattendedState {
   enabled: boolean;
@@ -30,7 +31,7 @@ export const initialUnattended = (): UnattendedState => ({
 
 export const LINUX_USER = /^[a-z_][a-z0-9_-]{0,31}$/;
 const WIN_USER = /^[A-Za-z0-9][A-Za-z0-9._-]{0,19}$/;
-export const SSH_KEY = /^(ssh-(rsa|ed25519|dss)|ecdsa-sha2-nistp(256|384|521)|sk-(ssh-ed25519|ecdsa-sha2-nistp256)@openssh\.com) [A-Za-z0-9+/]+={0,3}( [A-Za-z0-9 ._@:+=-]{0,200})?$/;
+export { SSH_KEY };
 
 /** Problems that block Deploy (the backend checks the same rules again). */
 export const unattendedProblems = (ua: UnattendedState, os: IsoOsInfo | null | undefined): Record<string, string> => {
@@ -90,12 +91,14 @@ interface UnattendedCardProps {
   uefi: boolean;
   diskController: string;
   nodeHasVirtio: boolean;
+  /** Boot disk size (GB): Windows Setup has a minimum. */
+  diskSizeGb: number;
 }
 
 const input = 'w-full border rounded-lg px-3 py-2 text-sm text-gray-800 bg-white focus:outline-none focus:ring-4 focus:ring-blue-500/10 focus:border-blue-500 border-gray-200';
 const lbl = 'block text-[11px] font-bold text-gray-600 uppercase tracking-wide mb-1';
 
-const UnattendedCard = ({ os, checking, installers, ua, setUa, vmName, instanceCount, uefi, diskController, nodeHasVirtio }: UnattendedCardProps) => {
+const UnattendedCard = ({ os, checking, installers, ua, setUa, vmName, instanceCount, uefi, diskController, nodeHasVirtio, diskSizeGb }: UnattendedCardProps) => {
   const id = useId();
   const [showPw, setShowPw] = useState(false);
 
@@ -116,7 +119,12 @@ const UnattendedCard = ({ os, checking, installers, ua, setUa, vmName, instanceC
   const seedBlocked = info?.delivery === 'seed_iso' && installers && !installers.seed_iso_available;
   const virtioWarn = windows && ['VirtIO SCSI', 'VirtIO Block'].includes(diskController) && !nodeHasVirtio;
   const host = hostnameOf(vmName) || 'from-the-vm-name';
-  const hostShown = windows ? host.slice(0, 15).toUpperCase() : host;
+  // The backend names each VM's host from its own VM name (base-1, base-2, …); Windows keeps 15 characters + "-N".
+  const hostFor = (n?: number) => {
+    const h = n ? `${host}-${n}` : host;
+    return windows ? windowsComputerName(h) : h;
+  };
+  const minDisk = windows ? windowsMinDiskGb(os.key) : 0;
   // Errors show once a field has something in it; empty required fields only hold back Deploy (see the hint).
   const filled = (k: string) => !!String((ua as unknown as Record<string, unknown>)[k] ?? '').trim();
   const shownErr = (k: string) => (filled(k) ? errors[k] : undefined);
@@ -168,6 +176,9 @@ const UnattendedCard = ({ os, checking, installers, ua, setUa, vmName, instanceC
           {virtioWarn && (
             <p className="text-[11px] font-bold text-amber-800" role="alert">There is no virtio-win ISO on the node, so Windows Setup won't see a VirtIO disk. Choose SATA under Storage, or upload virtio-win.iso.</p>
           )}
+          {windows && diskSizeGb < minDisk && (
+            <p className="text-[11px] font-bold text-amber-800" role="alert" data-testid="unattended-disk-small">Windows Setup needs at least {minDisk} GB; the boot disk is {diskSizeGb} GB. Choose a bigger size under Storage.</p>
+          )}
           {windows && uefi && (
             <p className="text-[11px] text-gray-600">UEFI: Local-PVE presses Space a few times right after start to answer “Press any key to boot from CD”.</p>
           )}
@@ -181,7 +192,7 @@ const UnattendedCard = ({ os, checking, installers, ua, setUa, vmName, instanceC
             <div>
               <span className={lbl}>Host name</span>
               <p className="text-sm font-mono text-gray-800 py-2" data-testid="unattended-hostname">
-                {instanceCount > 1 ? `${hostShown}-1 … ${hostShown}-${instanceCount}` : hostShown}
+                {instanceCount > 1 ? `${hostFor(1)} … ${hostFor(instanceCount)}` : hostFor()}
               </p>
             </div>
             <div>

@@ -38,6 +38,9 @@ export const useVMFormState = (node: string) => {
   const [isoFile, setIsoFile] = useState<File | null>(null);
   /** ISO already on the node, as a Proxmox volid (e.g. local:iso/x.iso). Mutually exclusive with isoFile. */
   const [isoVolid, setIsoVolid] = useState('');
+  /** ISO mode: upload a file from this computer (true) or pick one on the node (false). Kept here, not in
+   *  OsSourceSection, so it matches isoFile when the form is reopened with its values kept. */
+  const [isoUploadNew, setIsoUploadNew] = useState(false);
   const [cpus, setCpus] = useState(1);
   const [ram, setRam] = useState(2048);
   const [useUEFI, setUseUEFI] = useState(false);
@@ -79,6 +82,7 @@ export const useVMFormState = (node: string) => {
     setIsoMode('qcow2');
     setIsoFile(null);
     setIsoVolid('');
+    setIsoUploadNew(false);
     setCpus(1);
     setRam(2048);
     setUseUEFI(false);
@@ -105,6 +109,7 @@ export const useVMFormState = (node: string) => {
     state: {
       vmName, setVmName, instanceCount, setInstanceCount, osVersion, setOsVersion,
       selectedNode, setSelectedNode, isoMode, setIsoMode, isoFile, setIsoFile, isoVolid, setIsoVolid,
+      isoUploadNew, setIsoUploadNew,
       cpus, setCpus, ram, setRam, useUEFI, setUseUEFI, serialPort, setSerialPort,
       diskController, setDiskController, diskSizeGb, setDiskSizeGb, extraDisks, setExtraDisks,
       nics, setNics, powerOn, setPowerOn, password, setPassword, isPasswordValid, setIsPasswordValid,

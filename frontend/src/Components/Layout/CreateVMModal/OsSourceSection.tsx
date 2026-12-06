@@ -20,6 +20,9 @@ interface OsSourceSectionProps {
   /** Selected ISO on the node (volid), or '' when uploading a file instead. */
   isoVolid: string;
   setIsoVolid: (volid: string) => void;
+  /** Upload a file from this computer (true) or pick an ISO on the node (false). */
+  uploadNew: boolean;
+  setUploadNew: (v: boolean) => void;
   node: string;
   /** Unattended install (ISO mode) */
   ua: UnattendedState;
@@ -28,6 +31,7 @@ interface OsSourceSectionProps {
   instanceCount: number;
   uefi: boolean;
   diskController: string;
+  diskSizeGb: number;
   /** What the OS catalog makes of the chosen ISO (null: none chosen / unknown yet). */
   onIsoOsChange?: (os: IsoOsInfo | null) => void;
 }
@@ -35,6 +39,9 @@ interface OsSourceSectionProps {
 const fieldBase = 'w-full border rounded-xl px-4 py-2.5 text-sm text-gray-800 bg-white focus:outline-none focus:ring-4 focus:ring-blue-500/10 focus:border-blue-500 transition-all border-gray-200 shadow-sm';
 const cardCls = 'bg-white rounded-2xl border border-gray-200 p-5 space-y-4 shadow-sm hover:shadow-md transition-shadow duration-300';
 const cardTitle = 'text-[12px] font-bold text-red-800 uppercase tracking-widest mb-2 flex items-center gap-2';
+
+/** Same rule as the backend upload route: no spaces, commas, semicolons, '=' or path characters. */
+const VALID_ISO_NAME = /^[^,;=\s/\\:]+\.iso$/i;
 
 const OsSourceSection = ({
   isoMode,
@@ -47,6 +54,8 @@ const OsSourceSection = ({
   isoFileRef,
   isoVolid,
   setIsoVolid,
+  uploadNew,
+  setUploadNew,
   node,
   ua,
   setUa,
@@ -54,9 +63,9 @@ const OsSourceSection = ({
   instanceCount,
   uefi,
   diskController,
+  diskSizeGb,
   onIsoOsChange,
 }: OsSourceSectionProps) => {
-  const [uploadNew, setUploadNew] = useState(false);
   const [isDragging, setIsDragging] = useState(false);
   // Also read in cloud mode: the OS list offers OSes that are on the node only as an ISO.
   const isos = useNodeIsos(node);
@@ -86,16 +95,31 @@ const OsSourceSection = ({
     setUploadNew(!uploadNew);
   };
 
-  const handleDrop = (e: React.DragEvent<HTMLButtonElement>) => {
-    e.preventDefault();
-    setIsDragging(false);
-    const file = e.dataTransfer.files?.[0];
-    if (!file) return;
+  /** A file picked or dropped for upload: the same checks as the folder scan. */
+  const acceptFile = (file: File) => {
     if (!file.name.toLowerCase().endsWith('.iso')) {
       addAlert(`"${file.name}" is not an .iso file`, 'error');
       return;
     }
+    const onNode = isos.data?.find(i => i.name === file.name);
+    if (onNode) {
+      // Already on the node: use that copy instead of uploading it again.
+      pickNodeIso(onNode.volid);
+      addAlert(`${file.name} is already on the node (${onNode.storage}); using that copy.`, 'info');
+      return;
+    }
+    if (!VALID_ISO_NAME.test(file.name)) {
+      addAlert(`Rename "${file.name}" first: no spaces, commas, semicolons or "=" are allowed in the file name.`, 'error');
+      return;
+    }
     setIsoFile(file);
+  };
+
+  const handleDrop = (e: React.DragEvent<HTMLButtonElement>) => {
+    e.preventDefault();
+    setIsDragging(false);
+    const file = e.dataTransfer.files?.[0];
+    if (file) acceptFile(file);
   };
 
   // Folder scan results: a file that is already on the node is selected there instead of uploaded again.
@@ -211,6 +235,7 @@ const OsSourceSection = ({
               instanceCount={instanceCount}
               uefi={uefi}
               diskController={diskController}
+              diskSizeGb={diskSizeGb}
               nodeHasVirtio={nodeHasVirtio}
             />
           )}
@@ -220,7 +245,11 @@ const OsSourceSection = ({
             type="file"
             accept=".iso,application/x-cd-image"
             className="hidden"
-            onChange={(e) => setIsoFile(e.target.files?.[0] ?? null)}
+            onChange={(e) => {
+              const file = e.target.files?.[0];
+              e.target.value = ''; // so picking the same file again (after clearing it) still fires
+              if (file) acceptFile(file);
+            }}
           />
         </div>
       )}

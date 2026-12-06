@@ -34,7 +34,7 @@ Local-PVE is a web app for running a small Proxmox VE environment and the machin
 
 - [Dashboard](Dashboard.md): the VM table, row actions, bulk actions, search, the expanded row and its cards.
 - [Create a VM](Create-VM.md): from a cloud image, from an ISO, unattended installs, Cloud-Init.
-- [Create an LXC container](Create-LXC.md): from a container template; the template catalog, network, login.
+- [Create an LXC container](Create-LXC.md): from a container template; the template catalog, network, login, and an optional Dockerfile to deploy.
 - [Containers](Containers.md): the containers table on the dashboard, power actions, snapshots, console.
 - [Console](Console.md): the VM's screen in a browser tab, power controls.
 - [Snapshots, disks and networking](Snapshots-Disks-and-Networking.md): the VM's own cards.
@@ -50,6 +50,7 @@ Local-PVE is a web app for running a small Proxmox VE environment and the machin
 **Administration**
 
 - [Users and roles](Users-and-Roles.md): Proxmox users, roles, local agent accounts, sign-in during a Proxmox outage.
+- [Datacenter and PVE Management](PVE-Management.md): storage, backup jobs, ACME certificates, Proxmox permissions; a node's updates, network, storages, disks, Ceph and task history.
 - [Settings](Settings.md): appearance, the database page, agent defaults.
 - [Audit log](Audit-Log.md): who did what and when.
 

@@ -1,6 +1,6 @@
-import { useId, useRef, useState, type FormEvent } from 'react';
+import { useEffect, useId, useRef, useState, type FormEvent } from 'react';
 import { useQueryClient } from '@tanstack/react-query';
-import { Camera, History, Trash2 } from 'lucide-react';
+import { Camera, History, Loader2, Trash2 } from 'lucide-react';
 import { FiRotateCcw, FiTrash2 } from 'react-icons/fi';
 import ExpandedCards, { type ExpandedCard } from '../TableComponents/ExpandedRow/Cards/ExpandedCards';
 import ConfirmActionDialog from '../TableComponents/ActionButtons/ConfirmActionDialog';
@@ -8,7 +8,8 @@ import { CardButton, CardHead, ErrorNote, HelpList, HelpP, InfoLine, Loading, Re
 import { useAccess } from '../../access';
 import {
   containersKey, createSnapshot, deleteSnapshot, errorText, formatBytes, formatUptime, revertSnapshot,
-  snapshotsKey, useContainerDetails, useContainerSnapshots, waitForTask, type Container, type ContainerNet,
+  snapshotsKey, useContainerDetails, useContainerSnapshots, useDockerDeploy, waitForTask, type Container, type ContainerNet,
+  type DockerDeployState,
 } from './containersApi';
 
 export const CT_CARD_ORDER_KEY = 'ct-card-order';
@@ -233,12 +234,87 @@ const SnapshotsCard = ({ ct, node, addAlert }: CardProps) => {
  * A container row's cards, through the shared ExpandedCards (drag / menu re-ordering, widths, first-line height)
  * with their own saved arrangement (CT_CARD_ORDER_KEY). Every role sees them; Snapshots acts with ct.snapshots.
  */
+const DEPLOY_STATE: Record<string, { text: string; tone: string }> = {
+  running: { text: 'Deploying', tone: 'busy' },
+  ok: { text: 'Running', tone: 'ok' },
+  failed: { text: 'Failed', tone: 'bad' },
+  cancelled: { text: 'Cancelled', tone: 'bad' },
+};
+
+/** Docker app: the Dockerfile deploy started from Create LXC, with its log (read-only; shown only when there is one). */
+const DockerAppCard = ({ state }: { state: DockerDeployState }) => {
+  const titleId = useId();
+  const logRef = useRef<HTMLPreElement>(null);
+  const stick = useRef(true);
+  const d = state.deploy;
+  useEffect(() => {
+    const el = logRef.current;
+    if (el && stick.current) el.scrollTop = el.scrollHeight;
+  }, [state.lines.length]);
+  if (!d) return null;
+  const st = DEPLOY_STATE[d.status] ?? { text: d.status, tone: '' };
+  const started = new Date(d.started_at);
+  return (
+    <section aria-labelledby={titleId} className="w-full text-left">
+      <CardHead id={titleId} title="Docker app"
+        help={<HelpList items={[
+          'The Dockerfile deployed when this container was created: Local-PVE signed in over SSH once, installed the runtime, built the image and started it.',
+          'The backend keeps this for 6 hours, and not across its restarts. Manage the app inside the container afterwards (docker or podman).',
+        ]} />} />
+      <p className="lp-ct-deploy" data-tone={st.tone} role="status">
+        {d.status === 'running' && <Loader2 size={14} className="animate-spin" aria-hidden="true" />}
+        <strong>{st.text}</strong>
+        {d.status === 'running' && <span>{d.step_label}…</span>}
+      </p>
+      {d.error && <ErrorNote>{d.error}</ErrorNote>}
+      <dl className="lp-ag-info">
+        <InfoLine label="Runtime">{d.runtime_label}</InfoLine>
+        <InfoLine label="App">{d.name} <span className="font-mono text-xs">({d.image})</span></InfoLine>
+        {d.ports.length > 0 && (
+          <InfoLine label="Ports">
+            <ul className="lp-ct-ports">
+              {d.ports.map((p) => {
+                const [host, rest] = p.split(':');
+                const tcp = rest?.endsWith('/tcp');
+                return (
+                  <li key={p}>
+                    {d.ip && tcp && d.status === 'ok'
+                      ? <a href={`http://${d.ip}:${host}`} target="_blank" rel="noreferrer" className="text-blue-700 underline">{d.ip}:{host}</a>
+                      : <span className="font-mono text-xs">{host}</span>}
+                    {' → '}{rest}
+                  </li>
+                );
+              })}
+            </ul>
+          </InfoLine>
+        )}
+        <InfoLine label="Restart">{d.restart}</InfoLine>
+        <InfoLine label="Started">
+          <time dateTime={d.started_at}>{started.toLocaleString()}</time>{d.requested_by ? ` by ${d.requested_by}` : ''}
+        </InfoLine>
+      </dl>
+      {state.error && <ErrorNote>{state.error}</ErrorNote>}
+      {state.lines.length > 0 && (
+        <pre ref={logRef} className="lp-ct-log" tabIndex={0} aria-label="Deploy log"
+          onScroll={(e) => {
+            const el = e.currentTarget;
+            stick.current = el.scrollHeight - el.scrollTop - el.clientHeight < 24;
+          }}>
+          {state.lines.map((l) => l.text).join('\n')}
+        </pre>
+      )}
+    </section>
+  );
+};
+
 const ContainerExpandedRow = ({ ct, node, addAlert, colSpan }: CardProps & { colSpan: number }) => {
   const p = { ct, node, addAlert };
+  const deploy = useDockerDeploy(node, ct.vmid);
   const cards: ExpandedCard[] = [
     { id: 'summary', title: 'Summary', content: <SummaryCard {...p} /> },
     { id: 'network', title: 'Network', content: <NetworkCard {...p} /> },
     { id: 'snapshots', title: 'Snapshots', minWidth: 340, visible: !ct.template, content: <SnapshotsCard {...p} /> },
+    { id: 'docker', title: 'Docker app', minWidth: 340, visible: !!deploy.deploy, content: <DockerAppCard state={deploy} /> },
   ];
   return (
     <tr className="lp-ctexp">

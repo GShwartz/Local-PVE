@@ -275,6 +275,12 @@ from Modules.routes.integrations import router as integrations_router
 app.include_router(integrations_router)  # Integrations → Portainer tools host (bootstrap.sh over SSH or an agent)
 from Modules.routes.lxc import router as lxc_router
 app.include_router(lxc_router)  # Create LXC Container: templates, catalog download, create
+# Datacenter / PVE Management (sidebar drop-downs, 2026-12-06): all under /pve/* (writes admin-only, see permissions_pure)
+from Modules.routes import (pve_overview, pve_datacenter, pve_acme, pve_access, pve_updates, pve_network,
+                            pve_storage, pve_disks, pve_ceph, pve_tasks)
+for _pve_mod in (pve_overview, pve_datacenter, pve_acme, pve_access, pve_updates, pve_network,
+                 pve_storage, pve_disks, pve_ceph, pve_tasks):
+    app.include_router(_pve_mod.router)
 # app.include_router(console_ws_router)
 
 # Dependency providers
@@ -848,6 +854,19 @@ async def list_cloud_images(
 ):
     """Cloud images the form offers, whether each is staged on the node, and whether custom scripts work."""
     return await run_in_threadpool(svc.list_cloud_images, node, csrf_token, ticket)
+
+
+@app.post("/vm/{node}/check")
+async def check_create_vm(
+    node: str,
+    vm_create: VMCreateRequest,
+    csrf_token: str,
+    ticket: str,
+    svc: VMService = Depends(get_vm_service),
+):
+    """Run the create's checks without creating anything (the Create VM form calls it before it closes)."""
+    await run_in_threadpool(svc.check_create, node, vm_create, csrf_token, ticket)
+    return {"ok": True}
 
 
 @app.post("/vm/{node}")

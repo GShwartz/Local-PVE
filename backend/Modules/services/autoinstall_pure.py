@@ -118,8 +118,14 @@ def hostname_from_vm_name(name: str) -> str:
 
 
 def windows_computer_name(hostname: str) -> str:
-    """Windows NetBIOS names: at most 15 characters, not all digits."""
-    name = hostname[:15].strip("-").upper()
+    """Windows NetBIOS names: at most 15 characters, not all digits. A numbered name ('web-server-prod-3', as the
+    form names the instances of one deployment) keeps its '-N' and shortens the base, so instances stay distinct."""
+    m = re.match(r"^(.*?)(-\d{1,3})$", hostname)
+    if len(hostname) > 15 and m and m.group(1).strip("-"):
+        base, suffix = m.group(1), m.group(2)
+        name = (base[:15 - len(suffix)].rstrip("-") + suffix).strip("-").upper()
+    else:
+        name = hostname[:15].strip("-").upper()
     if not name or name.isdigit():
         name = ("VM-" + name)[:15]
     return name

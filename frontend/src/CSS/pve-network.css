@@ -1,0 +1,80 @@
+/* PVE Management → Local network (Node/NetworkView.tsx, 2026-12-06). Prefix lp-pnet-.
+   Palette variables + light-dark() pairs only (no dark: variants). */
+
+.lp-pnet-name {
+  display: inline-flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 0.25rem 0.5rem;
+}
+.lp-pnet-alt {
+  flex-basis: 100%;
+  font-size: 0.6875rem;
+  font-weight: 400;
+  color: var(--lp-gray-500);
+}
+.lp-pnet-guests { display: inline-flex; flex-wrap: wrap; gap: 0.25rem; }
+
+/* Pending changes banner. The diff sits in .lp-pa-log, which is dark in light mode and light in dark mode
+   (gray-950 inverts), so its colours flip the other way round; lines keep their +/- (not colour alone). */
+.lp-pnet-pending {
+  border: 1px solid light-dark(#fcd34d, #7a5a12);
+  background: light-dark(#fffbeb, #3a2e14);
+  color: light-dark(#78350f, #f5d9a0);
+  border-radius: 0.75rem;
+  padding: 0.75rem 1rem;
+}
+.lp-pnet-pending-head {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 0.5rem 0.75rem;
+}
+.lp-pnet-pending-head > .min-w-0 { flex: 1 1 16rem; }
+.lp-pnet-details { margin-block-start: 0.625rem; }
+.lp-pnet-details > summary {
+  cursor: pointer;
+  font-size: 0.8125rem;
+  font-weight: 600;
+  inline-size: fit-content;
+}
+.lp-pnet-details > summary:focus-visible { outline: 2px solid currentColor; outline-offset: 2px; border-radius: 0.25rem; }
+.lp-pnet-diff { margin-block-start: 0.5rem; }
+.lp-pnet-diff-add { color: light-dark(#86efac, #166534); }
+.lp-pnet-diff-del { color: light-dark(#fca5a5, #991b1b); }
+.lp-pnet-diff-hunk { color: light-dark(#93c5fd, #1e40af); }
+.lp-pnet-diff-file { color: light-dark(#a8a29e, #57534e); }
+
+/* Bridge port picker in the add/edit dialog */
+.lp-pnet-ports {
+  display: grid;
+  gap: 0.375rem;
+  min-inline-size: 0;
+  border: 0;
+  padding: 0;
+  margin: 0;
+}
+.lp-pnet-port-list {
+  display: grid;
+  gap: 0.375rem 1rem;
+  grid-template-columns: repeat(auto-fill, minmax(min(100%, 13rem), 1fr));
+  padding: 0.5rem 0.75rem;
+  border: 1px solid var(--lp-gray-200);
+  border-radius: 0.5rem;
+}
+.lp-pnet-ports[aria-invalid='true'] .lp-pnet-port-list { border-color: var(--lp-pa-red, #b91c1c); }
+.lp-pa-input[aria-invalid='true'] { border-color: var(--lp-pa-red, #b91c1c); }
+
+.lp-pnet-radios {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 0.5rem 1.25rem;
+  border: 0;
+  padding: 0;
+  margin: 0;
+}
+.lp-pnet-radios > legend { margin-block-end: 0.375rem; }
+
+@media (forced-colors: active) {
+  .lp-pnet-pending { border-color: CanvasText; }
+}

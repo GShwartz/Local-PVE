@@ -2,7 +2,7 @@ import React from 'react';
 import { Plus, Trash2 } from 'lucide-react';
 
 const CTRL_OPTIONS = ['VirtIO SCSI', 'VirtIO Block', 'SATA', 'IDE'];
-const DISK_SIZE_OPTIONS = [5, 10, 15, 20, 30, 40, 50, 60, 80, 100];
+const DISK_SIZE_OPTIONS = [5, 10, 15, 20, 30, 32, 40, 50, 60, 64, 80, 100, 128, 200, 256];
 
 interface StorageCardProps {
   diskController: string;
@@ -11,6 +11,8 @@ interface StorageCardProps {
   setDiskSizeGb: (v: number) => void;
   extraDisks: { controller: string; sizeGb: number }[];
   setExtraDisks: React.Dispatch<React.SetStateAction<{ controller: string; sizeGb: number }[]>>;
+  /** Controllers with more disks than they have slots for, e.g. "IDE (max 3)". */
+  overfull: string[];
 }
 
 const StorageCard = ({
@@ -19,7 +21,8 @@ const StorageCard = ({
   diskSizeGb,
   setDiskSizeGb,
   extraDisks,
-  setExtraDisks
+  setExtraDisks,
+  overfull,
 }: StorageCardProps) => {
   const ctrlSelect =
     'border border-gray-200 rounded-lg pl-2 pr-7 py-2 text-sm text-gray-800 bg-white focus:outline-none focus:ring-4 focus:ring-blue-500/10 focus:border-blue-500 transition-all w-full cursor-pointer appearance-none bg-[url("data:image/svg+xml;charset=UTF-8,%3Csvg%20xmlns%3D%22http%3A%2F%2Fwww.w3.org%2F2000%2Fsvg%22%20width%3D%2212%22%20height%3D%2212%22%20viewBox%3D%220%200%2024%2024%22%20fill%3D%22none%22%20stroke%3D%22%236b7280%22%20stroke-width%3D%222%22%20stroke-linecap%3D%22round%22%20stroke-linejoin%3D%22round%22%3E%3Cpolyline%20points%3D%226%209%2012%2015%2018%209%22%3E%3C%2Fpolyline%3E%3C%2Fsvg%3E")] bg-[length:10px_10px] bg-[right_6px_center] bg-no-repeat';
@@ -86,6 +89,7 @@ const StorageCard = ({
             <button
               type="button"
               onClick={() => handleRemoveDisk(idx)}
+              aria-label={`Remove disk ${idx + 2}`}
               className="text-gray-400 hover:text-red-500 transition-colors flex justify-center items-center"
             >
               <Trash2 size={14} />
@@ -93,6 +97,12 @@ const StorageCard = ({
           </div>
         ))}
       </div>
+
+      {overfull.length > 0 && (
+        <p className="text-[11px] font-bold text-red-700" role="alert" data-testid="storage-overfull">
+          Too many disks on {overfull.join(', ')}. Remove one or pick another controller (IDE keeps ide2 for the CD).
+        </p>
+      )}
 
       <button
         type="button"

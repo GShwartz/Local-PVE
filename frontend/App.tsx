@@ -20,6 +20,7 @@ import FirewallAdminView from './src/Components/Firewall/FirewallAdminView';
 import AgentsPage from './src/Components/Agents/AgentsPage';
 // Lazy: markdown-it and the pages load only when the Documentation page opens.
 const DocsPage = lazy(() => import('./src/Components/Docs/DocsPage'));
+const PveAdminRouter = lazy(() => import('./src/Components/PveAdmin/PveAdminRouter'));
 import AgentsTable from './src/Components/Agents/AgentsTable';
 import ContainersTable from './src/Components/Containers/ContainersTable';
 import DashboardViewSwitch, { useDashboardView } from './src/Components/Agents/DashboardViewSwitch';
@@ -37,7 +38,7 @@ const revokeSession = () => {
 const AUTH_KEYS = ['ticket', 'csrf_token', 'username', 'role', 'user_dir', SESSION_KEY, PERMISSIONS_KEY];
 
 // Pages that need Proxmox: hidden in an agents-only session (no Proxmox ticket).
-const PVE_PAGES: Page[] = ['firewall', 'integrations'];
+const PVE_PAGES: Page[] = ['firewall', 'integrations', 'pveadmin'];
 
 const NODE = 'pve';
 
@@ -55,6 +56,7 @@ const pageTitles: Record<Page, string> = {
   firewall:     'Firewall',
   agents:       'Agents',
   docs:         'Documentation',
+  pveadmin:     'PVE Management',
 };
 
 const fetchVMs = async (node: string): Promise<VM[]> => {
@@ -342,7 +344,7 @@ function App() {
 
             {activePage === 'dashboard' && showContainers && (
               <section className="lp-dash-section animate-fade-in-up" aria-labelledby={allView ? 'dash-cts-title' : undefined}>
-                {allView && <h2 id="dash-cts-title" className="lp-dash-heading">Containers</h2>}
+                {allView && <h2 id="dash-cts-title" className="lp-dash-heading">LXC Containers</h2>}
                 <ContainersTable node={NODE} addAlert={addAlert} />
               </section>
             )}
@@ -365,6 +367,12 @@ function App() {
             {/* Every role opens these; the pages themselves are read-only for whoever can't act. */}
             {activePage === 'firewall' && pve && (
               <FirewallAdminView addAlert={addAlert} />
+            )}
+
+            {activePage === 'pveadmin' && pve && (
+              <Suspense fallback={null}>
+                <PveAdminRouter addAlert={addAlert} />
+              </Suspense>
             )}
 
             {activePage === 'agents' && (

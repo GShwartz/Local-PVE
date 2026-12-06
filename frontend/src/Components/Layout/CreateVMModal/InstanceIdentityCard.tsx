@@ -1,4 +1,7 @@
+import { useId } from 'react';
 import { Globe } from 'lucide-react';
+import NumberField from './NumberField';
+import { LIMITS, VM_NAME_HINT, VM_NAME_MAX } from './vmFormRules';
 
 interface InstanceIdentityCardProps {
   vmName: string;
@@ -29,24 +32,34 @@ const InstanceIdentityCard = ({
   instanceCount,
   setInstanceCount
 }: InstanceIdentityCardProps) => {
+  const id = useId();
+  const showNameError = nameError && vmName !== '';
   return (
     <div className={cardCls}>
       <p className={cardTitle}><Globe size={12} /> Instance Identity</p>
       <div className="grid grid-cols-1 md:grid-cols-12 gap-4">
         {/* Hostname - 50% width on md */}
         <div className="md:col-span-6">
-          <label className="block text-xs font-bold text-gray-500 uppercase mb-2 ml-1">Base Hostname</label>
+          <label htmlFor={`${id}-name`} className="block text-xs font-bold text-gray-500 uppercase mb-2 ml-1">Base Hostname</label>
           <input
+            id={`${id}-name`}
             type="text"
             value={vmName}
+            maxLength={VM_NAME_MAX}
+            spellCheck={false}
+            aria-invalid={showNameError || undefined}
+            aria-describedby={showNameError ? `${id}-name-err` : undefined}
             autoFocus
             onChange={(e) => {
               setVmName(e.target.value);
               setNameError(!isValidName(e.target.value));
             }}
-            className={`${fieldBase} ${nameError && vmName !== '' ? 'border-red-300 bg-red-50/30' : ''}`}
+            className={`${fieldBase} ${showNameError ? 'border-red-300 bg-red-50/30' : ''}`}
             placeholder="e.g. srv-prod"
           />
+          {showNameError && (
+            <p id={`${id}-name-err`} className="mt-1.5 text-[11px] text-red-700 ml-1">{VM_NAME_HINT}</p>
+          )}
           {instanceCount > 1 && !nameError && vmName !== '' && (
             <p className="mt-2 text-[10px] text-blue-600 font-bold uppercase tracking-tight ml-1 animate-in fade-in slide-in-from-left-1">
               Suffix: {vmName}-1 to {vmName}-{instanceCount}
@@ -56,21 +69,23 @@ const InstanceIdentityCard = ({
 
         {/* Count - 25% width on md */}
         <div className="md:col-span-3">
-          <label className="block text-xs font-bold text-gray-500 uppercase mb-2 ml-1">Qty</label>
-          <input
-            type="number"
-            min="1"
-            max="20"
+          <label htmlFor={`${id}-qty`} className="block text-xs font-bold text-gray-500 uppercase mb-2 ml-1">Qty</label>
+          <NumberField
+            id={`${id}-qty`}
+            min={LIMITS.qty.min}
+            max={LIMITS.qty.max}
             value={instanceCount}
-            onChange={(e) => setInstanceCount(Math.max(1, parseInt(e.target.value) || 1))}
+            onChange={setInstanceCount}
+            title={`${LIMITS.qty.min} to ${LIMITS.qty.max} VMs`}
             className={fieldBase}
           />
         </div>
 
         {/* Node - 25% width on md */}
         <div className="md:col-span-3">
-          <label className="block text-xs font-bold text-gray-500 uppercase mb-2 ml-1">Target Node</label>
+          <label htmlFor={`${id}-node`} className="block text-xs font-bold text-gray-500 uppercase mb-2 ml-1">Target Node</label>
           <select
+            id={`${id}-node`}
             value={selectedNode}
             onChange={(e) => setSelectedNode(e.target.value)}
             className={fieldBase}

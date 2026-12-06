@@ -182,6 +182,7 @@ _RULES: Tuple[Tuple[frozenset, "re.Pattern[str]", str], ...] = tuple(
         ("POST PUT PATCH DELETE", rf"{_VM}/firewall(/.*)?", "vm.firewall"),
         ("DELETE", rf"{_VM}", "vm.delete"),
         ("POST", rf"/vm/{_SEG}/upload-iso", "vm.create"),
+        ("POST", rf"/vm/{_SEG}/check", "vm.create"),
         ("POST", rf"/vm/{_SEG}", "vm.create"),
         ("POST", rf"/user/{_SEG}/vm-configs", "vm.create"),
         # Containers
@@ -199,6 +200,9 @@ _RULES: Tuple[Tuple[frozenset, "re.Pattern[str]", str], ...] = tuple(
         ("POST PUT PATCH DELETE", r"/integrations/.*", ADMIN),  # tools host runs (the routes check too)
         ("GET", r"/integrations/tools-host/runs(/.*)?", ADMIN),  # run logs
         ("POST", r"/storage", ADMIN),
+        # Datacenter / PVE Management pages (2026-12-06): every write and the node shell are admin-only
+        ("POST PUT PATCH DELETE", r"/pve/.*", ADMIN),
+        ("WS", r"/ws/pve-shell/.*", ADMIN),
         ("GET POST", r"/users", ADMIN),
         ("PATCH DELETE", rf"/users/{_SEG}", ADMIN),
         ("GET", r"/audit-log", ADMIN),

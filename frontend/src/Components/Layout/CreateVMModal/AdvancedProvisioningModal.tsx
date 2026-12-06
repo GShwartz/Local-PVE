@@ -1,3 +1,4 @@
+import { useRef } from 'react';
 import { X, Settings2, Info, User, AlertTriangle, FileCode } from 'lucide-react';
 import CloudInitCard from './CloudInitCard';
 import type { useTemplateVars } from '../../../cloudInit/useTemplateVars';
@@ -29,6 +30,10 @@ interface Props {
   userDataNote?: string;
   /** Variables of the chosen Cloud-Init template. */
   templateVars?: ReturnType<typeof useTemplateVars>;
+  /** Why the SSH keys are refused ('' when fine). */
+  sshKeyError?: string;
+  /** Cloud images need a password or an SSH key to sign in at all. */
+  needsLogin?: boolean;
 }
 
 const AdvancedProvisioningModal = ({
@@ -51,8 +56,13 @@ const AdvancedProvisioningModal = ({
   userDataEnabled,
   templateVars,
   userDataNote,
+  sshKeyError,
+  needsLogin,
 }: Props) => {
   const cloudInitApplies = isoMode === 'qcow2';
+  // Close on a click on the backdrop only when the press started there too: a text selection dragged out of a
+  // field ends with a click on the backdrop, which must not close the dialog.
+  const downOnBackdrop = useRef(false);
   // Stay mounted while the Create VM form is open and only hide when closed, so the password and
   // confirmation typed here survive closing and reopening this dialog. The parent form unmounts it
   // (clearing everything) when the whole Create VM modal closes.
@@ -60,16 +70,21 @@ const AdvancedProvisioningModal = ({
     <div
       className={`fixed inset-0 z-[70] items-center justify-center p-6 bg-black/55 backdrop-blur-[2px] animate-in fade-in duration-200 ${isOpen ? 'flex' : 'hidden'}`}
       aria-hidden={!isOpen}
+      onMouseDown={(e) => { downOnBackdrop.current = e.target === e.currentTarget; }}
       onClick={(e) => {
         // Stop the click from reaching the Create VM backdrop, which would close and reset the whole form.
         e.stopPropagation();
-        onClose();
+        if (downOnBackdrop.current && e.target === e.currentTarget) onClose();
+        downOnBackdrop.current = false;
       }}
     >
       <div
+        role="dialog"
+        aria-modal="true"
+        aria-labelledby="lpve-advprov-title"
+        data-lpve-dialog="advanced"
         className="bg-surface-raised rounded-[2rem] shadow-2xl border border-gray-300 w-full max-w-4xl overflow-hidden flex flex-col relative"
         style={{ ...modalStyle, maxHeight: '90vh' }}
-        onClick={(e) => e.stopPropagation()}
       >
         {/* Header - More refined with a subtle gradient handle */}
         <div
@@ -81,13 +96,14 @@ const AdvancedProvisioningModal = ({
               <Settings2 size={22} />
             </div>
             <div>
-              <h3 className="text-lg font-extrabold text-gray-900 tracking-tight">Advanced Provisioning</h3>
+              <h3 id="lpve-advprov-title" className="text-lg font-extrabold text-gray-900 tracking-tight">Advanced Provisioning</h3>
               <p className="text-xs text-gray-500 font-medium">Configure authentication and automation</p>
             </div>
           </div>
           <button
             type="button"
             onClick={onClose}
+            aria-label="Close"
             className="p-2.5 hover:bg-gray-100 text-gray-400 hover:text-gray-900 rounded-xl transition-all active:scale-90"
           >
             <X size={20} />
@@ -104,6 +120,11 @@ const AdvancedProvisioningModal = ({
               <p className="text-xs text-blue-800 leading-relaxed font-medium">
                 These settings will be applied via <b>Cloud-Init</b> during the initial boot process. 
                 Ensure your selected OS image supports Cloud-Init for these configurations to take effect.
+                {needsLogin && (
+                  <b className="block mt-1 text-amber-800" data-testid="ci-needs-login">
+                    Set a password or an SSH key: cloud images have no default password, so you couldn't sign in.
+                  </b>
+                )}
               </p>
             </div>
           ) : (
@@ -174,9 +195,10 @@ const AdvancedProvisioningModal = ({
 
           <div className="space-y-2">
             <label className="text-[11px] font-black text-gray-400 uppercase tracking-widest ml-1">Identification</label>
-            <SSHKeyCard 
-              sshKey={sshKey} 
-              onSSHKeyChange={setSshKey} 
+            <SSHKeyCard
+              sshKey={sshKey}
+              onSSHKeyChange={setSshKey}
+              error={cloudInitApplies ? sshKeyError : ''}
             />
           </div>
           </fieldset>

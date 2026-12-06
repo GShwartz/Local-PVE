@@ -1,0 +1,132 @@
+/* PVE Management → per-node storage view (PveAdmin/Node/StorageContentView.tsx + storage/*), 2026-12-06.
+   Prefix lp-pst-. Palette variables only (light/dark come from them); accents reuse --lp-pa-* from pve-admin.css. */
+
+.lp-pst-sub { display: inline-flex; flex-wrap: wrap; align-items: center; gap: 0.375rem; }
+.lp-pst-panel { padding: 1rem; display: grid; gap: 1rem; min-inline-size: 0; }
+.lp-pst-stack { display: grid; gap: 1rem; min-inline-size: 0; }
+.lp-pst-pills { display: inline-flex; flex-wrap: wrap; gap: 0.25rem; }
+.lp-pst-usage { display: grid; gap: 0.375rem; max-inline-size: 42rem; }
+.lp-pst-usage .lp-pa-meter { block-size: 0.75rem; }
+.lp-pst-inline { display: inline-flex; align-items: center; gap: 0.5rem; font-size: 0.75rem; color: var(--lp-gray-600); }
+.lp-pst-inline .lp-pa-input { inline-size: auto; }
+
+/* ── Tables ───────────────────────────────────────────────── */
+.lp-pst-name { display: flex; flex-direction: column; gap: 0.125rem; min-inline-size: 0; }
+.lp-pst-file { overflow-wrap: anywhere; }
+.lp-pst-notes {
+  font-size: 0.75rem;
+  font-weight: 400;
+  color: var(--lp-gray-500);
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+  max-inline-size: 32rem;
+}
+.lp-pst-usage-cell { display: flex; flex-direction: column; align-items: flex-start; gap: 0.25rem; }
+.lp-pst-reason { font-size: 0.6875rem; color: var(--lp-gray-500); max-inline-size: 26rem; }
+.lp-pst-toolbar {
+  display: flex;
+  align-items: center;
+  gap: 0.5rem;
+  padding: 0.625rem 1rem;
+  border-block-end: 1px solid var(--lp-gray-100);
+}
+.lp-pst-toolbar .lp-pa-input { max-inline-size: 22rem; }
+.lp-pst-toolbar-flat { padding: 0; border: 0; }
+.lp-pst-count { font-size: 0.75rem; color: var(--lp-gray-500); white-space: nowrap; font-variant-numeric: tabular-nums; }
+.lp-pst-foot {
+  padding: 0.5rem 1rem;
+  font-size: 0.75rem;
+  color: var(--lp-gray-500);
+  border-block-start: 1px solid var(--lp-gray-100);
+  font-variant-numeric: tabular-nums;
+}
+
+/* ── Dialogs ──────────────────────────────────────────────── */
+.lp-pst-dialog-inner { max-block-size: calc(100dvh - 2rem); }
+.lp-pst-urlrow { display: flex; align-items: flex-end; gap: 0.5rem; }
+.lp-pst-urlrow > .lp-pa-field { flex: 1; }
+.lp-pst-progress { display: grid; gap: 0.375rem; justify-items: start; }
+.lp-pst-progress progress {
+  inline-size: 100%;
+  accent-color: var(--lp-pa-accent, #2563eb);
+}
+
+/* ── Usage chart: one series, recessive grid, crosshair + tooltip ── */
+.lp-pst-chart { margin: 0; display: grid; gap: 0.5rem; }
+.lp-pst-chart-grid {
+  display: grid;
+  grid-template-columns: auto 1fr;
+  grid-template-rows: 11rem auto;
+  column-gap: 0.5rem;
+}
+.lp-pst-yaxis {
+  display: flex;
+  flex-direction: column;
+  justify-content: space-between;
+  font-size: 0.6875rem;
+  color: var(--lp-gray-500);
+  text-align: end;
+  font-variant-numeric: tabular-nums;
+  margin-block: -0.4em;
+}
+.lp-pst-xaxis {
+  grid-column: 2;
+  display: flex;
+  justify-content: space-between;
+  font-size: 0.6875rem;
+  color: var(--lp-gray-500);
+  padding-block-start: 0.25rem;
+}
+.lp-pst-plot {
+  position: relative;
+  border-block-end: 1px solid var(--lp-gray-300);
+  cursor: crosshair;
+  touch-action: pan-y;
+}
+.lp-pst-plot svg { display: block; inline-size: 100%; block-size: 100%; overflow: visible; }
+.lp-pst-gridline { stroke: var(--lp-gray-200); stroke-width: 1; vector-effect: non-scaling-stroke; }
+.lp-pst-line { fill: none; stroke: var(--lp-pa-accent, #2563eb); stroke-width: 2; vector-effect: non-scaling-stroke; stroke-linejoin: round; }
+.lp-pst-area { fill: var(--lp-pa-accent, #2563eb); opacity: 0.12; stroke: none; }
+.lp-pst-cross { stroke: var(--lp-gray-500); stroke-width: 1; stroke-dasharray: 3 3; vector-effect: non-scaling-stroke; }
+.lp-pst-dot {
+  position: absolute;
+  inline-size: 0.625rem;
+  block-size: 0.625rem;
+  border-radius: 999px;
+  background: var(--lp-pa-accent, #2563eb);
+  box-shadow: 0 0 0 2px var(--lp-surface);
+  translate: -50% -50%;
+  pointer-events: none;
+}
+.lp-pst-tip {
+  position: absolute;
+  inset-block-start: 0;
+  translate: 0.75rem 0;
+  display: grid;
+  gap: 0.125rem;
+  padding: 0.375rem 0.625rem;
+  border: 1px solid var(--lp-gray-200);
+  border-radius: 0.5rem;
+  background: var(--lp-surface);
+  color: var(--lp-gray-700);
+  font-size: 0.75rem;
+  white-space: nowrap;
+  box-shadow: 0 4px 12px rgb(0 0 0 / 0.12);
+  pointer-events: none;
+  font-variant-numeric: tabular-nums;
+}
+.lp-pst-tip strong { color: var(--lp-gray-900); font-weight: 600; }
+.lp-pst-tip-left { translate: calc(-100% - 0.75rem) 0; }
+.lp-pst-details summary { font-size: 0.75rem; color: var(--lp-gray-600); cursor: pointer; inline-size: fit-content; }
+.lp-pst-details summary:focus-visible { outline: 2px solid var(--lp-pa-accent, #2563eb); outline-offset: 2px; border-radius: 0.25rem; }
+.lp-pst-table-scroll { max-block-size: 16rem; overflow: auto; margin-block-start: 0.5rem; overscroll-behavior: contain; }
+.lp-pst-table-scroll :is(th, td) { padding: 0.25rem 0.5rem; text-align: start; border-block-end: 1px solid var(--lp-gray-100); color: var(--lp-gray-700); font-weight: 400; }
+.lp-pst-table-scroll thead th { position: sticky; inset-block-start: 0; background: var(--lp-surface); font-weight: 600; color: var(--lp-gray-500); }
+.lp-pst-table-scroll .text-right { text-align: end; }
+
+@media (forced-colors: active) {
+  .lp-pst-line { stroke: CanvasText; }
+  .lp-pst-area { fill: Highlight; }
+  .lp-pst-dot { background: Highlight; }
+}

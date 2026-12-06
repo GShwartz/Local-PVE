@@ -177,6 +177,17 @@ VIRTIO_SLOT = "sata5"       # the virtio-win driver ISO for Windows
 
 _NIC_MODELS = {"virtio", "e1000", "e1000e", "rtl8139", "vmxnet3"}
 
+# Proxmox's `dns-name` format for a VM name: labels of letters, digits and '-' (not first or last), joined by dots.
+_DNS_LABEL = r"[A-Za-z0-9](?:[A-Za-z0-9-]*[A-Za-z0-9])?"
+_VM_NAME = re.compile(rf"^(?:{_DNS_LABEL}\.)*{_DNS_LABEL}$")
+
+
+def check_vm_name(name: str) -> str:
+    """The VM name as Proxmox accepts it; PayloadError otherwise (Proxmox would refuse it at create time)."""
+    if not name or len(name) > 63 or not _VM_NAME.match(name):
+        raise PayloadError(f"Invalid VM name '{name}': use letters, digits and '-' (not first or last), max 63.")
+    return name
+
 
 def _nic(model: str, bridge: str) -> str:
     model = (model or "virtio").strip().lower()
@@ -229,7 +240,7 @@ def build_create_payload(req: VMCreateRequest, vmid: int, snippet_volid: Optiona
 
     data: Dict[str, Any] = {
         "vmid": vmid,
-        "name": req.name,
+        "name": check_vm_name(req.name),
         "cores": req.cpus,
         "memory": req.ram,
         "agent": 1,

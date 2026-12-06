@@ -6,10 +6,12 @@ import { useUserInvalidAria } from '../../Settings/AgentsSettings';
 import { buildNodeOptions } from '../CreateVMModal/useVMFormState';
 import TemplatePicker from './TemplatePicker';
 import LxcNetworkCard from './LxcNetworkCard';
+import DockerCard from './DockerCard';
 import { ErrorText, Switch, ValidatedInput, useValidity } from './fields';
-import { createContainer, errorText, useLxcStorages, waitForTask } from './lxcApi';
+import { createContainer, errorText, useLxcStorages, waitForDeploy, waitForTask } from './lxcApi';
 import {
-  LIMITS, formatBytes, hasProblems, hostnames, initialLxcState, lxcProblems, toBodies, type LxcFormState,
+  LIMITS, effectiveSecurity, formatBytes, hasProblems, hostnames, initialLxcState, lxcProblems, toBodies,
+  type DockerState, type LxcFormState,
 } from './lxcForm';
 
 /*
@@ -17,7 +19,7 @@ import {
  * on the sidebar button), mounted only while open, so the password never outlives it.
  *
  * Left: identity, template (+ the Proxmox catalog), network. Right: resources and root disk, security, login,
- * options. One POST /lxc/{node} per container; the dialog closes once Proxmox has accepted them, and each task is
+ * options, and an optional Dockerfile to deploy (DockerCard). One POST /lxc/{node} per container; the dialog closes once Proxmox has accepted them, and each task is
  * then followed in the background (navbar alerts) and the dashboard's Containers list is refreshed. The backend
  * checks everything again and needs `ct.create`.
  */
@@ -63,6 +65,7 @@ const CreateLXCModal = ({ node, onClose, addAlert }: Props) => {
   const announcer = useRef<HTMLDivElement>(null);
   const [s, setS] = useState<LxcFormState>(() => initialLxcState(node));
   const set = (patch: Partial<LxcFormState>) => setS((old) => ({ ...old, ...patch }));
+  const setDocker = (patch: Partial<DockerState>) => setS((old) => ({ ...old, docker: { ...old.docker, ...patch } }));
   const [busy, setBusy] = useState(false);
   const [formError, setFormError] = useState<string | null>(null);
   const [showPw, setShowPw] = useState(false);
@@ -81,6 +84,8 @@ const CreateLXCModal = ({ node, onClose, addAlert }: Props) => {
   const hostRef = useValidity<HTMLInputElement>(problems.hostname);
   const countRef = useValidity<HTMLInputElement>(problems.count);
   const names = hostnames(s);
+  const eff = effectiveSecurity(s);
+  const dockerOn = s.docker.enabled;
 
   useUserInvalidAria(ref as unknown as React.RefObject<HTMLFormElement>, announcer);
 
@@ -129,7 +134,7 @@ const CreateLXCModal = ({ node, onClose, addAlert }: Props) => {
     setBusy(true);
     const target = s.node;
     const bodies = toBodies(s);
-    const started: { hostname: string; upid: string; vmid: number }[] = [];
+    const started: { hostname: string; upid: string; vmid: number; deploy_id?: string }[] = [];
     for (const [i, body] of bodies.entries()) {
       try {
         const r = await createContainer(target, body);
@@ -144,7 +149,8 @@ const CreateLXCModal = ({ node, onClose, addAlert }: Props) => {
       }
       if (i < bodies.length - 1) await new Promise((r) => setTimeout(r, 400));
     }
-    const startsNow = s.start;
+    const startsNow = eff.start;
+    const app = dockerOn ? `${s.docker.name} (${s.docker.runtime === 'podman' ? 'Podman' : 'Docker CE'})` : '';
     // The dashboard's Containers table (src/Components/Containers): show the new rows now and again when ready.
     const refreshList = () => qc.invalidateQueries({ queryKey: ['lxc', 'list', target] });
     refreshList();
@@ -156,6 +162,21 @@ const CreateLXCModal = ({ node, onClose, addAlert }: Props) => {
         .then(() => addAlert(`Container ${c.hostname} (CT ${c.vmid}) is ready${startsNow ? ' and running' : ''}.`, 'success'))
         .catch((err) => addAlert(`Container ${c.hostname} (CT ${c.vmid}) failed: ${errorText(err)}`, 'error'))
         .finally(refreshList);
+      if (c.deploy_id) {
+        // Takes minutes (runtime install + build); the log is on the container's "Docker app" card.
+        waitForDeploy(target, c.vmid)
+          .then((d) => {
+            if (d.status === 'ok') {
+              const first = d.ports.find((p) => p.endsWith('/tcp'));
+              const where = first && d.ip ? ` at http://${d.ip}:${first.split(':')[0]}` : '';
+              addAlert(`App ${app} is running on ${c.hostname}${where}.`, 'success');
+            } else {
+              addAlert(`Dockerfile deploy on ${c.hostname} failed: ${d.error ?? d.status}. The log is on its Docker app card.`, 'error');
+            }
+          })
+          .catch((err) => addAlert(`Dockerfile deploy on ${c.hostname}: ${errorText(err)}`, 'error'))
+          .finally(refreshList);
+      }
     }
   };
 
@@ -215,6 +236,8 @@ const CreateLXCModal = ({ node, onClose, addAlert }: Props) => {
               error={problems.template} addAlert={addAlert} />
 
             <LxcNetworkCard node={s.node} nics={s.nics} setNics={(nics) => set({ nics })} problems={problems.nics} />
+
+            <DockerCard docker={s.docker} setDocker={setDocker} problems={problems.docker} count={s.count} />
           </div>
 
           <div className="lp-lxc-col">
@@ -267,10 +290,12 @@ const CreateLXCModal = ({ node, onClose, addAlert }: Props) => {
               <Switch id={`${uid}-unpriv`} label="Unprivileged" checked={s.unprivileged}
                 hint="Recommended: root in the container isn't root on the node."
                 onChange={(on) => set({ unprivileged: on, keyctl: on ? s.keyctl : false })} />
-              <Switch id={`${uid}-nest`} label="Nesting" checked={s.nesting}
-                hint="Needed by systemd in newer distributions and to run Docker inside." onChange={(on) => set({ nesting: on })} />
-              <Switch id={`${uid}-keyctl`} label="keyctl" checked={s.keyctl} disabled={!s.unprivileged} error={problems.keyctl}
-                hint={s.unprivileged ? 'For Docker inside an unprivileged container.' : 'Unprivileged containers only.'}
+              <Switch id={`${uid}-nest`} label="Nesting" checked={eff.nesting} disabled={dockerOn}
+                hint={dockerOn ? 'On: the Dockerfile deploy needs it.' : 'Needed by systemd in newer distributions and to run Docker inside.'}
+                onChange={(on) => set({ nesting: on })} />
+              <Switch id={`${uid}-keyctl`} label="keyctl" checked={eff.keyctl} disabled={!s.unprivileged} error={problems.keyctl}
+                hint={s.unprivileged ? 'Real kernel keyrings inside. Proxmox lets only root@pam set it; Docker runs without it.'
+                  : 'Unprivileged containers only.'}
                 onChange={(on) => set({ keyctl: on })} />
               {!s.unprivileged && (
                 <p className="lp-lxc-warn">A privileged container's root is root on the node. Use it only for software you trust.</p>
@@ -311,8 +336,9 @@ const CreateLXCModal = ({ node, onClose, addAlert }: Props) => {
             {/* Options */}
             <div className="lp-lxc-card">
               <p className="lp-lxc-title"><Settings2 size={12} aria-hidden="true" /> Options</p>
-              <Switch id={`${uid}-start`} label="Start after creating" hint="Boot it as soon as it exists."
-                checked={s.start} onChange={(on) => set({ start: on })} />
+              <Switch id={`${uid}-start`} label="Start after creating" checked={eff.start} disabled={dockerOn}
+                hint={dockerOn ? 'On: the Dockerfile is deployed right after the first start.' : 'Boot it as soon as it exists.'}
+                onChange={(on) => set({ start: on })} />
               <Switch id={`${uid}-onboot`} label="Start at boot" hint="Start it when the node boots."
                 checked={s.onboot} onChange={(on) => set({ onboot: on })} />
               <ValidatedInput id={`${uid}-dns`} label="DNS servers" optional hint="Up to 3, separated by spaces. Empty = the node's."

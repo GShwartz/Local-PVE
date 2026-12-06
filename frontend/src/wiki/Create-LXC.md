@@ -14,6 +14,7 @@ Available to admins, and to operators with the **Create containers** [permission
 - [Network](#network)
 - [Security](#security)
 - [Login](#login)
+- [Deploy a Dockerfile](#deploy-a-dockerfile)
 - [After you click Create](#after-you-click-create)
 - [Common problems](#common-problems)
 
@@ -26,6 +27,7 @@ Available to admins, and to operators with the **Create containers** [permission
 | **Resources** | **CPU cores**, **Memory** and **Swap** (type a number or click a preset). |
 | **Root disk** | The **storage** for the container's disk and its **size** in GB. |
 | **Network** | One or more interfaces (`eth0`, `eth1`, …): bridge, VLAN tag, IPv4, IPv6, firewall. |
+| **Docker app** | Optional: a Dockerfile to build and run in the new container, with Docker CE or Podman. |
 | **Security** | **Unprivileged**, **Nesting**, **keyctl**. |
 | **Login** | A **root password**, **SSH public keys**, or both. |
 | **Options** | **Start after creating**, **Start at boot**, **DNS servers**, **Search domain**. |
@@ -64,18 +66,51 @@ Each interface has:
 
 - **Unprivileged** (on by default, recommended): root inside the container is not root on the node. Turn it off only when something in the container really needs it.
 - **Nesting** (on by default): needed by systemd in newer distributions, and to run Docker inside.
-- **keyctl:** for Docker inside an unprivileged container. Not available for privileged containers.
+- **keyctl:** real kernel keyrings inside an unprivileged container (some setups of Docker inside want it; Docker also runs without it). Proxmox lets only `root@pam` set it: for anyone else Proxmox refuses the container. Not available for privileged containers.
 
 ## Login
 
 The container's `root` user gets the **root password** (8 or more characters), the **SSH public keys** (one per line, such as the contents of `~/.ssh/id_ed25519.pub`), or both. One of them is required. Local-PVE passes them to Proxmox and doesn't store them.
+
+## Deploy a Dockerfile
+
+Turn on **Deploy a Dockerfile** in the **Docker app** card to get an app running in the new container without signing in to it yourself. After the container's first start, Local-PVE:
+
+1. signs in to it over SSH as `root`, with a one-time key it made for this container only;
+2. deletes that key from the container straight away (your own password or keys stay);
+3. installs the runtime you picked, builds your Dockerfile and starts the app.
+
+![The Docker app card](images/create-lxc-docker.png)
+
+| Setting | What it does |
+|---|---|
+| **Runtime** | **Docker CE** (Docker's own packages, from download.docker.com) or **Podman** (the distribution's package, no daemon). With Podman, short image names such as `nginx` come from Docker Hub, as with Docker. |
+| **Dockerfile** | Paste it, or **Upload…** the file (at most 64 KB). It needs a `FROM` line. Only single-file builds work: `COPY` and `ADD` can't reach files on your computer, but they can fetch from a URL, and `RUN` can download what it needs. |
+| **App name** | The app's container name inside the LXC (letters, digits, `.`, `_`, `-`). |
+| **Image tag** | Optional; empty means `lpve/<app name>:latest`. |
+| **Restart** | When the app is restarted: **Unless stopped** (recommended), **Always**, **On failure** or **Never**. With Podman, apps with a restart policy also start again after the container reboots. |
+| **Published ports** | Optional. **Port on the container** is where you reach the app (the container's address); **App port** is the port the app listens on inside; TCP or UDP. |
+| **Environment variables** | Optional names and values for the app. The values are not written to the audit log or to Local-PVE's log. |
+
+What it needs:
+
+- A **Debian, Ubuntu, Rocky Linux, AlmaLinux, CentOS Stream or Fedora** template. Alpine templates have no SSH server, so Local-PVE can't get in; the switch says so and nothing is created.
+- An **IPv4 address** the Local-PVE backend can reach (DHCP or static), and **internet access** from the container for the packages and base images.
+- Your own root password or SSH key (the one-time key doesn't count).
+- The form turns on **Nesting** and **Start after creating** for you; they can't be turned off while a Dockerfile is set. **keyctl** isn't needed.
+- Room for the runtime and the images: give the root disk at least 4 to 5 GB.
+
+The deploy takes a few minutes (installing the runtime is most of it). The navbar says when the app is running, with its address on the first published TCP port, or that the deploy failed. The container's **Docker app** card on the dashboard ([Containers](Containers.md#the-expanded-row)) shows the progress and the full log. With **Qty** above 1, every container gets the same app.
+
+Afterwards the app is yours to manage inside the container (`docker ps`, `docker logs app`, or `podman …`). Local-PVE doesn't redeploy or update it.
 
 ## After you click Create
 
 - With **Qty** above 1 the containers are named `<hostname>-1`, `<hostname>-2`, … and created one after another. Proxmox picks the next free ID for each.
 - If Proxmox refuses the first one (a name or setting it doesn't accept), the form stays open and shows why.
 - Otherwise the form closes and the navbar says "Creating N container(s) on node…". When a container is ready the navbar says so, with its ID; a failure is reported there too.
-- The new containers show up in the dashboard's [Containers](Containers.md) list (switch at the top: **Containers** or **All**).
+- The new containers show up in the dashboard's [containers](Containers.md) list (switch at the top: **LXC Containers** or **All**).
+- With a Dockerfile, its deploy follows; see [Deploy a Dockerfile](#deploy-a-dockerfile).
 
 ## Common problems
 
@@ -85,4 +120,9 @@ The container's `root` user gets the **root password** (8 or more characters), t
 | The catalog is empty | Run `pveam update` on the node. |
 | "Proxmox didn't create …" | The reason from Proxmox follows; usually a hostname or storage problem. Fix it and click **Create** again. |
 | The container has no address | DHCP on that bridge/VLAN didn't answer. Check the VLAN tag, or use a static address. |
-| Docker doesn't start inside | Turn on **Nesting** (and **keyctl** for an unprivileged container). |
+| Docker doesn't start inside | Turn on **Nesting**. With **Deploy a Dockerfile** it is set for you. |
+| "…changing feature flags (except nesting) is only allowed for root@pam" | Turn **keyctl** off, or sign in as `root@pam`. |
+| "Couldn't sign in … over SSH" | The template has no SSH server that accepts root's key, or the backend can't reach the container's address. Use a Debian or Ubuntu *standard* template on a network the backend can reach. |
+| "The container got no IPv4 address" | DHCP didn't answer within 3 minutes. Check the bridge and VLAN, or use a static address. |
+| "…has no working DNS or internet access" | The container needs both to download the runtime and the base image. Check its DNS servers and gateway. |
+| The deploy failed while building | Your Dockerfile's build failed; the end of the log on the **Docker app** card shows the error. Fix it and create a new container. |

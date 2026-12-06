@@ -103,11 +103,15 @@ class LxcCreateRequest(BaseModel):
     searchdomain: Optional[str] = None
     start: bool = True
     onboot: bool = False
+    # Deploy a Dockerfile after the first start (services/lxc_docker_pure.py validates it):
+    # {runtime: docker|podman, dockerfile, image?, name?, ports: [{host, container, proto}], env: [{key, value}],
+    #  restart: no|always|unless-stopped|on-failure}
+    docker: Optional[Dict[str, Any]] = None
 
-    def __repr__(self) -> str:  # never log the password or the keys
-        fields = self.model_dump(exclude={"password", "ssh_keys"})
+    def __repr__(self) -> str:  # never log the password, the keys, the Dockerfile or its environment values
+        fields = self.model_dump(exclude={"password", "ssh_keys", "docker"})
         return (f"LxcCreateRequest({fields!r}, password={'***' if self.password else None}, "
-                f"ssh_keys={'<set>' if self.ssh_keys else None})")
+                f"ssh_keys={'<set>' if self.ssh_keys else None}, docker={'<set>' if self.docker else None})")
 
     __str__ = __repr__
 

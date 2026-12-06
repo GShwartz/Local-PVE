@@ -1,8 +1,9 @@
 import { useState } from 'react';
 import { useAccess } from '../../access';
-import { LayoutDashboard, Users, ClipboardList, Settings, Plus, Github, Linkedin, Globe, ChevronDown, Monitor, Box, Layers, Plug, Rocket, ShieldCheck, Bot, BookOpen, type LucideIcon } from 'lucide-react';
+import SidebarPveGroups from './SidebarPveGroups';
+import { LayoutDashboard, Users, ClipboardList, Settings, Plus, Github, Linkedin, Globe, ChevronDown, Monitor, Box, Layers, Plug, Rocket, Bot, BookOpen, type LucideIcon } from 'lucide-react';
 
-export type Page = 'dashboard' | 'users' | 'audit' | 'settings' | 'integrations' | 'firewall' | 'agents' | 'docs';
+export type Page = 'dashboard' | 'users' | 'audit' | 'settings' | 'integrations' | 'firewall' | 'agents' | 'docs' | 'pveadmin';
 export type Role = 'admin' | 'operator' | 'viewer';
 
 interface SidebarProps {
@@ -25,7 +26,6 @@ interface SidebarProps {
 const allNavItems: { page: Page; label: string; icon: LucideIcon; adminOnly?: boolean; pve?: boolean }[] = [
   { page: 'users',        label: 'User Management', icon: Users,           adminOnly: true },
   { page: 'audit',        label: 'Audit Log',        icon: ClipboardList,   adminOnly: true },
-  { page: 'firewall',     label: 'Firewall',         icon: ShieldCheck,     pve: true       },
   { page: 'agents',       label: 'Agents',           icon: Bot                              },
   { page: 'integrations', label: 'Integrations',     icon: Plug,            pve: true       },
   { page: 'settings',     label: 'Settings',         icon: Settings                         },
@@ -153,6 +153,9 @@ const Sidebar = ({ activePage, onNavigate, onCreateClick, onCreateLXCClick, onCr
             </div>
           </div>
         )}
+
+        {/* Datacenter Management + PVE Management drop-downs (Firewall lives in PVE Management) */}
+        {!agentsOnly && <SidebarPveGroups activePage={activePage} onNavigate={onNavigate} />}
 
         {/* Navigate section */}
         <div>

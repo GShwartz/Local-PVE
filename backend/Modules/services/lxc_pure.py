@@ -60,13 +60,20 @@ def _usable(addr: str) -> bool:
     return not (ip.is_loopback or ip.is_link_local or ip.is_unspecified)
 
 
+# Bridges and veths that a container runtime inside the container makes (Docker's docker0 = 172.17.0.1, Podman's
+# podman0 / cni-podman0 = 10.88.0.1, compose networks br-<id>, libvirt, LXC): their addresses aren't the
+# container's, and nobody outside can reach them.
+_INNER_IFACE = re.compile(r"^(?:lo|docker\d*|podman\d*|cni-podman\d*|cni\d+|veth\w*|br-[0-9a-f]{6,}|virbr\d*|lxcbr\d*)$")
+
+
 def live_ips(interfaces: Any) -> Dict[str, List[str]]:
     """{'ipv4': [...], 'ipv6': [...]} from /nodes/{n}/lxc/{id}/interfaces. Older Proxmox answers
-    `inet`/`inet6` strings per interface; newer ones also an `ip-addresses` list. `lo` is skipped."""
+    `inet`/`inet6` strings per interface; newer ones also an `ip-addresses` list. `lo` and the bridges of a
+    container runtime inside (docker0, podman0, veth…) are skipped."""
     v4: List[str] = []
     v6: List[str] = []
     for itf in interfaces if isinstance(interfaces, list) else []:
-        if not isinstance(itf, dict) or itf.get("name") == "lo":
+        if not isinstance(itf, dict) or _INNER_IFACE.match(str(itf.get("name") or "")):
             continue
         found: List[str] = []
         for key in ("inet", "inet6"):
